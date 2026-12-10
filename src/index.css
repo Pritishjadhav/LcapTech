@@ -1,0 +1,152 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html {
+    scroll-behavior: smooth;
+    scrollbar-gutter: stable;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    html {
+      scroll-behavior: auto;
+    }
+  }
+
+  body {
+    font-family: 'Inter', system-ui, -apple-system, sans-serif;
+    color: #475569;
+    background-color: #ffffff;
+    overflow-x: clip;
+  }
+
+  h1,
+  h2,
+  h3,
+  h4,
+  h5,
+  h6 {
+    font-family: 'Plus Jakarta Sans', Inter, system-ui, sans-serif;
+  }
+
+  /* Offset anchor targets so compact sticky navbar doesn't cover section headings */
+  section[id] {
+    scroll-margin-top: 4.5rem;
+  }
+
+  /* Consistent high-contrast focus indicator */
+  :where(a, button, input, select, textarea, summary):focus-visible {
+    outline: 2px solid #2458db;
+    outline-offset: 2px;
+  }
+
+  /* Prevent browser autofill from painting blue/yellow backgrounds over custom inputs */
+  input:-webkit-autofill,
+  input:-webkit-autofill:hover,
+  input:-webkit-autofill:focus,
+  textarea:-webkit-autofill,
+  select:-webkit-autofill {
+    -webkit-box-shadow: 0 0 0 1000px #ffffff inset !important;
+    box-shadow: 0 0 0 1000px #ffffff inset !important;
+    -webkit-text-fill-color: #101828 !important;
+    caret-color: #101828;
+    transition: background-color 9999s ease-in-out 0s;
+  }
+}
+
+/* Visually hidden utility (remains in accessibility tree; reveals on focus for skip links) */
+.visually-hidden:where(:not(:focus-within, :active)) {
+  position: absolute !important;
+  clip-path: inset(50%) !important;
+  overflow: hidden !important;
+  width: 1px !important;
+  height: 1px !important;
+  margin: -1px !important;
+  padding: 0 !important;
+  border: 0 !important;
+  white-space: nowrap !important;
+}
+
+/* Controlled cinematic dark surface exclusively for the Hero section & Navbar Base Layer */
+.bg-hero-surface {
+  background-color: #071321;
+  background-image: radial-gradient(ellipse 60% 70% at 75% 48%, rgba(29, 78, 216, 0.2), rgba(34, 211, 238, 0.05) 45%, transparent 74%),
+    radial-gradient(circle at 12% 18%, rgba(16, 43, 70, 0.65), transparent 52%),
+    linear-gradient(140deg, #071321 0%, #0b1f3a 54%, #102b46 100%);
+}
+
+/* Subtle light architectural grid for soft-blue CTA section */
+.bg-light-grid {
+  background-image: linear-gradient(to right, rgba(29, 78, 216, 0.045) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(29, 78, 216, 0.045) 1px, transparent 1px);
+  background-size: 40px 40px;
+}
+
+/* Mobile marquee for TechStrip (respects reduced motion and hover pause) */
+.marquee-track {
+  display: flex;
+  width: max-content;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .marquee-track[data-paused='false'] {
+    animation: marquee 28s linear infinite;
+  }
+}
+
+.marquee-wrapper:hover .marquee-track[data-paused='false'] {
+  animation-play-state: paused;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .marquee-track {
+    animation: none !important;
+    flex-wrap: wrap;
+    width: 100%;
+    justify-content: center;
+  }
+}
+
+/* Bento Grid continuous SVG micro-animations (compositor-safe, paused offscreen) */
+@keyframes bento-dash-flow {
+  from {
+    stroke-dashoffset: 24;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes bento-shimmer {
+  0% {
+    transform: translateX(-80px);
+    opacity: 0;
+  }
+  18% {
+    opacity: 0.55;
+  }
+  82% {
+    opacity: 0.55;
+  }
+  100% {
+    transform: translateX(220px);
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .bento-dash-animate {
+    animation: bento-dash-flow 1.8s linear infinite;
+  }
+  .bento-shimmer-animate {
+    animation: bento-shimmer 4.6s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+  }
+  [data-bento-active='false'] .bento-dash-animate,
+  [data-bento-active='false'] .bento-shimmer-animate {
+    animation-play-state: paused;
+  }
+  [data-bento-hovered='true'] .bento-dash-animate {
+    animation-duration: 1.15s;
+  }
+}

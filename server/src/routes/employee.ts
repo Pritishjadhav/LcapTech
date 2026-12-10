@@ -1,0 +1,1657 @@
+import fs from 'fs';
+import path from 'path';
+import { Router } from 'express';
+import multer from 'multer';
+import {
+  AccountStatus,
+  ChangeApprovalStatus,
+  LeaveDurationType,
+  LeaveRequestStatus,
+  PayrollStatus,
+  Prisma,
+  ProfileCompletionStatus,
+  Role,
+  VerificationStatus,
+  WorkLogApprovalStatus,
+  WorkLogPaymentStatus,
+} from '@prisma/client';
+import { prisma } from '../config/prisma.js';
+import {
+  requireActiveAccount,
+  requireAuth,
+  requirePasswordChanged,
+  requireRole,
+} from '../middleware/auth.js';
+import { recordAuditLog } from '../services/audit.js';
+import { createNotification } from '../services/notifications.js';
+import {
+  decryptField,
+  encryptField,
+  generateRandomToken,
+  maskAadhaar,
+  maskAccountNumber,
+  maskIdentifier,
+  maskPan,
+} from '../utils/crypto.js';
+import {
+  formatDateISO,
+  getTodayKolkataISO,
+  isFutureKolkataDate,
+  parseDateISO,
+  resolveDateRange,
+} from '../utils/dates.js';
+import { fromPaise, multiplyHoursAndRate, sumDecimals, toPaise } from '../utils/money.js';
+import {
+  computeHoursFromTimes,
+  employeeProfileSchema,
+  workLogInputSchema,
+} from '../utils/validators.js';
+
+const WORKLOG_ATTACHMENTS_DIR = path.resolve(process.cwd(), 'uploads/worklog-attachments');
+if (!fs.existsSync(WORKLOG_ATTACHMENTS_DIR)) {
+  fs.mkdirSync(WORKLOG_ATTACHMENTS_DIR, { recursive: true });
+}
+
+const attachmentUpload = multer({
+  storage: multer.diskStorage({
+    destination: (_req, _file, cb) => cb(null, WORKLOG_ATTACHMENTS_DIR),
+    filename: (_req, file, cb) => {
+      const ext = path.extname(file.originalname).replace(/[^a-zA-Z0-9.]/g, '').slice(0, 10);
+      cb(null, `wl_${Date.now()}_${generateRandomToken(6)}${ext}`);
+    },
+  }),
+  limits: { fileSize: 5 * 1024 * 1024 },
+  fileFilter: (_req, file, cb) => {
+    const allowed = [
+      'application/pdf',
+      'image/png',
+      'image/jpeg',
+      'image/webp',
+      'text/plain',
+      'application/msword',
+      'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    ];
+    cb(null, allowed.includes(file.mimetype));
+  },
+});
+
+function findRateForDate(
+  rates: Array<{ hourlyRate: Prisma.Decimal; effectiveFrom: Date; effectiveTo: Date | null }>,
+  workDate: Date
+): Prisma.Decimal | null {
+  const workTime = workDate.getTime();
+  for (const r of rates) {
+    const start = r.effectiveFrom.getTime();
+    const end = r.effectiveTo ? r.effectiveTo.getTime() : Number.POSITIVE_INFINITY;
+    if (workTime >= start && workTime <= end) {
+      return r.hourlyRate;
+    }
+  }
+  return null;
+}
+
+const router = Router();
+
+router.use(requireAuth, requireRole(Role.EMPLOYEE), requirePasswordChanged);
+
+function computeCompletionPercent(fields: {
+  fullName?: string | null;
+  gender?: string | null;
+  hasAadhaar: boolean;
+  hasPan: boolean;
+  phoneNumber?: string | null;
+  hasUan: boolean;
+  uanNotApplicable?: boolean;
+  hasPf: boolean;
+  pfNotApplicable?: boolean;
+  dateOfJoining?: Date | null;
+  hasManager: boolean;
+  hasBank: boolean;
+}): number {
+  const checks = [
+    Boolean(fields.fullName),
+    Boolean(fields.gender),
+    fields.hasAadhaar,
+    fields.hasPan,
+    Boolean(fields.phoneNumber),
+    fields.hasUan || Boolean(fields.uanNotApplicable),
+    fields.hasPf || Boolean(fields.pfNotApplicable),
+    fields.hasBank,
+  ];
+  const passed = checks.filter(Boolean).length;
+  return Math.round((passed / checks.length) * 100);
+}
+
+function resolveEmployeePeriodRange(
+  params: { period?: string; from?: string; to?: string; month?: string },
+  dateOfJoining?: Date | null
+): { start: Date; end: Date; periodMode: string } {
+  const todayKolkata = parseDateISO(getTodayKolkataISO());
+  const { period, from, to, month } = params;
+
+  if (from !== undefined || to !== undefined) {
+    if (!from || !to || !/^\d{4}-\d{2}-\d{2}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(to)) {
+      throw Object.assign(new Error('Both valid From and To dates (YYYY-MM-DD) are required.'), {
+        statusCode: 400,
+      });
+    }
+    const start = parseDateISO(from);
+    const end = parseDateISO(to);
+    if (start > end) {
+      throw Object.assign(new Error('From date cannot be after To date.'), { statusCode: 400 });
+    }
+    if (start > todayKolkata || end > todayKolkata) {
+      throw Object.assign(new Error('Future dates cannot be selected.'), { statusCode: 400 });
+    }
+    return { start, end, periodMode: 'custom' };
+  }
+
+  if (month !== undefined) {
+    if (!/^\d{4}-\d{2}$/.test(month)) {
+      throw Object.assign(new Error('Invalid month format. Expected YYYY-MM.'), { statusCode: 400 });
+    }
+    const { start, end } = resolveDateRange({ month });
+    return { start, end, periodMode: 'month' };
+  }
+
+  if (!period || period === 'all') {
+    const start = dateOfJoining
+      ? new Date(Math.min(dateOfJoining.getTime(), todayKolkata.getTime()))
+      : new Date(Date.UTC(2020, 0, 1));
+    return { start, end: todayKolkata, periodMode: 'all' };
+  }
+
+  const { start, end } = resolveDateRange({ period });
+  return { start, end, periodMode: period };
+}
+
+/**
+ * GET /api/employee/overview
+ */
+router.get('/overview', async (req, res, next) => {
+  try {
+    const auth = req.auth!;
+    const profile = await prisma.employeeProfile.findUnique({
+      where: { userId: auth.userId },
+      include: {
+        reportingManager: { select: { id: true, fullName: true, designation: true, department: true } },
+        bankDetails: { select: { verificationStatus: true, accountLast4: true, bankName: true } },
+      },
+    });
+
+    if (!profile) {
+      res.status(404).json({ error: 'Employee profile not found.' });
+      return;
+    }
+
+    const fromParam = typeof req.query.from === 'string' && req.query.from ? req.query.from : undefined;
+    const toParam = typeof req.query.to === 'string' && req.query.to ? req.query.to : undefined;
+    const monthParam = typeof req.query.month === 'string' && req.query.month ? req.query.month : undefined;
+    const periodParam = typeof req.query.period === 'string' && req.query.period ? req.query.period : undefined;
+
+    const { start: rangeStart, end: rangeEnd, periodMode } = resolveEmployeePeriodRange(
+      {
+        period: periodParam,
+        from: fromParam,
+        to: toParam,
+        month: monthParam,
+      },
+      profile.dateOfJoining
+    );
+
+    const todayKolkata = parseDateISO(getTodayKolkataISO());
+
+    const [todayLog, periodLogs, allApprovedLogs, salaryRates, paidPayments, recentNotifications] = await Promise.all([
+      prisma.workLog.findUnique({
+        where: { employeeId_workDate: { employeeId: profile.id, workDate: todayKolkata } },
+      }),
+      prisma.workLog.findMany({
+        where: {
+          employeeId: profile.id,
+          workDate: { gte: rangeStart, lte: rangeEnd },
+        },
+        include: {
+          payrollItem: {
+            include: {
+              payroll: {
+                select: {
+                  id: true,
+                  payrollStatus: true,
+                  grossSalary: true,
+                  bonus: true,
+                  deductions: true,
+                },
+              },
+            },
+          },
+        },
+        orderBy: { workDate: 'desc' },
+      }),
+      prisma.workLog.findMany({
+        where: {
+          employeeId: profile.id,
+          approvalStatus: WorkLogApprovalStatus.ADMIN_APPROVED,
+        },
+        include: { payrollItem: true },
+      }),
+      prisma.salaryRate.findMany({
+        where: { employeeId: profile.id },
+        orderBy: { effectiveFrom: 'desc' },
+      }),
+      prisma.payment.findMany({
+        where: { employeeId: profile.id },
+        include: {
+          payroll: {
+            select: {
+              periodStart: true,
+              periodEnd: true,
+              totalApprovedHours: true,
+              items: { include: { workLog: { select: { workDate: true } } } },
+            },
+          },
+          receipt: { select: { id: true, receiptNumber: true, generatedAt: true } },
+        },
+        orderBy: { paymentDate: 'desc' },
+      }),
+      prisma.notification.findMany({
+        where: { userId: auth.userId },
+        orderBy: { createdAt: 'desc' },
+        take: 6,
+      }),
+    ]);
+
+    const totalWorkingHours = sumDecimals(
+      periodLogs
+        .filter(
+          (l) =>
+            l.approvalStatus !== WorkLogApprovalStatus.DRAFT &&
+            l.approvalStatus !== WorkLogApprovalStatus.MANAGER_REJECTED &&
+            l.approvalStatus !== WorkLogApprovalStatus.ADMIN_REJECTED
+        )
+        .map((l) => l.hoursWorked)
+    ).toFixed(2);
+    const approvedHours = sumDecimals(
+      periodLogs
+        .filter((l) => l.approvalStatus === WorkLogApprovalStatus.ADMIN_APPROVED)
+        .map((l) => l.hoursWorked)
+    ).toFixed(2);
+    const managerApprovedHours = sumDecimals(
+      periodLogs
+        .filter(
+          (l) =>
+            l.approvalStatus === WorkLogApprovalStatus.MANAGER_APPROVED ||
+            l.approvalStatus === WorkLogApprovalStatus.PENDING_ADMIN_APPROVAL ||
+            l.approvalStatus === WorkLogApprovalStatus.ADMIN_APPROVED
+        )
+        .map((l) => l.hoursWorked)
+    ).toFixed(2);
+    const pendingHours = sumDecimals(
+      periodLogs
+        .filter(
+          (l) =>
+            l.approvalStatus === WorkLogApprovalStatus.PENDING_MANAGER_APPROVAL ||
+            l.approvalStatus === WorkLogApprovalStatus.MANAGER_APPROVED ||
+            l.approvalStatus === WorkLogApprovalStatus.PENDING_ADMIN_APPROVAL ||
+            l.approvalStatus === WorkLogApprovalStatus.RETURNED_FOR_CORRECTION
+        )
+        .map((l) => l.hoursWorked)
+    ).toFixed(2);
+    const rejectedCount = periodLogs.filter(
+      (l) =>
+        l.approvalStatus === WorkLogApprovalStatus.MANAGER_REJECTED ||
+        l.approvalStatus === WorkLogApprovalStatus.ADMIN_REJECTED
+    ).length;
+
+    const totalApprovedHoursAllTime = sumDecimals(allApprovedLogs.map((l) => l.hoursWorked));
+
+    const periodApprovedLogs = periodLogs.filter(
+      (l) => l.approvalStatus === WorkLogApprovalStatus.ADMIN_APPROVED
+    );
+    const computeLogAmount = (l: (typeof periodApprovedLogs)[number]) => {
+      if (l.payrollItem) return l.payrollItem.calculatedAmount;
+      const rate = findRateForDate(salaryRates, l.workDate);
+      return rate ? multiplyHoursAndRate(l.hoursWorked, rate) : new Prisma.Decimal(0);
+    };
+    const isLogPaid = (l: (typeof periodApprovedLogs)[number]) =>
+      l.paymentStatus === WorkLogPaymentStatus.PAID ||
+      l.payrollItem?.payroll?.payrollStatus === PayrollStatus.PAID;
+
+    let earnedPaise = toPaise(sumDecimals(periodApprovedLogs.map(computeLogAmount)));
+    let paidPaise = toPaise(sumDecimals(periodApprovedLogs.filter(isLogPaid).map(computeLogAmount)));
+
+    // Allocate payroll-level bonus/deductions accurately to the in-range work logs
+    const payrollAllocations = new Map<
+      string,
+      { inRangePaise: bigint; grossPaise: bigint; netAdjPaise: bigint; isPaid: boolean }
+    >();
+    for (const l of periodApprovedLogs) {
+      const pr = l.payrollItem?.payroll;
+      if (!pr || !l.payrollItem) continue;
+      const cur = payrollAllocations.get(pr.id) ?? {
+        inRangePaise: 0n,
+        grossPaise: toPaise(pr.grossSalary),
+        netAdjPaise: toPaise(pr.bonus) - toPaise(pr.deductions),
+        isPaid: pr.payrollStatus === PayrollStatus.PAID,
+      };
+      cur.inRangePaise += toPaise(l.payrollItem.calculatedAmount);
+      payrollAllocations.set(pr.id, cur);
+    }
+    for (const alloc of payrollAllocations.values()) {
+      if (alloc.netAdjPaise === 0n || alloc.grossPaise <= 0n) continue;
+      const adjShare =
+        alloc.inRangePaise >= alloc.grossPaise
+          ? alloc.netAdjPaise
+          : (alloc.netAdjPaise * alloc.inRangePaise) / alloc.grossPaise;
+      earnedPaise += adjShare;
+      if (alloc.isPaid) paidPaise += adjShare;
+    }
+
+    const totalSalaryEarnedDec = fromPaise(earnedPaise > 0n ? earnedPaise : 0n);
+    const totalPaidSalaryDec = fromPaise(paidPaise > 0n ? paidPaise : 0n);
+    const pendingPaise = earnedPaise - paidPaise;
+    const pendingSalaryBalanceDec = fromPaise(pendingPaise > 0n ? pendingPaise : 0n);
+
+    const filteredPayments =
+      periodMode === 'all'
+        ? paidPayments
+        : paidPayments.filter((p) =>
+            p.payroll.items.some(
+              (item) => item.workLog.workDate >= rangeStart && item.workLog.workDate <= rangeEnd
+            )
+          );
+
+    res.json({
+      accountStatus: auth.accountStatus,
+      profileSummary: {
+        id: profile.id,
+        employeeCode: profile.employeeCode,
+        fullName: profile.fullName,
+        dateOfJoining: profile.dateOfJoining ? formatDateISO(profile.dateOfJoining) : '',
+        profileCompletionPercent: profile.profileCompletionPercent,
+        profileCompletionStatus: profile.profileCompletionStatus,
+        reportingManager: profile.reportingManager,
+      },
+      metrics: {
+        todayHours: todayLog ? Number(todayLog.hoursWorked).toFixed(2) : '0.00',
+        totalWorkingHours,
+        totalMonthlyHours: totalWorkingHours,
+        managerApprovedHours,
+        approvedHours,
+        totalApprovedHoursAllTime: totalApprovedHoursAllTime.toFixed(2),
+        pendingApprovalHours: pendingHours,
+        rejectedCount,
+        totalPaidSalary: totalPaidSalaryDec.toFixed(2),
+        pendingSalaryBalance: pendingSalaryBalanceDec.toFixed(2),
+        totalSalaryEarned: totalSalaryEarnedDec.toFixed(2),
+        currentHourlyRate: salaryRates[0]?.hourlyRate?.toFixed(2) || null,
+      },
+      paymentHistory: filteredPayments.slice(0, 10).map((p) => ({
+        id: p.id,
+        amount: p.amount.toString(),
+        paymentDate: formatDateISO(p.paymentDate),
+        paymentMethod: p.paymentMethod,
+        transactionReference: p.transactionReference,
+        receiptId: p.receipt?.id || null,
+        receiptNumber: p.receipt?.receiptNumber || null,
+      })),
+      recentNotifications,
+      periodRange: {
+        mode: periodMode,
+        from: formatDateISO(rangeStart),
+        to: formatDateISO(rangeEnd),
+      },
+    });
+  } catch (err: any) {
+    if (err?.statusCode) {
+      res.status(err.statusCode).json({ error: err.message });
+      return;
+    }
+    next(err);
+  }
+});
+
+/**
+ * GET /api/employee/profile
+ */
+router.get('/profile', async (req, res, next) => {
+  try {
+    const auth = req.auth!;
+    const [profile, managers, pendingChanges] = await Promise.all([
+      prisma.employeeProfile.findUnique({
+        where: { userId: auth.userId },
+        include: {
+          user: { select: { email: true, accountStatus: true } },
+          reportingManager: {
+            select: { id: true, managerCode: true, fullName: true, department: true, designation: true },
+          },
+          bankDetails: true,
+        },
+      }),
+      prisma.managerProfile.findMany({
+        where: { user: { accountStatus: AccountStatus.ACTIVE, deletedAt: null } },
+        select: { id: true, fullName: true, department: true, designation: true },
+        orderBy: { fullName: 'asc' },
+      }),
+      prisma.profileChangeRequest.findMany({
+        where: {
+          employee: { userId: auth.userId },
+          approvalStatus: ChangeApprovalStatus.PENDING,
+        },
+        orderBy: { createdAt: 'desc' },
+      }),
+    ]);
+
+    if (!profile) {
+      res.status(404).json({ error: 'Employee profile not found.' });
+      return;
+    }
+
+    const decryptedUan = decryptField(profile.encryptedUanNumber);
+    const decryptedPf = decryptField(profile.encryptedPfNumber);
+
+    res.json({
+      profile: {
+        id: profile.id,
+        employeeCode: profile.employeeCode,
+        email: profile.user.email,
+        accountStatus: profile.user.accountStatus,
+        fullName: profile.fullName,
+        gender: profile.gender || '',
+        aadhaarMasked: profile.aadhaarLast4 ? `XXXX-XXXX-${profile.aadhaarLast4}` : null,
+        hasAadhaar: Boolean(profile.encryptedAadhaarNumber),
+        panMasked: profile.panMasked || null,
+        hasPan: Boolean(profile.encryptedPanNumber),
+        uanMasked: decryptedUan ? maskIdentifier(decryptedUan, 4) : null,
+        hasUan: Boolean(profile.encryptedUanNumber),
+        uanNotApplicable: profile.uanNotApplicable,
+        pfMasked: decryptedPf ? maskIdentifier(decryptedPf, 4) : null,
+        hasPf: Boolean(profile.encryptedPfNumber),
+        pfNotApplicable: profile.pfNotApplicable,
+        phoneNumber: profile.phoneNumber || '',
+        dateOfBirth: profile.dateOfBirth ? formatDateISO(profile.dateOfBirth) : '',
+        residentialAddress: profile.residentialAddress || '',
+        profilePhotoUrl: profile.profilePhotoUrl || '',
+        kycVerifiedAt: profile.kycVerifiedAt ? profile.kycVerifiedAt.toISOString() : null,
+        designation: profile.designation || '',
+        department: profile.department || '',
+        dateOfJoining: profile.dateOfJoining ? formatDateISO(profile.dateOfJoining) : '',
+        reportingManagerId: profile.reportingManagerId || '',
+        pendingReportingManagerId: profile.pendingReportingManagerId || '',
+        reportingManager: profile.reportingManager,
+        profileCompletionPercent: profile.profileCompletionPercent,
+        profileCompletionStatus: profile.profileCompletionStatus,
+        bankDetails: profile.bankDetails
+          ? {
+              accountHolderName: profile.bankDetails.accountHolderName,
+              bankName: profile.bankDetails.bankName,
+              accountNumberMasked: maskAccountNumber(
+                decryptField(profile.bankDetails.encryptedAccountNumber)
+              ),
+              ifscCode: profile.bankDetails.ifscCode,
+              branchName: profile.bankDetails.branchName || '',
+              accountType: profile.bankDetails.accountType || '',
+              verificationStatus: profile.bankDetails.verificationStatus,
+            }
+          : null,
+      },
+      activeManagers: auth.accountStatus === AccountStatus.ACTIVE ? managers : [],
+      reportingManagerAccessLocked: auth.accountStatus !== AccountStatus.ACTIVE,
+      pendingChangeRequests: pendingChanges,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+/**
+ * PUT /api/employee/profile
+ * Encrypts Aadhaar, PAN, UAN, PF & Bank Account Number cleanly with AES-256-GCM.
+ * Changes to already-verified bank details, sensitive IDs, or reporting manager
+ * are routed through ProfileChangeRequest for Admin verification before taking effect.
+ */
+router.put('/profile', async (req, res, next) => {
+  try {
+    const parsed = employeeProfileSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Validation error.' });
+      return;
+    }
+
+    const auth = req.auth!;
+    const data = parsed.data;
+
+    const existing = await prisma.employeeProfile.findUnique({
+      where: { userId: auth.userId },
+      include: { bankDetails: true },
+    });
+
+    if (!existing) {
+      res.status(404).json({ error: 'Employee profile not found.' });
+      return;
+    }
+
+    const isVerifiedAlready =
+      existing.profileCompletionStatus === ProfileCompletionStatus.VERIFIED ||
+      existing.bankDetails?.verificationStatus === VerificationStatus.VERIFIED;
+
+    const sensitiveSubmitted = Boolean(
+      data.aadhaarNumber ||
+        data.panNumber ||
+        data.accountNumber ||
+        (data.reportingManagerId && data.reportingManagerId !== existing.reportingManagerId)
+    );
+
+    if (data.reportingManagerId) {
+      if (auth.accountStatus !== AccountStatus.ACTIVE) {
+        res.status(403).json({
+          error: 'Reporting manager assignment unlocks only after Admin account approval.',
+        });
+        return;
+      }
+      const mgr = await prisma.managerProfile.findFirst({
+        where: {
+          id: data.reportingManagerId,
+          user: { accountStatus: AccountStatus.ACTIVE, deletedAt: null },
+        },
+      });
+      if (!mgr) {
+        res.status(400).json({ error: 'Selected reporting manager is not active.' });
+        return;
+      }
+    }
+
+    await prisma.$transaction(async (tx) => {
+      if (isVerifiedAlready && sensitiveSubmitted) {
+        // Queue sensitive edits cleanly rather than overwriting verified financial/ID records directly
+        const requestedChanges: Record<string, unknown> = {
+          fullName: data.fullName,
+          gender: data.gender,
+          phoneNumber: data.phoneNumber,
+          accountHolderName: data.accountHolderName,
+          bankName: data.bankName,
+          ifscCode: data.ifscCode,
+        };
+        if (data.aadhaarNumber) {
+          requestedChanges.encryptedAadhaarNumber = encryptField(data.aadhaarNumber);
+          requestedChanges.aadhaarLast4 = data.aadhaarNumber.slice(-4);
+          requestedChanges.aadhaarPreview = maskAadhaar(data.aadhaarNumber);
+        }
+        if (data.panNumber) {
+          requestedChanges.encryptedPanNumber = encryptField(data.panNumber);
+          requestedChanges.panMasked = maskPan(data.panNumber);
+        }
+        if (data.accountNumber) {
+          requestedChanges.encryptedAccountNumber = encryptField(data.accountNumber);
+          requestedChanges.accountLast4 = data.accountNumber.slice(-4);
+          requestedChanges.accountPreview = maskAccountNumber(data.accountNumber);
+        }
+        if (data.reportingManagerId) {
+          requestedChanges.reportingManagerId = data.reportingManagerId;
+        }
+
+        await tx.profileChangeRequest.create({
+          data: {
+            employeeId: existing.id,
+            requestedChanges: requestedChanges as Prisma.InputJsonValue,
+            approvalStatus: ChangeApprovalStatus.PENDING,
+          },
+        });
+
+        await tx.employeeProfile.update({
+          where: { id: existing.id },
+          data: {
+            phoneNumber: data.phoneNumber,
+            pendingReportingManagerId: data.reportingManagerId || existing.pendingReportingManagerId,
+          },
+        });
+
+        const admins = await tx.user.findMany({
+          where: { role: Role.ADMIN, accountStatus: AccountStatus.ACTIVE },
+          select: { id: true },
+        });
+        for (const admin of admins) {
+          await createNotification({
+            userId: admin.id,
+            notificationType: 'SENSITIVE_PROFILE_CHANGE',
+            title: 'Sensitive Profile Change Pending Review',
+            message: `${existing.fullName} (${existing.employeeCode}) submitted verified ID, bank, or reporting manager updates for administrative approval.`,
+            relatedRecordId: existing.id,
+            linkPath: `/admin/dashboard?tab=employees`,
+            tx,
+          });
+        }
+      } else {
+        // Initial profile completion / unverified update
+        const aadhaarCipher = data.aadhaarNumber
+          ? encryptField(data.aadhaarNumber)
+          : existing.encryptedAadhaarNumber;
+        const aadhaarLast4 = data.aadhaarNumber
+          ? data.aadhaarNumber.slice(-4)
+          : existing.aadhaarLast4;
+
+        const panCipher = data.panNumber ? encryptField(data.panNumber) : existing.encryptedPanNumber;
+        const panMasked = data.panNumber ? maskPan(data.panNumber) : existing.panMasked;
+
+        const uanCipher = data.uanNotApplicable
+          ? null
+          : data.uanNumber
+            ? encryptField(data.uanNumber)
+            : existing.encryptedUanNumber;
+
+        const pfCipher = data.pfNotApplicable
+          ? null
+          : data.pfNumber
+            ? encryptField(data.pfNumber)
+            : existing.encryptedPfNumber;
+
+        const bankCipher = data.accountNumber
+          ? encryptField(data.accountNumber)
+          : existing.bankDetails?.encryptedAccountNumber || null;
+
+        if (!bankCipher && !existing.bankDetails) {
+          throw new Error('Bank account number is required for initial profile setup.');
+        }
+
+        const bankLast4 = data.accountNumber
+          ? data.accountNumber.slice(-4)
+          : existing.bankDetails?.accountLast4 || '';
+
+        await tx.employeeBankDetail.upsert({
+          where: { employeeId: existing.id },
+          create: {
+            employeeId: existing.id,
+            accountHolderName: data.accountHolderName,
+            bankName: data.bankName,
+            encryptedAccountNumber: bankCipher!,
+            accountLast4: bankLast4,
+            ifscCode: data.ifscCode,
+            verificationStatus: VerificationStatus.PENDING,
+          },
+          update: {
+            accountHolderName: data.accountHolderName,
+            bankName: data.bankName,
+            ...(data.accountNumber
+              ? { encryptedAccountNumber: bankCipher!, accountLast4: bankLast4 }
+              : {}),
+            ifscCode: data.ifscCode,
+            verificationStatus: VerificationStatus.PENDING,
+          },
+        });
+
+        const pendingMgrId =
+          data.reportingManagerId && data.reportingManagerId !== existing.reportingManagerId
+            ? data.reportingManagerId
+            : existing.pendingReportingManagerId;
+
+        const completion = computeCompletionPercent({
+          fullName: data.fullName,
+          gender: data.gender,
+          hasAadhaar: Boolean(aadhaarCipher),
+          hasPan: Boolean(panCipher),
+          phoneNumber: data.phoneNumber,
+          hasUan: Boolean(uanCipher),
+          uanNotApplicable: Boolean(data.uanNotApplicable),
+          hasPf: Boolean(pfCipher),
+          pfNotApplicable: Boolean(data.pfNotApplicable),
+          dateOfJoining: data.dateOfJoining ? parseDateISO(data.dateOfJoining) : existing.dateOfJoining,
+          hasManager: Boolean(existing.reportingManagerId || pendingMgrId),
+          hasBank: true,
+        });
+
+        await tx.employeeProfile.update({
+          where: { id: existing.id },
+          data: {
+            fullName: data.fullName,
+            gender: data.gender,
+            encryptedAadhaarNumber: aadhaarCipher,
+            aadhaarLast4,
+            encryptedPanNumber: panCipher,
+            panMasked,
+            encryptedUanNumber: uanCipher,
+            uanNotApplicable: Boolean(data.uanNotApplicable),
+            encryptedPfNumber: pfCipher,
+            pfNotApplicable: Boolean(data.pfNotApplicable),
+            phoneNumber: data.phoneNumber,
+            dateOfJoining: data.dateOfJoining
+              ? parseDateISO(data.dateOfJoining)
+              : existing.dateOfJoining,
+            pendingReportingManagerId: pendingMgrId,
+            profileCompletionPercent: completion,
+            profileCompletionStatus:
+              completion === 100
+                ? ProfileCompletionStatus.PENDING_VERIFICATION
+                : ProfileCompletionStatus.INCOMPLETE,
+          },
+        });
+
+        if (completion === 100 || pendingMgrId) {
+          const admins = await tx.user.findMany({
+            where: { role: Role.ADMIN, accountStatus: AccountStatus.ACTIVE },
+            select: { id: true },
+          });
+          for (const admin of admins) {
+            await createNotification({
+              userId: admin.id,
+              notificationType: 'EMPLOYEE_PROFILE_COMPLETED',
+              title: 'Employee Profile Updated for Verification',
+              message: `${data.fullName} (${existing.employeeCode}) updated their profile (${completion}% complete) and requested review.`,
+              relatedRecordId: existing.id,
+              linkPath: '/admin/dashboard?tab=employees',
+              tx,
+            });
+          }
+        }
+      }
+
+      await createNotification({
+        userId: auth.userId,
+        notificationType: 'PROFILE_UPDATED',
+        title: isVerifiedAlready && sensitiveSubmitted ? 'Profile Change Request Submitted' : 'Profile Saved',
+        message:
+          isVerifiedAlready && sensitiveSubmitted
+            ? 'Sensitive profile/bank edits were submitted for administrative verification.'
+            : 'Your profile details were encrypted and saved successfully.',
+        linkPath: '/employee/dashboard?tab=profile',
+        tx,
+      });
+
+      await recordAuditLog({
+        performedBy: auth.userId,
+        action: isVerifiedAlready && sensitiveSubmitted ? 'PROFILE_CHANGE_REQUESTED' : 'PROFILE_UPDATED',
+        entityType: 'EMPLOYEE_PROFILE',
+        entityId: existing.id,
+        newValue: { fullName: data.fullName, pendingReview: isVerifiedAlready && sensitiveSubmitted },
+        ipAddress: req.ip,
+        tx,
+      });
+    });
+
+    res.json({
+      message:
+        isVerifiedAlready && sensitiveSubmitted
+          ? 'Sensitive changes queued for Admin verification.'
+          : 'Profile saved successfully.',
+      requiresAdminVerification: isVerifiedAlready && sensitiveSubmitted,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+/**
+ * GET /api/employee/work-logs
+ */
+router.get('/work-logs', requireActiveAccount, async (req, res, next) => {
+  try {
+    const auth = req.auth!;
+    const profile = await prisma.employeeProfile.findUnique({ where: { userId: auth.userId } });
+    if (!profile) {
+      res.status(404).json({ error: 'Profile not found.' });
+      return;
+    }
+
+    const status = typeof req.query.status === 'string' ? req.query.status : undefined;
+    const period = typeof req.query.period === 'string' && req.query.period ? req.query.period : undefined;
+    const from = typeof req.query.from === 'string' && req.query.from ? req.query.from : undefined;
+    const to = typeof req.query.to === 'string' && req.query.to ? req.query.to : undefined;
+    const month = typeof req.query.month === 'string' && req.query.month ? req.query.month : undefined;
+
+    let dateFilter: Prisma.DateTimeFilter | undefined;
+    if (from !== undefined || to !== undefined || month !== undefined || (period && period !== 'all')) {
+      const { start, end } = resolveEmployeePeriodRange({ period, from, to, month }, profile.dateOfJoining);
+      dateFilter = { gte: start, lte: end };
+    }
+
+    const [workLogs, approvedLeaves] = await Promise.all([
+      prisma.workLog.findMany({
+        where: {
+          employeeId: profile.id,
+          ...(status && Object.values(WorkLogApprovalStatus).includes(status as WorkLogApprovalStatus)
+            ? { approvalStatus: status as WorkLogApprovalStatus }
+            : {}),
+          ...(dateFilter ? { workDate: dateFilter } : {}),
+        },
+        include: {
+          reportingManager: { select: { fullName: true } },
+          history: { orderBy: { createdAt: 'desc' }, take: 8 },
+        },
+        orderBy: { workDate: 'desc' },
+      }),
+      prisma.leaveRequest.findMany({
+        where: {
+          employeeId: profile.id,
+          status: LeaveRequestStatus.APPROVED,
+          ...(dateFilter?.gte && dateFilter?.lte
+            ? { fromDate: { lte: dateFilter.lte as Date }, toDate: { gte: dateFilter.gte as Date } }
+            : {}),
+        },
+        orderBy: { fromDate: 'desc' },
+      }),
+    ]);
+
+    res.json({
+      workLogs: workLogs.map((w) => ({
+        ...w,
+        workDate: formatDateISO(w.workDate),
+        hoursWorked: Number(w.hoursWorked).toFixed(2),
+        hasAttachment: Boolean(w.attachmentPath),
+      })),
+      approvedLeaves: approvedLeaves.map((l) => ({
+        id: l.id,
+        leaveType: l.leaveType,
+        fromDate: formatDateISO(l.fromDate),
+        toDate: formatDateISO(l.toDate),
+        durationType: l.durationType,
+        totalDays: Number(l.totalDays),
+        reason: l.reason,
+      })),
+    });
+  } catch (err: any) {
+    if (err?.statusCode) {
+      res.status(err.statusCode).json({ error: err.message });
+      return;
+    }
+    next(err);
+  }
+});
+
+/**
+ * POST /api/employee/work-logs
+ * Supports action = 'DRAFT' | 'SUBMIT', optional shift timing auto-calculation, and optional attachment.
+ */
+router.post(
+  '/work-logs',
+  requireActiveAccount,
+  attachmentUpload.single('attachment'),
+  async (req, res, next) => {
+    try {
+      const parsed = workLogInputSchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ error: parsed.error.issues[0]?.message || 'Validation failed.' });
+        return;
+      }
+
+      const action = req.body?.action === 'SUBMIT' ? 'SUBMIT' : 'DRAFT';
+      const { workDate, startTime, endTime, breakMinutes, workDescription, remarks, projectName } =
+        parsed.data;
+      const computedHours =
+        startTime && endTime
+          ? computeHoursFromTimes(startTime, endTime, breakMinutes ?? 0)
+          : Number(parsed.data.hoursWorked);
+
+      if (isFutureKolkataDate(workDate)) {
+        res.status(400).json({
+          error: 'Future-date work entries are not permitted (Asia/Kolkata time).',
+        });
+        return;
+      }
+
+      const auth = req.auth!;
+      const profile = await prisma.employeeProfile.findUnique({
+        where: { userId: auth.userId },
+        include: { reportingManager: { include: { user: { select: { id: true, email: true } } } } },
+      });
+
+      if (!profile) {
+        res.status(404).json({ error: 'Employee profile not found.' });
+        return;
+      }
+
+      if (action === 'SUBMIT' && !profile.reportingManagerId) {
+        res.status(400).json({
+          error:
+            'An Admin-confirmed reporting manager is required before submitting work hours for approval.',
+        });
+        return;
+      }
+
+      const parsedDate = parseDateISO(workDate);
+      if (profile.dateOfJoining && parsedDate < profile.dateOfJoining) {
+        res.status(400).json({
+          error: `Work date cannot be earlier than your joining date (${formatDateISO(profile.dateOfJoining)}).`,
+        });
+        return;
+      }
+
+      const existing = await prisma.workLog.findUnique({
+        where: { employeeId_workDate: { employeeId: profile.id, workDate: parsedDate } },
+      });
+
+      if (existing) {
+        res.status(409).json({
+          error: `A work log already exists for ${workDate}. Edit the existing entry instead of creating a duplicate.`,
+        });
+        return;
+      }
+
+      const conflictingFullLeave = await prisma.leaveRequest.findFirst({
+        where: {
+          employeeId: profile.id,
+          status: LeaveRequestStatus.APPROVED,
+          durationType: LeaveDurationType.FULL_DAY,
+          fromDate: { lte: parsedDate },
+          toDate: { gte: parsedDate },
+        },
+      });
+      if (conflictingFullLeave) {
+        res.status(409).json({
+          error: `Cannot submit a full-day work log on ${workDate} because you have an approved Full Day leave.`,
+        });
+        return;
+      }
+
+      const targetStatus =
+        action === 'SUBMIT'
+          ? WorkLogApprovalStatus.PENDING_MANAGER_APPROVAL
+          : WorkLogApprovalStatus.DRAFT;
+
+      const created = await prisma.$transaction(async (tx) => {
+        const log = await tx.workLog.create({
+          data: {
+            employeeId: profile.id,
+            reportingManagerId: profile.reportingManagerId,
+            workDate: parsedDate,
+            startTime: startTime || null,
+            endTime: endTime || null,
+            breakMinutes: breakMinutes ?? 0,
+            hoursWorked: new Prisma.Decimal(computedHours.toFixed(2)),
+            workDescription,
+            remarks: remarks || null,
+            projectName: projectName || null,
+            attachmentPath: req.file ? req.file.path : null,
+            attachmentName: req.file ? req.file.originalname : null,
+            approvalStatus: targetStatus,
+            paymentStatus: WorkLogPaymentStatus.UNPAID,
+            submittedAt: action === 'SUBMIT' ? new Date() : null,
+          },
+        });
+
+        await tx.workLogHistory.create({
+          data: {
+            workLogId: log.id,
+            action: action === 'SUBMIT' ? 'CREATED_AND_SUBMITTED' : 'SAVED_DRAFT',
+            previousStatus: null,
+            newStatus: targetStatus,
+            newData: {
+              workDate,
+              startTime: startTime || null,
+              endTime: endTime || null,
+              breakMinutes: breakMinutes ?? 0,
+              hoursWorked: computedHours,
+              projectName: projectName || null,
+            },
+            performedBy: auth.userId,
+          },
+        });
+
+        if (action === 'SUBMIT') {
+          if (profile.reportingManager?.user) {
+            await createNotification({
+              userId: profile.reportingManager.user.id,
+              notificationType: 'WORK_LOG_SUBMITTED',
+              title: 'New Work Log Approval Request',
+              message: `${profile.fullName} submitted ${computedHours.toFixed(2)} hrs for ${workDate}.`,
+              relatedRecordId: log.id,
+              linkPath: '/manager/dashboard?tab=pending',
+              emailTo: profile.reportingManager.user.email,
+              tx,
+            });
+          }
+
+          const admins = await tx.user.findMany({
+            where: { role: Role.ADMIN, accountStatus: AccountStatus.ACTIVE },
+            select: { id: true },
+          });
+          for (const admin of admins) {
+            await createNotification({
+              userId: admin.id,
+              notificationType: 'WORK_LOG_SUBMITTED',
+              title: 'Employee Work Log Submitted',
+              message: `${profile.fullName} submitted ${computedHours.toFixed(2)} hrs for ${workDate}.`,
+              relatedRecordId: log.id,
+              linkPath: '/admin/dashboard?tab=worklogs',
+              tx,
+            });
+          }
+        }
+
+        return log;
+      });
+
+      res.status(201).json({
+        workLog: {
+          ...created,
+          workDate: formatDateISO(created.workDate),
+          hoursWorked: Number(created.hoursWorked).toFixed(2),
+          hasAttachment: Boolean(created.attachmentPath),
+        },
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+/**
+ * PUT /api/employee/work-logs/:id
+ */
+router.put(
+  '/work-logs/:id',
+  requireActiveAccount,
+  attachmentUpload.single('attachment'),
+  async (req, res, next) => {
+    try {
+      const parsed = workLogInputSchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ error: parsed.error.issues[0]?.message || 'Validation failed.' });
+        return;
+      }
+
+      const { workDate, startTime, endTime, breakMinutes, workDescription, remarks, projectName } =
+        parsed.data;
+      const computedHours =
+        startTime && endTime
+          ? computeHoursFromTimes(startTime, endTime, breakMinutes ?? 0)
+          : Number(parsed.data.hoursWorked);
+
+      if (isFutureKolkataDate(workDate)) {
+        res.status(400).json({ error: 'Future-date work entries are not permitted.' });
+        return;
+      }
+
+      const auth = req.auth!;
+      const profile = await prisma.employeeProfile.findUnique({
+        where: { userId: auth.userId },
+        include: { reportingManager: { include: { user: { select: { id: true, email: true } } } } },
+      });
+      if (!profile) {
+        res.status(404).json({ error: 'Profile not found.' });
+        return;
+      }
+
+      const existing = await prisma.workLog.findUnique({ where: { id: String(req.params.id) } });
+      if (!existing || existing.employeeId !== profile.id) {
+        res.status(404).json({ error: 'Work log not found.' });
+        return;
+      }
+
+      if (existing.paymentStatus !== WorkLogPaymentStatus.UNPAID) {
+        res.status(409).json({ error: 'Paid or settled work logs are locked and cannot be edited.' });
+        return;
+      }
+
+      const lockedApprovalStatuses: WorkLogApprovalStatus[] = [
+        WorkLogApprovalStatus.MANAGER_APPROVED,
+        WorkLogApprovalStatus.PENDING_ADMIN_APPROVAL,
+        WorkLogApprovalStatus.ADMIN_APPROVED,
+      ];
+      if (lockedApprovalStatuses.includes(existing.approvalStatus)) {
+        res.status(409).json({
+          error: 'Approved work logs cannot be directly edited. Submit a correction request instead.',
+        });
+        return;
+      }
+
+      const action = req.body?.action === 'SUBMIT' ? 'SUBMIT' : req.body?.action === 'DRAFT' ? 'DRAFT' : undefined;
+      const wasPending = existing.approvalStatus === WorkLogApprovalStatus.PENDING_MANAGER_APPROVAL;
+      const wasReturnedOrRejected =
+        existing.approvalStatus === WorkLogApprovalStatus.MANAGER_REJECTED ||
+        existing.approvalStatus === WorkLogApprovalStatus.ADMIN_REJECTED ||
+        existing.approvalStatus === WorkLogApprovalStatus.RETURNED_FOR_CORRECTION;
+
+      let nextStatus = existing.approvalStatus;
+      if (action === 'SUBMIT') {
+        if (!profile.reportingManagerId) {
+          res.status(400).json({ error: 'Reporting manager must be assigned before submitting.' });
+          return;
+        }
+        nextStatus = WorkLogApprovalStatus.PENDING_MANAGER_APPROVAL;
+      } else if (action === 'DRAFT' || wasReturnedOrRejected) {
+        nextStatus = WorkLogApprovalStatus.DRAFT;
+      }
+
+      const newParsedDate = parseDateISO(workDate);
+      if (profile.dateOfJoining && newParsedDate < profile.dateOfJoining) {
+        res.status(400).json({
+          error: `Work date cannot be earlier than your joining date (${formatDateISO(profile.dateOfJoining)}).`,
+        });
+        return;
+      }
+
+      if (formatDateISO(existing.workDate) !== workDate) {
+        const collision = await prisma.workLog.findUnique({
+          where: { employeeId_workDate: { employeeId: profile.id, workDate: newParsedDate } },
+        });
+        if (collision) {
+          res.status(409).json({ error: `Another work log already exists for ${workDate}.` });
+          return;
+        }
+      }
+
+      const updated = await prisma.$transaction(async (tx) => {
+        const log = await tx.workLog.update({
+          where: { id: existing.id },
+          data: {
+            workDate: newParsedDate,
+            reportingManagerId: profile.reportingManagerId,
+            startTime: startTime || null,
+            endTime: endTime || null,
+            breakMinutes: breakMinutes ?? 0,
+            hoursWorked: new Prisma.Decimal(computedHours.toFixed(2)),
+            workDescription,
+            remarks: remarks || null,
+            projectName: projectName || null,
+            ...(req.file
+              ? { attachmentPath: req.file.path, attachmentName: req.file.originalname }
+              : {}),
+            approvalStatus: nextStatus,
+            rejectionReason: action === 'SUBMIT' ? null : existing.rejectionReason,
+            submittedAt:
+              nextStatus === WorkLogApprovalStatus.PENDING_MANAGER_APPROVAL
+                ? new Date()
+                : existing.submittedAt,
+          },
+        });
+
+        const historyAction = wasPending
+          ? 'EDITED_PENDING_RESET_APPROVAL'
+          : wasReturnedOrRejected && action === 'SUBMIT'
+            ? 'RESUBMITTED_AFTER_REVIEW'
+            : action === 'SUBMIT'
+              ? 'SUBMITTED'
+              : 'UPDATED_DRAFT';
+
+        await tx.workLogHistory.create({
+          data: {
+            workLogId: existing.id,
+            action: historyAction,
+            previousStatus: existing.approvalStatus,
+            newStatus: nextStatus,
+            previousData: {
+              hoursWorked: existing.hoursWorked.toString(),
+              workDescription: existing.workDescription,
+            },
+            newData: {
+              startTime: startTime || null,
+              endTime: endTime || null,
+              breakMinutes: breakMinutes ?? 0,
+              hoursWorked: computedHours,
+              workDescription,
+              projectName: projectName || null,
+            },
+            performedBy: auth.userId,
+          },
+        });
+
+        if (
+          (wasPending || nextStatus === WorkLogApprovalStatus.PENDING_MANAGER_APPROVAL) &&
+          profile.reportingManager?.user
+        ) {
+          await createNotification({
+            userId: profile.reportingManager.user.id,
+            notificationType: wasReturnedOrRejected ? 'WORK_LOG_RESUBMITTED' : 'WORK_LOG_SUBMITTED',
+            title: wasReturnedOrRejected ? 'Work Log Resubmitted' : 'Updated Work Log Needs Review',
+            message: `${profile.fullName} updated work log for ${workDate} (${computedHours.toFixed(2)} hrs).`,
+            relatedRecordId: log.id,
+            linkPath: '/manager/dashboard?tab=pending',
+            tx,
+          });
+        }
+
+        return log;
+      });
+
+      res.json({
+        workLog: {
+          ...updated,
+          workDate: formatDateISO(updated.workDate),
+          hoursWorked: Number(updated.hoursWorked).toFixed(2),
+          hasAttachment: Boolean(updated.attachmentPath),
+        },
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+/**
+ * POST /api/employee/work-logs/:id/submit
+ */
+router.post('/work-logs/:id/submit', requireActiveAccount, async (req, res, next) => {
+  try {
+    const auth = req.auth!;
+    const profile = await prisma.employeeProfile.findUnique({
+      where: { userId: auth.userId },
+      include: { reportingManager: { include: { user: { select: { id: true, email: true } } } } },
+    });
+    if (!profile) {
+      res.status(404).json({ error: 'Profile not found.' });
+      return;
+    }
+
+    if (!profile.reportingManagerId) {
+      res.status(400).json({ error: 'Assign an active reporting manager before submitting.' });
+      return;
+    }
+
+    const log = await prisma.workLog.findUnique({ where: { id: String(req.params.id) } });
+    if (!log || log.employeeId !== profile.id) {
+      res.status(404).json({ error: 'Work log not found.' });
+      return;
+    }
+
+    const lockedStatuses: WorkLogApprovalStatus[] = [
+      WorkLogApprovalStatus.MANAGER_APPROVED,
+      WorkLogApprovalStatus.PENDING_ADMIN_APPROVAL,
+      WorkLogApprovalStatus.ADMIN_APPROVED,
+    ];
+    if (lockedStatuses.includes(log.approvalStatus) || log.paymentStatus !== WorkLogPaymentStatus.UNPAID) {
+      res.status(409).json({ error: 'This work log cannot be submitted.' });
+      return;
+    }
+
+    const wasReturned =
+      log.approvalStatus === WorkLogApprovalStatus.MANAGER_REJECTED ||
+      log.approvalStatus === WorkLogApprovalStatus.ADMIN_REJECTED ||
+      log.approvalStatus === WorkLogApprovalStatus.RETURNED_FOR_CORRECTION;
+
+    const updated = await prisma.$transaction(async (tx) => {
+      const saved = await tx.workLog.update({
+        where: { id: log.id },
+        data: {
+          reportingManagerId: profile.reportingManagerId,
+          approvalStatus: WorkLogApprovalStatus.PENDING_MANAGER_APPROVAL,
+          submittedAt: new Date(),
+          rejectionReason: null,
+        },
+      });
+
+      await tx.workLogHistory.create({
+        data: {
+          workLogId: log.id,
+          action: wasReturned ? 'RESUBMITTED' : 'SUBMITTED',
+          previousStatus: log.approvalStatus,
+          newStatus: WorkLogApprovalStatus.PENDING_MANAGER_APPROVAL,
+          performedBy: auth.userId,
+        },
+      });
+
+      if (profile.reportingManager?.user) {
+        await createNotification({
+          userId: profile.reportingManager.user.id,
+          notificationType: wasReturned ? 'WORK_LOG_RESUBMITTED' : 'WORK_LOG_SUBMITTED',
+          title: 'Work Log Pending Your Approval',
+          message: `${profile.fullName} submitted ${log.hoursWorked} hrs for ${formatDateISO(log.workDate)}.`,
+          relatedRecordId: log.id,
+          linkPath: '/manager/dashboard?tab=pending',
+          tx,
+        });
+      }
+
+      return saved;
+    });
+
+    res.json({
+      workLog: {
+        ...updated,
+        workDate: formatDateISO(updated.workDate),
+        hoursWorked: Number(updated.hoursWorked).toFixed(2),
+        hasAttachment: Boolean(updated.attachmentPath),
+      },
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+/**
+ * GET /api/employee/work-logs/:id/attachment
+ */
+router.get('/work-logs/:id/attachment', requireActiveAccount, async (req, res, next) => {
+  try {
+    const profile = await prisma.employeeProfile.findUnique({ where: { userId: req.auth!.userId } });
+    if (!profile) {
+      res.status(404).json({ error: 'Profile not found.' });
+      return;
+    }
+    const log = await prisma.workLog.findUnique({ where: { id: String(req.params.id) } });
+    if (!log || log.employeeId !== profile.id || !log.attachmentPath || !fs.existsSync(log.attachmentPath)) {
+      res.status(404).json({ error: 'Attachment not found.' });
+      return;
+    }
+    res.download(log.attachmentPath, log.attachmentName || 'worklog-attachment');
+  } catch (err) {
+    next(err);
+  }
+});
+
+/**
+ * POST /api/employee/work-logs/:id/correction-request
+ * Sends a formal correction request for an already-approved (unpaid) work log.
+ */
+router.post('/work-logs/:id/correction-request', requireActiveAccount, async (req, res, next) => {
+  try {
+    const reason = String(req.body?.reason || '').trim();
+    if (reason.length < 5) {
+      res.status(400).json({ error: 'Please explain the requested correction (at least 5 characters).' });
+      return;
+    }
+
+    const auth = req.auth!;
+    const profile = await prisma.employeeProfile.findUnique({
+      where: { userId: auth.userId },
+      include: { reportingManager: { include: { user: { select: { id: true } } } } },
+    });
+    if (!profile) {
+      res.status(404).json({ error: 'Profile not found.' });
+      return;
+    }
+
+    const log = await prisma.workLog.findUnique({ where: { id: String(req.params.id) } });
+    if (!log || log.employeeId !== profile.id) {
+      res.status(404).json({ error: 'Work log not found.' });
+      return;
+    }
+
+    if (log.paymentStatus !== WorkLogPaymentStatus.UNPAID) {
+      res.status(409).json({ error: 'Paid work logs are permanently locked.' });
+      return;
+    }
+
+    await prisma.$transaction(async (tx) => {
+      await tx.workLogHistory.create({
+        data: {
+          workLogId: log.id,
+          action: 'CORRECTION_REQUESTED',
+          previousStatus: log.approvalStatus,
+          newStatus: log.approvalStatus,
+          performedBy: auth.userId,
+          remarks: reason,
+        },
+      });
+
+      if (profile.reportingManager?.user) {
+        await createNotification({
+          userId: profile.reportingManager.user.id,
+          notificationType: 'WORK_LOG_CORRECTION_REQUESTED',
+          title: 'Approved Work Log Correction Request',
+          message: `${profile.fullName} requested a correction for ${formatDateISO(log.workDate)}: "${reason}"`,
+          relatedRecordId: log.id,
+          linkPath: '/manager/dashboard?tab=history',
+          tx,
+        });
+      }
+
+      const admins = await tx.user.findMany({
+        where: { role: Role.ADMIN, accountStatus: AccountStatus.ACTIVE },
+        select: { id: true },
+      });
+      for (const admin of admins) {
+        await createNotification({
+          userId: admin.id,
+          notificationType: 'WORK_LOG_CORRECTION_REQUESTED',
+          title: 'Employee Requested Work Log Correction',
+          message: `${profile.fullName} requested correction on approved log (${formatDateISO(log.workDate)}): "${reason}"`,
+          relatedRecordId: log.id,
+          linkPath: '/admin/dashboard?tab=worklogs',
+          tx,
+        });
+      }
+    });
+
+    res.json({ message: 'Correction request sent to your reporting manager and Admin.' });
+  } catch (err) {
+    next(err);
+  }
+});
+
+/**
+ * GET /api/employee/payments
+ */
+router.get('/payments', requireActiveAccount, async (req, res, next) => {
+  try {
+    const profile = await prisma.employeeProfile.findUnique({
+      where: { userId: req.auth!.userId },
+      include: {
+        salaryRates: { orderBy: { effectiveFrom: 'desc' } },
+      },
+    });
+    if (!profile) {
+      res.status(404).json({ error: 'Profile not found.' });
+      return;
+    }
+
+    const fromParam = typeof req.query.from === 'string' && req.query.from ? req.query.from : undefined;
+    const toParam = typeof req.query.to === 'string' && req.query.to ? req.query.to : undefined;
+    const monthParam = typeof req.query.month === 'string' && req.query.month ? req.query.month : undefined;
+    const periodParam = typeof req.query.period === 'string' && req.query.period ? req.query.period : undefined;
+
+    const { start: rangeStart, end: rangeEnd, periodMode } = resolveEmployeePeriodRange(
+      { period: periodParam, from: fromParam, to: toParam, month: monthParam },
+      profile.dateOfJoining
+    );
+
+    const [payments, adminApprovedLogs, pendingPayrolls] = await Promise.all([
+      prisma.payment.findMany({
+        where: { employeeId: profile.id },
+        include: {
+          payroll: {
+            include: {
+              items: { include: { workLog: { select: { workDate: true } } } },
+            },
+          },
+          receipt: true,
+        },
+        orderBy: { paymentDate: 'desc' },
+      }),
+      prisma.workLog.findMany({
+        where: {
+          employeeId: profile.id,
+          approvalStatus: WorkLogApprovalStatus.ADMIN_APPROVED,
+          workDate: { gte: rangeStart, lte: rangeEnd },
+        },
+        include: {
+          payrollItem: {
+            include: {
+              payroll: {
+                select: {
+                  id: true,
+                  payrollStatus: true,
+                  grossSalary: true,
+                  bonus: true,
+                  deductions: true,
+                },
+              },
+            },
+          },
+        },
+      }),
+      prisma.payrollRecord.findMany({
+        where: {
+          employeeId: profile.id,
+          payrollStatus: { in: [PayrollStatus.CALCULATED, PayrollStatus.PAYMENT_PENDING] },
+        },
+        orderBy: { createdAt: 'desc' },
+      }),
+    ]);
+
+    const totalApprovedHours = sumDecimals(adminApprovedLogs.map((l) => l.hoursWorked));
+    const computeApprovedAmount = (l: (typeof adminApprovedLogs)[number]) => {
+      if (l.payrollItem) return l.payrollItem.calculatedAmount;
+      const rate = findRateForDate(profile.salaryRates, l.workDate);
+      return rate ? multiplyHoursAndRate(l.hoursWorked, rate) : new Prisma.Decimal(0);
+    };
+    const isLogPaid = (l: (typeof adminApprovedLogs)[number]) =>
+      l.paymentStatus === WorkLogPaymentStatus.PAID ||
+      l.payrollItem?.payroll?.payrollStatus === PayrollStatus.PAID;
+
+    const unpaidApprovedLogs = adminApprovedLogs.filter((l) => !isLogPaid(l));
+    const unpaidHours = sumDecimals(unpaidApprovedLogs.map((l) => l.hoursWorked));
+
+    let earnedPaise = toPaise(sumDecimals(adminApprovedLogs.map(computeApprovedAmount)));
+    let paidPaise = toPaise(sumDecimals(adminApprovedLogs.filter(isLogPaid).map(computeApprovedAmount)));
+
+    const payrollAllocations = new Map<
+      string,
+      { inRangePaise: bigint; grossPaise: bigint; netAdjPaise: bigint; isPaid: boolean }
+    >();
+    for (const l of adminApprovedLogs) {
+      const pr = l.payrollItem?.payroll;
+      if (!pr || !l.payrollItem) continue;
+      const cur = payrollAllocations.get(pr.id) ?? {
+        inRangePaise: 0n,
+        grossPaise: toPaise(pr.grossSalary),
+        netAdjPaise: toPaise(pr.bonus) - toPaise(pr.deductions),
+        isPaid: pr.payrollStatus === PayrollStatus.PAID,
+      };
+      cur.inRangePaise += toPaise(l.payrollItem.calculatedAmount);
+      payrollAllocations.set(pr.id, cur);
+    }
+    for (const alloc of payrollAllocations.values()) {
+      if (alloc.netAdjPaise === 0n || alloc.grossPaise <= 0n) continue;
+      const adjShare =
+        alloc.inRangePaise >= alloc.grossPaise
+          ? alloc.netAdjPaise
+          : (alloc.netAdjPaise * alloc.inRangePaise) / alloc.grossPaise;
+      earnedPaise += adjShare;
+      if (alloc.isPaid) paidPaise += adjShare;
+    }
+
+    const totalSalaryEarned = fromPaise(earnedPaise > 0n ? earnedPaise : 0n);
+    const totalSalaryPaid = fromPaise(paidPaise > 0n ? paidPaise : 0n);
+    const pendingPaise = earnedPaise - paidPaise;
+    const pendingSalaryBalance = fromPaise(pendingPaise > 0n ? pendingPaise : 0n);
+
+    const filteredPayments =
+      periodMode === 'all'
+        ? payments
+        : payments.filter((p) =>
+            p.payroll.items.some(
+              (item) => item.workLog.workDate >= rangeStart && item.workLog.workDate <= rangeEnd
+            )
+          );
+
+    res.json({
+      periodRange: {
+        mode: periodMode,
+        from: formatDateISO(rangeStart),
+        to: formatDateISO(rangeEnd),
+      },
+      currentHourlyRate: profile.salaryRates[0]?.hourlyRate?.toString() || null,
+      summary: {
+        totalApprovedHours: totalApprovedHours.toFixed(2),
+        unpaidApprovedHours: unpaidHours.toFixed(2),
+        totalSalaryEarned: totalSalaryEarned.toFixed(2),
+        totalSalaryPaid: totalSalaryPaid.toFixed(2),
+        pendingSalaryBalance: pendingSalaryBalance.toFixed(2),
+      },
+      pendingPayrolls: pendingPayrolls.map((pr) => ({
+        id: pr.id,
+        periodStart: formatDateISO(pr.periodStart),
+        periodEnd: formatDateISO(pr.periodEnd),
+        totalApprovedHours: pr.totalApprovedHours.toString(),
+        grossSalary: pr.grossSalary.toString(),
+        bonus: pr.bonus.toString(),
+        deductions: pr.deductions.toString(),
+        netSalary: pr.netSalary.toString(),
+        payrollStatus: pr.payrollStatus,
+      })),
+      payments: filteredPayments.map((p) => ({
+        id: p.id,
+        amount: p.amount.toString(),
+        paymentMethod: p.paymentMethod,
+        transactionReference: p.transactionReference,
+        paymentDate: formatDateISO(p.paymentDate),
+        remarks: p.remarks,
+        payroll: {
+          periodStart: formatDateISO(p.payroll.periodStart),
+          periodEnd: formatDateISO(p.payroll.periodEnd),
+          totalApprovedHours: p.payroll.totalApprovedHours.toString(),
+          grossSalary: p.payroll.grossSalary.toString(),
+          bonus: p.payroll.bonus.toString(),
+          deductions: p.payroll.deductions.toString(),
+          netSalary: p.payroll.netSalary.toString(),
+        },
+        receipt: p.receipt
+          ? {
+              id: p.receipt.id,
+              receiptNumber: p.receipt.receiptNumber,
+              generatedAt: p.receipt.generatedAt,
+              receiptSnapshot: p.receipt.receiptSnapshot,
+            }
+          : null,
+      })),
+    });
+  } catch (err: any) {
+    if (err?.statusCode) {
+      res.status(err.statusCode).json({ error: err.message });
+      return;
+    }
+    next(err);
+  }
+});
+
+/**
+ * GET /api/employee/receipts/:id (JSON snapshot) & /:id/pdf (PDF download/inline)
+ */
+router.get('/receipts/:id', requireActiveAccount, async (req, res, next) => {
+  try {
+    const profile = await prisma.employeeProfile.findUnique({ where: { userId: req.auth!.userId } });
+    if (!profile) {
+      res.status(404).json({ error: 'Profile not found.' });
+      return;
+    }
+
+    const receipt = await prisma.paymentReceipt.findUnique({
+      where: { id: String(req.params.id) },
+      include: { payment: true },
+    });
+
+    if (!receipt || receipt.payment.employeeId !== profile.id) {
+      res.status(404).json({ error: 'Receipt not found.' });
+      return;
+    }
+
+    res.json({ receipt });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get('/receipts/:id/pdf', requireActiveAccount, async (req, res, next) => {
+  try {
+    const profile = await prisma.employeeProfile.findUnique({ where: { userId: req.auth!.userId } });
+    if (!profile) {
+      res.status(404).json({ error: 'Profile not found.' });
+      return;
+    }
+
+    const receipt = await prisma.paymentReceipt.findUnique({
+      where: { id: String(req.params.id) },
+      include: { payment: true },
+    });
+
+    if (!receipt || receipt.payment.employeeId !== profile.id) {
+      res.status(404).json({ error: 'Receipt not found.' });
+      return;
+    }
+
+    if (!fs.existsSync(receipt.receiptFilePath)) {
+      res.status(404).json({ error: 'Receipt PDF file is unavailable.' });
+      return;
+    }
+
+    const disposition = req.query.inline === 'true' ? 'inline' : 'attachment';
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader(
+      'Content-Disposition',
+      `${disposition}; filename="${receipt.receiptNumber}.pdf"`
+    );
+    fs.createReadStream(receipt.receiptFilePath).pipe(res);
+  } catch (err) {
+    next(err);
+  }
+});
+
+export default router;

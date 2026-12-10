@@ -1,0 +1,88 @@
+# Dependencies
+node_modules/
+.pnpm-store/
+
+# Environment variables and secrets
+.env
+.env.*
+*.env
+*.env.*
+!.env.example
+!.env.template
+
+# Build outputs
+dist/
+dist-ssr/
+server/dist/
+build/
+out/
+.next/
+.vite/
+*.tsbuildinfo
+
+# Testing and coverage
+coverage/
+.nyc_output/
+test-results/
+playwright-report/
+
+# Logs
+logs/
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+lerna-debug.log*
+
+# Runtime files
+*.pid
+*.pid.lock
+tmp/
+temp/
+.cache/
+
+# Uploaded employee documents & generated PDFs
+uploads/
+private-uploads/
+receipts/
+generated-receipts/
+generated-reports/
+
+# Database files and backups
+*.db
+*.db-journal
+*.sqlite
+*.sqlite3
+*.dump
+*.backup
+*.bak
+backups/
+database-backups/
+
+# Private keys and credentials
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+credentials.json
+service-account*.json
+secrets.json
+secrets/
+
+# Operating system files
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+# IDE and local AI agent settings
+.idea/
+.vscode/
+.antigravity/
+.history/
+
+# Local deployment configuration
+.vercel/
+.netlify/

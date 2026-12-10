@@ -1,0 +1,1285 @@
+import fs from 'fs';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import request from 'supertest';
+import { createApp } from '../src/index.js';
+import { prisma } from '../src/config/prisma.js';
+import { env } from '../src/config/env.js';
+import { signSessionJwt } from '../src/middleware/auth.js';
+import { generateRandomToken, hashToken } from '../src/utils/crypto.js';
+import { getTodayKolkataISO, parseDateISO } from '../src/utils/dates.js';
+import { amountToIndianWords, multiplyHoursAndRate } from '../src/utils/money.js';
+
+const app = createApp();
+const runTag = `${Date.now()}`;
+
+const empEmail = `vitest.emp.${runTag}@example.com`;
+const empPass = 'EmpStrong@2026';
+const empNewPass = 'EmpStrongNew@2026';
+const mgrAEmail = `vitest.mgra.${runTag}@example.com`;
+const mgrBEmail = `vitest.mgrb.${runTag}@example.com`;
+const mgrPass = 'MgrStrong@2026';
+
+let adminCookie = '';
+let empCookie = '';
+let mgrACookie = '';
+let mgrBCookie = '';
+
+let empProfileId = '';
+let mgrAProfileId = '';
+let mgrBProfileId = '';
+let workLogId = '';
+let payrollId = '';
+let generatedReceiptFile = '';
+
+let adminWasMustChangePassword = false;
+let adminUserId = '';
+let tempAdminSessionId = '';
+
+function extractSessionCookie(res: request.Response): string {
+  const setCookie = res.headers['set-cookie'];
+  const list = Array.isArray(setCookie) ? setCookie : setCookie ? [setCookie] : [];
+  const target = list.find((c) => c.startsWith('lcap_session='));
+  return target ? target.split(';')[0] : '';
+}
+
+function addDaysISO(dateISO: string, days: number): string {
+  const d = parseDateISO(dateISO);
+  d.setUTCDate(d.getUTCDate() + days);
+  return d.toISOString().slice(0, 10);
+}
+
+describe('LCAPTECH Employee Management & Payroll System (E2E API + DB)', () => {
+  beforeAll(async () => {
+    const adminPassword = process.env.ADMIN_SEED_PASSWORD;
+    if (!adminPassword || !env.adminEmail) {
+      throw new Error('ADMIN_EMAIL and ADMIN_SEED_PASSWORD must be configured in .env');
+    }
+    expect(env.adminEmail).toBe((process.env.ADMIN_EMAIL || '').trim().toLowerCase());
+
+    const res = await request(app).post('/api/auth/login').send({
+      email: env.adminEmail,
+      password: adminPassword,
+      expectedRole: 'ADMIN',
+    });
+
+    if (res.status === 200) {
+      adminCookie = extractSessionCookie(res);
+      expect(adminCookie).toContain('lcap_session=');
+      adminUserId = res.body.user.userId;
+      adminWasMustChangePassword = Boolean(res.body.user.mustChangePassword);
+    } else {
+      // Admin already rotated their personal password; open an isolated test session without modifying passwordHash
+      const adminUser = await prisma.user.findUnique({ where: { email: env.adminEmail } });
+      expect(adminUser).toBeTruthy();
+      adminUserId = adminUser!.id;
+      adminWasMustChangePassword = adminUser!.mustChangePassword;
+      const createdSess = await prisma.session.create({
+        data: {
+          userId: adminUserId,
+          tokenHash: hashToken(generateRandomToken(32)),
+          rememberMe: false,
+          expiresAt: new Date(Date.now() + 60 * 60 * 1000),
+        },
+      });
+      const jwtToken = signSessionJwt(createdSess.id, adminUserId, false);
+      await prisma.session.update({
+        where: { id: createdSess.id },
+        data: { tokenHash: hashToken(jwtToken) },
+      });
+      tempAdminSessionId = createdSess.id;
+      adminCookie = `lcap_session=${jwtToken}`;
+    }
+
+    if (adminWasMustChangePassword) {
+      // First-login password change is enforced until completed
+      const gated = await request(app).get('/api/admin/overview').set('Cookie', adminCookie);
+      expect(gated.status).toBe(403);
+      expect(gated.body.requiresPasswordChange).toBe(true);
+
+      await prisma.user.update({
+        where: { id: adminUserId },
+        data: { mustChangePassword: false },
+      });
+    }
+
+    // Verify unauthorized email cannot access Admin Portal even with ADMIN expectedRole
+    const unauthorizedAdminLogin = await request(app).post('/api/auth/login').send({
+      email: 'unauthorized.admin@example.com',
+      password: adminPassword,
+      expectedRole: 'ADMIN',
+    });
+    expect(unauthorizedAdminLogin.status).toBe(401);
+  });
+
+  afterAll(async () => {
+    // Clean up only rows created by this test run cleanly
+    const testUsers = await prisma.user.findMany({
+      where: { email: { in: [empEmail, mgrAEmail, mgrBEmail] } },
+      select: { id: true },
+    });
+    const testUserIds = testUsers.map((u) => u.id);
+
+    if (empProfileId) {
+      await prisma.notification.deleteMany({ where: { userId: { in: testUserIds } } });
+      await prisma.paymentReceipt.deleteMany({
+        where: { payment: { employeeId: empProfileId } },
+      });
+      await prisma.payment.deleteMany({ where: { employeeId: empProfileId } });
+      await prisma.payrollItem.deleteMany({ where: { payroll: { employeeId: empProfileId } } });
+      await prisma.payrollRecord.deleteMany({ where: { employeeId: empProfileId } });
+      await prisma.salaryRate.deleteMany({ where: { employeeId: empProfileId } });
+      await prisma.clientPayment.deleteMany({ where: { employeeId: empProfileId } });
+      await prisma.clientBillingItem.deleteMany({ where: { billing: { employeeId: empProfileId } } });
+      await prisma.clientBillingRecord.deleteMany({ where: { employeeId: empProfileId } });
+      await prisma.clientBillingRate.deleteMany({ where: { employeeId: empProfileId } });
+      await prisma.workLogHistory.deleteMany({ where: { workLog: { employeeId: empProfileId } } });
+      await prisma.workLog.deleteMany({ where: { employeeId: empProfileId } });
+      await prisma.leaveBalanceTransaction.deleteMany({ where: { employeeId: empProfileId } });
+      await prisma.leaveRequest.deleteMany({ where: { employeeId: empProfileId } });
+      await prisma.profileChangeRequest.deleteMany({ where: { employeeId: empProfileId } });
+      await prisma.employeeBankDetail.deleteMany({ where: { employeeId: empProfileId } });
+      await prisma.managerAssignment.deleteMany({ where: { employeeId: empProfileId } });
+      await prisma.employeeProfile.deleteMany({ where: { id: empProfileId } });
+    }
+
+    if (mgrAProfileId || mgrBProfileId) {
+      await prisma.managerProfile.deleteMany({
+        where: { id: { in: [mgrAProfileId, mgrBProfileId].filter(Boolean) } },
+      });
+    }
+
+    if (testUserIds.length > 0) {
+      await prisma.auditLog.deleteMany({ where: { performedBy: { in: testUserIds } } });
+      await prisma.session.deleteMany({ where: { userId: { in: testUserIds } } });
+      await prisma.emailVerificationToken.deleteMany({ where: { userId: { in: testUserIds } } });
+      await prisma.managerInviteToken.deleteMany({ where: { userId: { in: testUserIds } } });
+      await prisma.passwordResetToken.deleteMany({ where: { userId: { in: testUserIds } } });
+      await prisma.user.deleteMany({ where: { id: { in: testUserIds } } });
+    }
+
+    if (generatedReceiptFile && fs.existsSync(generatedReceiptFile)) {
+      fs.unlinkSync(generatedReceiptFile);
+    }
+
+    if (tempAdminSessionId) {
+      await prisma.session.deleteMany({ where: { id: tempAdminSessionId } });
+    }
+
+    if (adminWasMustChangePassword && adminUserId) {
+      await prisma.user.update({
+        where: { id: adminUserId },
+        data: { mustChangePassword: true },
+      });
+    }
+
+    await prisma.$disconnect();
+  });
+
+  it('computes fixed-point paise arithmetic and Indian currency words without floating drift', () => {
+    const lineAmount = multiplyHoursAndRate('7.50', '800.00');
+    expect(lineAmount.toFixed(2)).toBe('6000.00');
+    expect(amountToIndianWords('6000.00')).toContain('Six Thousand Rupees');
+  });
+
+  it('prevents non-admin roles from creating managers and handles manager invite activation', async () => {
+    const today = getTodayKolkataISO();
+
+    const mgrARes = await request(app)
+      .post('/api/admin/managers')
+      .set('Cookie', adminCookie)
+      .send({
+        fullName: 'Vikram Deshmukh',
+        email: mgrAEmail,
+        phoneNumber: '+91 9822001122',
+        department: 'Microsoft Practice',
+        designation: 'Delivery Manager',
+        dateOfJoining: today,
+        accountStatus: 'ACTIVE',
+      });
+    expect(mgrARes.status).toBe(201);
+    mgrAProfileId = mgrARes.body.manager.id;
+    const tokenA = mgrARes.body.devActivationLink
+      ? new URL(mgrARes.body.devActivationLink).searchParams.get('token')
+      : null;
+    expect(tokenA).toBeTruthy();
+
+    const acceptA = await request(app).post('/api/auth/manager/accept-invite').send({
+      token: tokenA,
+      newPassword: mgrPass,
+    });
+    expect(acceptA.status).toBe(200);
+
+    const loginA = await request(app).post('/api/auth/login').send({
+      email: mgrAEmail,
+      password: mgrPass,
+      expectedRole: 'MANAGER',
+    });
+    expect(loginA.status).toBe(200);
+    mgrACookie = extractSessionCookie(loginA);
+
+    // Create second manager for cross-manager isolation & admin-controlled password tests
+    const mgrBRes = await request(app)
+      .post('/api/admin/managers')
+      .set('Cookie', adminCookie)
+      .send({
+        fullName: 'Sneha Kulkarni',
+        email: mgrBEmail,
+        phoneNumber: '+91 9822003344',
+        department: 'Mendix Studio',
+        designation: 'Practice Lead',
+        dateOfJoining: today,
+        accountStatus: 'ACTIVE',
+      });
+    expect(mgrBRes.status).toBe(201);
+    expect(mgrBRes.body.initialPassword).toBe(mgrBEmail);
+    expect(mgrBRes.body.temporaryPassword).toBe(mgrBEmail);
+    mgrBProfileId = mgrBRes.body.manager.id;
+
+    // Manager B signs in immediately with email as initial password -> no forced self password change
+    const loginBTemp = await request(app).post('/api/auth/login').send({
+      email: mgrBEmail,
+      password: mgrBEmail,
+      expectedRole: 'MANAGER',
+    });
+    expect(loginBTemp.status).toBe(200);
+    expect(loginBTemp.body.user.mustChangePassword).toBe(false);
+    const oldMgrBCookie = extractSessionCookie(loginBTemp);
+
+    const immediateOverview = await request(app).get('/api/manager/overview').set('Cookie', oldMgrBCookie);
+    expect(immediateOverview.status).toBe(200);
+
+    // Manager cannot change or reset their own password
+    const mgrSelfChangePw = await request(app)
+      .post('/api/auth/change-password')
+      .set('Cookie', oldMgrBCookie)
+      .send({
+        currentPassword: mgrBEmail,
+        newPassword: mgrPass,
+        confirmNewPassword: mgrPass,
+      });
+    expect(mgrSelfChangePw.status).toBe(403);
+
+    const mgrForgotPw = await request(app).post('/api/auth/forgot-password').send({
+      email: mgrBEmail,
+    });
+    expect(mgrForgotPw.status).toBe(403);
+    expect(mgrForgotPw.body.error).toBe('Please contact your administrator.');
+
+    // Admin inspects Manager B profile details
+    const mgrDetailRes = await request(app)
+      .get(`/api/admin/managers/${mgrBProfileId}`)
+      .set('Cookie', adminCookie);
+    expect(mgrDetailRes.status).toBe(200);
+    expect(mgrDetailRes.body.manager.email).toBe(mgrBEmail);
+
+    // Admin updates Manager B password -> old session and email-as-password fail, new password succeeds
+    const adminSetPw = await request(app)
+      .post(`/api/admin/managers/${mgrBProfileId}/password`)
+      .set('Cookie', adminCookie)
+      .send({
+        newPassword: mgrPass,
+        confirmNewPassword: mgrPass,
+      });
+    expect(adminSetPw.status).toBe(200);
+
+    const revokedOverview = await request(app).get('/api/manager/overview').set('Cookie', oldMgrBCookie);
+    expect(revokedOverview.status).toBe(401);
+
+    const oldPwLogin = await request(app).post('/api/auth/login').send({
+      email: mgrBEmail,
+      password: mgrBEmail,
+      expectedRole: 'MANAGER',
+    });
+    expect(oldPwLogin.status).toBe(401);
+
+    const newPwLogin = await request(app).post('/api/auth/login').send({
+      email: mgrBEmail,
+      password: mgrPass,
+      expectedRole: 'MANAGER',
+    });
+    expect(newPwLogin.status).toBe(200);
+    const updatedMgrBCookie = extractSessionCookie(newPwLogin);
+
+    // Admin resets Manager B password back to registered email -> previous session & mgrPass stop working
+    const resetToEmailRes = await request(app)
+      .post(`/api/admin/managers/${mgrBProfileId}/reset-password`)
+      .set('Cookie', adminCookie)
+      .send({});
+    expect(resetToEmailRes.status).toBe(200);
+    expect(resetToEmailRes.body.resetToEmail).toBe(true);
+
+    const revokedAfterReset = await request(app)
+      .get('/api/manager/overview')
+      .set('Cookie', updatedMgrBCookie);
+    expect(revokedAfterReset.status).toBe(401);
+
+    const customPwAfterReset = await request(app).post('/api/auth/login').send({
+      email: mgrBEmail,
+      password: mgrPass,
+      expectedRole: 'MANAGER',
+    });
+    expect(customPwAfterReset.status).toBe(401);
+
+    const emailPwAfterReset = await request(app).post('/api/auth/login').send({
+      email: mgrBEmail,
+      password: mgrBEmail,
+      expectedRole: 'MANAGER',
+    });
+    expect(emailPwAfterReset.status).toBe(200);
+    mgrBCookie = extractSessionCookie(emailPwAfterReset);
+
+    const unlockedOverview = await request(app).get('/api/manager/overview').set('Cookie', mgrBCookie);
+    expect(unlockedOverview.status).toBe(200);
+  });
+
+  it('registers employee, verifies email, isolates role login, and activates account', async () => {
+    // Untrusted origin is rejected by CSRF protection
+    const badOrigin = await request(app)
+      .post('/api/auth/employee/signup')
+      .set('Origin', 'https://untrusted.example.com')
+      .send({});
+    expect(badOrigin.status).toBe(403);
+
+    // Frontend origin http://localhost:5174 succeeds cleanly in development mode
+    const prevNodeEnv = process.env.NODE_ENV;
+    process.env.NODE_ENV = 'development';
+    const signupRes = await request(app)
+      .post('/api/auth/employee/signup')
+      .set('Origin', 'http://localhost:5174')
+      .send({
+        fullName: 'Aarav Joshi',
+        email: empEmail,
+        password: empPass,
+        confirmPassword: empPass,
+        acceptTerms: true,
+      });
+    process.env.NODE_ENV = prevNodeEnv;
+    expect(signupRes.status).toBe(201);
+    expect(signupRes.body.devVerificationToken).toBeTruthy();
+
+    // Duplicate email prevention
+    const dupSignup = await request(app).post('/api/auth/employee/signup').send({
+      fullName: 'Aarav Duplicate',
+      email: empEmail,
+      password: empPass,
+      confirmPassword: empPass,
+    });
+    expect(dupSignup.status).toBe(409);
+
+    // Unverified employee cannot log in
+    const earlyLogin = await request(app).post('/api/auth/login').send({
+      email: empEmail,
+      password: empPass,
+      expectedRole: 'EMPLOYEE',
+    });
+    expect(earlyLogin.status).toBe(403);
+
+    const verifyRes = await request(app)
+      .post('/api/auth/verify-email')
+      .send({ token: signupRes.body.devVerificationToken });
+    expect(verifyRes.status).toBe(200);
+    expect(verifyRes.body.redirectTo).toBe('/employee/dashboard?tab=profile');
+    expect(extractSessionCookie(verifyRes)).toContain('lcap_session=');
+
+    // Employee can sign in with limited access while PENDING_ADMIN_ACTIVATION
+    const empLogin = await request(app).post('/api/auth/login').send({
+      email: empEmail,
+      password: empPass,
+      expectedRole: 'EMPLOYEE',
+    });
+    expect(empLogin.status).toBe(200);
+    empCookie = extractSessionCookie(empLogin);
+
+    // Role isolation: employee trying Admin/Manager endpoints gets 403
+    const forbidAdmin = await request(app).get('/api/admin/overview').set('Cookie', empCookie);
+    expect(forbidAdmin.status).toBe(403);
+    const forbidManager = await request(app).get('/api/manager/overview').set('Cookie', empCookie);
+    expect(forbidManager.status).toBe(403);
+
+    // Role isolation: employee cannot log in via MANAGER portal
+    const wrongPortal = await request(app).post('/api/auth/login').send({
+      email: empEmail,
+      password: empPass,
+      expectedRole: 'MANAGER',
+    });
+    expect(wrongPortal.status).toBe(403);
+
+    // Unactivated employee cannot access reporting managers or submit work logs yet
+    const preApprovalProfile = await request(app)
+      .get('/api/employee/profile')
+      .set('Cookie', empCookie);
+    expect(preApprovalProfile.status).toBe(200);
+    expect(preApprovalProfile.body.reportingManagerAccessLocked).toBe(true);
+    expect(preApprovalProfile.body.activeManagers).toHaveLength(0);
+
+    const blockedWorkLog = await request(app)
+      .post('/api/employee/work-logs')
+      .set('Cookie', empCookie)
+      .send({
+        workDate: getTodayKolkataISO(),
+        hoursWorked: 8,
+        workDescription: 'Testing pre-activation guard.',
+        action: 'SUBMIT',
+      });
+    expect(blockedWorkLog.status).toBe(403);
+
+    // Admin fetches employee ID and activates them + assigns Manager A
+    const emps = await request(app)
+      .get(`/api/admin/employees?search=${encodeURIComponent(empEmail)}`)
+      .set('Cookie', adminCookie);
+    expect(emps.status).toBe(200);
+    empProfileId = emps.body.employees[0].id;
+
+    const activateRes = await request(app)
+      .put(`/api/admin/employees/${empProfileId}`)
+      .set('Cookie', adminCookie)
+      .send({
+        accountStatus: 'ACTIVE',
+        reportingManagerId: mgrAProfileId,
+        designation: 'Senior Power BI Developer',
+        department: 'Microsoft Practice',
+      });
+    expect(activateRes.status).toBe(200);
+
+    // Refresh employee cookie now that session/role reflects ACTIVE
+    const empLoginActive = await request(app).post('/api/auth/login').send({
+      email: empEmail,
+      password: empPass,
+      expectedRole: 'EMPLOYEE',
+    });
+    empCookie = extractSessionCookie(empLoginActive);
+  });
+
+  it('encrypts & masks Aadhaar/PAN/Bank details, verifies ProfileChangeRequest, and hides PII from managers', async () => {
+    const profileSave = await request(app)
+      .put('/api/employee/profile')
+      .set('Cookie', empCookie)
+      .send({
+        fullName: 'Aarav Joshi',
+        gender: 'Male',
+        aadhaarNumber: '123456789012',
+        panNumber: 'ABCDE1234F',
+        phoneNumber: '+91 9876543210',
+        uanNumber: '100200300400',
+        pfNumber: 'MH/PUN/0012345',
+        dateOfJoining: getTodayKolkataISO(),
+        designation: 'Senior Power BI Developer',
+        department: 'Microsoft Practice',
+        reportingManagerId: mgrAProfileId,
+        accountHolderName: 'Aarav Joshi',
+        bankName: 'HDFC Bank',
+        accountNumber: '987654321012',
+        confirmAccountNumber: '987654321012',
+        ifscCode: 'HDFC0001234',
+      });
+    expect(profileSave.status).toBe(200);
+
+    // Check raw DB AES-256-GCM encryption format (iv:tag:ciphertext)
+    const dbProfile = await prisma.employeeProfile.findUnique({
+      where: { id: empProfileId },
+      include: { bankDetails: true },
+    });
+    const gcmRegex = /^[0-9a-f]{24}:[0-9a-f]{32}:[0-9a-f]+$/;
+    expect(gcmRegex.test(dbProfile?.encryptedAadhaarNumber || '')).toBe(true);
+    expect(dbProfile?.encryptedAadhaarNumber).not.toContain('123456789012');
+    expect(gcmRegex.test(dbProfile?.bankDetails?.encryptedAccountNumber || '')).toBe(true);
+
+    // Check API masking
+    const fetchedProfile = await request(app).get('/api/employee/profile').set('Cookie', empCookie);
+    expect(fetchedProfile.status).toBe(200);
+    expect(fetchedProfile.body.profile.aadhaarMasked).toBe('XXXX-XXXX-9012');
+    expect(fetchedProfile.body.profile.panMasked).toBe('ABXXX****F');
+    expect(fetchedProfile.body.profile.bankDetails.accountNumberMasked).toBe('XXXXXXXX1012');
+
+    // Manager A team endpoint MUST NOT expose Aadhaar, PAN, bankDetails, or salaryRates
+    const mgrTeam = await request(app).get('/api/manager/employees').set('Cookie', mgrACookie);
+    expect(mgrTeam.status).toBe(200);
+    const assignedEmp = mgrTeam.body.employees.find((e: any) => e.id === empProfileId);
+    expect(assignedEmp).toBeTruthy();
+    expect(assignedEmp.aadhaarMasked).toBeUndefined();
+    expect(assignedEmp.panMasked).toBeUndefined();
+    expect(assignedEmp.bankDetails).toBeUndefined();
+    expect(assignedEmp.currentHourlyRate).toBeUndefined();
+
+    // Admin verifies profile & updates personal/bank metadata -> Employee Dashboard reflects updates
+    const verifyProfile = await request(app)
+      .put(`/api/admin/employees/${empProfileId}`)
+      .set('Cookie', adminCookie)
+      .send({
+        verifyProfile: true,
+        verifyKyc: true,
+        verifyBank: true,
+        dateOfBirth: '1997-05-14',
+        residentialAddress: 'Baner Road, Pune 411045',
+        branchName: 'Hadapsar Branch',
+        accountType: 'SAVINGS',
+      });
+    expect(verifyProfile.status).toBe(200);
+
+    // Admin fetches full profile -> session-verified Admin receives decrypted original KYC & Bank details with no-store cache header
+    const fullEmpProfile = await request(app)
+      .get(`/api/admin/employees/${empProfileId}`)
+      .set('Cookie', adminCookie);
+    expect(fullEmpProfile.status).toBe(200);
+    expect(fullEmpProfile.headers['cache-control']).toContain('no-store');
+    expect(fullEmpProfile.body.employee.sensitiveAccessVerified).toBe(true);
+    expect(fullEmpProfile.body.employee.aadhaarNumber).toBe('123456789012');
+    expect(fullEmpProfile.body.employee.panNumber).toBe('ABCDE1234F');
+    expect(fullEmpProfile.body.employee.uanNumber).toBe('100200300400');
+    expect(fullEmpProfile.body.employee.pfNumber).toBe('MH/PUN/0012345');
+    expect(fullEmpProfile.body.employee.bankDetails.accountNumber).toBe('987654321012');
+    expect(fullEmpProfile.body.employee.bankDetails.branchName).toBe('Hadapsar Branch');
+    expect(fullEmpProfile.body.employee.bankDetails.accountType).toBe('SAVINGS');
+    expect(fullEmpProfile.body.employee.dateOfBirth).toBe('1997-05-14');
+    expect(fullEmpProfile.body.employee.residentialAddress).toBe('Baner Road, Pune 411045');
+    expect(fullEmpProfile.body.employee.kycVerifiedAt).toBeTruthy();
+    expect(fullEmpProfile.body.employee.salaryOverview).toBeTruthy();
+    expect(Array.isArray(fullEmpProfile.body.employee.auditLogs)).toBe(true);
+
+    const empProfileAfterAdminEdit = await request(app)
+      .get('/api/employee/profile')
+      .set('Cookie', empCookie);
+    expect(empProfileAfterAdminEdit.status).toBe(200);
+    expect(empProfileAfterAdminEdit.body.profile.dateOfBirth).toBe('1997-05-14');
+    expect(empProfileAfterAdminEdit.body.profile.residentialAddress).toBe('Baner Road, Pune 411045');
+    expect(empProfileAfterAdminEdit.body.profile.bankDetails.branchName).toBe('Hadapsar Branch');
+
+    const badReveal = await request(app)
+      .post(`/api/admin/employees/${empProfileId}/reveal-sensitive`)
+      .set('Cookie', adminCookie)
+      .send({ password: 'WrongAdminPassword' });
+    expect(badReveal.status).toBe(403);
+
+    if (!tempAdminSessionId && process.env.ADMIN_SEED_PASSWORD) {
+      const goodReveal = await request(app)
+        .post(`/api/admin/employees/${empProfileId}/reveal-sensitive`)
+        .set('Cookie', adminCookie)
+        .send({ password: process.env.ADMIN_SEED_PASSWORD });
+      expect(goodReveal.status).toBe(200);
+      expect(goodReveal.body.aadhaarNumber).toBe('123456789012');
+      expect(goodReveal.body.panNumber).toBe('ABCDE1234F');
+      expect(goodReveal.body.bankAccountNumber).toBe('987654321012');
+    }
+  });
+
+  it('rejects future dates, enforces duplicate work log rule, and enforces two-stage manager + admin approval workflow', async () => {
+    const today = getTodayKolkataISO();
+    const tomorrow = addDaysISO(today, 1);
+
+    const futureRes = await request(app)
+      .post('/api/employee/work-logs')
+      .set('Cookie', empCookie)
+      .send({
+        workDate: tomorrow,
+        startTime: '09:30',
+        endTime: '18:00',
+        breakMinutes: 30,
+        workDescription: 'Attempting future dated work log entry.',
+        action: 'SUBMIT',
+      });
+    expect(futureRes.status).toBe(400);
+
+    // Date before dateOfJoining must be rejected (400)
+    const beforeJoining = addDaysISO(today, -10);
+    const beforeJoinRes = await request(app)
+      .post('/api/employee/work-logs')
+      .set('Cookie', empCookie)
+      .send({
+        workDate: beforeJoining,
+        hoursWorked: 8,
+        workDescription: 'Attempting pre-joining date work log entry.',
+        action: 'SUBMIT',
+      });
+    expect(beforeJoinRes.status).toBe(400);
+
+    // Yesterday preset filter executes cleanly (200)
+    const yesterdayFilterRes = await request(app)
+      .get('/api/employee/work-logs?period=yesterday')
+      .set('Cookie', empCookie);
+    expect(yesterdayFilterRes.status).toBe(200);
+
+    // Submit valid 8.00-hour work log via startTime/endTime/breakMinutes auto-calculation
+    const createRes = await request(app)
+      .post('/api/employee/work-logs')
+      .set('Cookie', empCookie)
+      .send({
+        workDate: today,
+        startTime: '09:30',
+        endTime: '18:00',
+        breakMinutes: 30,
+        projectName: 'Microsoft Fabric Warehouse',
+        workDescription: 'Built Lakehouse medallion ETL pipelines and Power BI Direct Lake model.',
+        remarks: 'Completed unit checks on Silver & Gold layers.',
+        action: 'SUBMIT',
+      });
+    expect(createRes.status).toBe(201);
+    expect(createRes.body.workLog.hoursWorked).toBe('8.00');
+    expect(createRes.body.workLog.approvalStatus).toBe('PENDING_MANAGER_APPROVAL');
+    workLogId = createRes.body.workLog.id;
+
+    // Duplicate same-date entry must fail cleanly (409)
+    const dupRes = await request(app)
+      .post('/api/employee/work-logs')
+      .set('Cookie', empCookie)
+      .send({
+        workDate: today,
+        hoursWorked: 2,
+        workDescription: 'Duplicate same-day submission test.',
+        action: 'DRAFT',
+      });
+    expect(dupRes.status).toBe(409);
+
+    // Manager B (unassigned to this employee) CANNOT approve Manager A's employee's work log
+    const crossApprove = await request(app)
+      .post(`/api/manager/work-logs/${workLogId}/approve`)
+      .set('Cookie', mgrBCookie)
+      .send({});
+    expect(crossApprove.status).toBe(404);
+
+    // Manager A returns for correction -> Employee edits & resubmits
+    const returnRes = await request(app)
+      .post(`/api/manager/work-logs/${workLogId}/return-for-correction`)
+      .set('Cookie', mgrACookie)
+      .send({ remarks: 'Please add DAX validation test details.' });
+    expect(returnRes.status).toBe(200);
+
+    const editAfterReturn = await request(app)
+      .put(`/api/employee/work-logs/${workLogId}`)
+      .set('Cookie', empCookie)
+      .send({
+        workDate: today,
+        startTime: '09:30',
+        endTime: '18:00',
+        breakMinutes: 30,
+        projectName: 'Microsoft Fabric Warehouse',
+        workDescription:
+          'Built Lakehouse medallion ETL pipelines, Direct Lake model, and DAX validation tests.',
+        action: 'SUBMIT',
+      });
+    expect(editAfterReturn.status).toBe(200);
+    expect(editAfterReturn.body.workLog.approvalStatus).toBe('PENDING_MANAGER_APPROVAL');
+
+    // Manager A rejects without valid reason -> 400; with reason -> 200 (MANAGER_REJECTED)
+    const rejectNoReason = await request(app)
+      .post(`/api/manager/work-logs/${workLogId}/reject`)
+      .set('Cookie', mgrACookie)
+      .send({ reason: 'ok' });
+    expect(rejectNoReason.status).toBe(400);
+
+    const rejectRes = await request(app)
+      .post(`/api/manager/work-logs/${workLogId}/reject`)
+      .set('Cookie', mgrACookie)
+      .send({ reason: 'Please verify incremental refresh partitions.' });
+    expect(rejectRes.status).toBe(200);
+
+    const resubmitRes = await request(app)
+      .post(`/api/employee/work-logs/${workLogId}/submit`)
+      .set('Cookie', empCookie);
+    expect(resubmitRes.status).toBe(200);
+
+    // Manager A approves -> MANAGER_APPROVED (forwarded to Admin Portal)
+    const mgrApproveRes = await request(app)
+      .post(`/api/manager/work-logs/${workLogId}/approve`)
+      .set('Cookie', mgrACookie)
+      .send({ remarks: 'Verified and approved by manager.' });
+    expect(mgrApproveRes.status).toBe(200);
+
+    // Employee cannot edit MANAGER_APPROVED log directly (409)
+    const editLocked = await request(app)
+      .put(`/api/employee/work-logs/${workLogId}`)
+      .set('Cookie', empCookie)
+      .send({
+        workDate: today,
+        hoursWorked: 8,
+        workDescription: 'Attempting unauthorized edit after manager approval.',
+      });
+    expect(editLocked.status).toBe(409);
+
+    // Admin returns for review -> Manager re-approves -> Admin gives final approval (ADMIN_APPROVED)
+    const adminReturn = await request(app)
+      .post(`/api/admin/work-logs/${workLogId}/return-for-review`)
+      .set('Cookie', adminCookie)
+      .send({ remarks: 'Please confirm partition refresh screenshots.' });
+    expect(adminReturn.status).toBe(200);
+
+    const mgrReapprove = await request(app)
+      .post(`/api/manager/work-logs/${workLogId}/approve`)
+      .set('Cookie', mgrACookie)
+      .send({ remarks: 'Confirmed with team.' });
+    expect(mgrReapprove.status).toBe(200);
+
+    // Payroll commit MUST fail (409) before Admin Final Approval
+    const earlyPayroll = await request(app)
+      .post('/api/admin/payroll/calculate')
+      .set('Cookie', adminCookie)
+      .send({
+        employeeId: empProfileId,
+        periodStart: today,
+        periodEnd: today,
+        commitRecord: true,
+      });
+    expect(earlyPayroll.status).toBe(409);
+
+    const adminApprove = await request(app)
+      .post(`/api/admin/work-logs/${workLogId}/approve`)
+      .set('Cookie', adminCookie)
+      .send({ remarks: 'Final Admin approval granted.' });
+    expect(adminApprove.status).toBe(200);
+  });
+
+  it('preserves historical salary rate integrity, calculates payroll accurately, and issues atomic idempotent payment + A4 PDF receipt', async () => {
+    const today = getTodayKolkataISO();
+    const yesterday = addDaysISO(today, -1);
+    const tomorrow = addDaysISO(today, 1);
+
+    // Set initial rate ₹800/hr starting yesterday, then raise to ₹1000/hr starting TOMORROW.
+    // Payroll for TODAY's Admin-approved work log (8.00 hrs) MUST calculate using ₹800/hr = ₹6400.00!
+    const rate1 = await request(app)
+      .post('/api/admin/salary-rates')
+      .set('Cookie', adminCookie)
+      .send({
+        employeeId: empProfileId,
+        hourlyRate: 800,
+        effectiveFrom: yesterday,
+      });
+    expect(rate1.status).toBe(201);
+
+    const rate2 = await request(app)
+      .post('/api/admin/salary-rates')
+      .set('Cookie', adminCookie)
+      .send({
+        employeeId: empProfileId,
+        hourlyRate: 1000,
+        effectiveFrom: tomorrow,
+      });
+    expect(rate2.status).toBe(201);
+
+    const summaryRes = await request(app)
+      .get(`/api/admin/salary-summary?period=today&employeeId=${empProfileId}`)
+      .set('Cookie', adminCookie);
+    expect(summaryRes.status).toBe(200);
+    expect(summaryRes.body.employees[0].adminApprovedHours).toBe('8.00');
+    expect(summaryRes.body.employees[0].outstandingBalance).toBe('6400.00');
+
+    const calcRes = await request(app)
+      .post('/api/admin/payroll/calculate')
+      .set('Cookie', adminCookie)
+      .send({
+        employeeId: empProfileId,
+        periodStart: yesterday,
+        periodEnd: today,
+        bonus: 500,
+        deductions: 100,
+        commitRecord: true,
+      });
+    expect(calcRes.status).toBe(201);
+    expect(calcRes.body.payroll.totalApprovedHours).toBe('8');
+    expect(calcRes.body.payroll.grossSalary).toBe('6400');
+    expect(calcRes.body.payroll.netSalary).toBe('6800');
+    payrollId = calcRes.body.payroll.id;
+
+    // Mismatched paymentAmount must be rejected (400)
+    const badAmountPay = await request(app)
+      .post('/api/admin/payments/record')
+      .set('Cookie', adminCookie)
+      .send({
+        payrollId,
+        idempotencyKey: `BAD_AMT_${runTag}`,
+        paymentAmount: 100,
+        paymentDate: today,
+        paymentMethod: 'NEFT',
+        transactionReference: `UTR_BAD_${runTag}`,
+        externalConfirmed: true,
+      });
+    expect(badAmountPay.status).toBe(400);
+
+    // Record external payment with idempotency key
+    const idemKey = `IDEM_TEST_${runTag}`;
+    const payRes = await request(app)
+      .post('/api/admin/payments/record')
+      .set('Cookie', adminCookie)
+      .send({
+        payrollId,
+        idempotencyKey: idemKey,
+        paymentAmount: 6800,
+        paymentDate: today,
+        paymentMethod: 'NEFT',
+        transactionReference: `UTR${runTag}`,
+        remarks: 'Monthly settlement batch #1',
+        externalConfirmed: true,
+      });
+    expect(payRes.status).toBe(201);
+    expect(payRes.body.receipt.receiptNumber).toMatch(/^LCAP-RCP-\d{6}-\d{4}$/);
+    generatedReceiptFile = payRes.body.receipt.receiptFilePath;
+    expect(fs.existsSync(generatedReceiptFile)).toBe(true);
+    const pdfMagic = fs.readFileSync(generatedReceiptFile).subarray(0, 5).toString('utf8');
+    expect(pdfMagic).toBe('%PDF-');
+
+    // Retry receipt regeneration without creating a duplicate payment
+    const retryRes = await request(app)
+      .post(`/api/admin/payments/${payRes.body.payment.id}/retry-receipt`)
+      .set('Cookie', adminCookie);
+    expect(retryRes.status).toBe(200);
+    expect(retryRes.body.receipt.receiptNumber).toBe(payRes.body.receipt.receiptNumber);
+
+    // Replaying exact same idempotencyKey returns existing payment/receipt without creating duplicate
+    const replayRes = await request(app)
+      .post('/api/admin/payments/record')
+      .set('Cookie', adminCookie)
+      .send({
+        payrollId,
+        idempotencyKey: idemKey,
+        paymentAmount: 6800,
+        paymentDate: today,
+        paymentMethod: 'NEFT',
+        transactionReference: `UTR${runTag}`,
+        externalConfirmed: true,
+      });
+    expect(replayRes.status).toBe(200);
+
+    // Different idempotencyKey against already-PAID payroll is rejected (409)
+    const doublePayRes = await request(app)
+      .post('/api/admin/payments/record')
+      .set('Cookie', adminCookie)
+      .send({
+        payrollId,
+        idempotencyKey: `${idemKey}_SECOND`,
+        paymentAmount: 6800,
+        paymentDate: today,
+        paymentMethod: 'UPI',
+        transactionReference: `UTR2_${runTag}`,
+        externalConfirmed: true,
+      });
+    expect(doublePayRes.status).toBe(409);
+
+    // Employee received payment notification with rich metadata & can download own receipt PDF
+    const empNotifs = await request(app)
+      .get('/api/notifications?status=unread')
+      .set('Cookie', empCookie);
+    expect(empNotifs.status).toBe(200);
+    expect(empNotifs.body.unreadCount).toBeGreaterThanOrEqual(1);
+    const payNotif = empNotifs.body.notifications.find(
+      (n: any) => n.notificationType === 'SALARY_PAYMENT_RECORDED'
+    );
+    expect(payNotif).toBeTruthy();
+    expect(payNotif.metadata?.amount).toBe('6800.00');
+    expect(payNotif.metadata?.transactionReference).toBe(`UTR${runTag}`);
+
+    // Mark notification as read, verify unreadCount drops, then clear read notifications cleanly
+    const markReadRes = await request(app)
+      .patch(`/api/notifications/${payNotif.id}/read`)
+      .set('Cookie', empCookie);
+    expect(markReadRes.status).toBe(200);
+    expect(markReadRes.body.unreadCount).toBeLessThan(empNotifs.body.unreadCount);
+
+    const clearReadRes = await request(app)
+      .delete('/api/notifications/clear-read')
+      .set('Cookie', empCookie);
+    expect(clearReadRes.status).toBe(200);
+    expect(clearReadRes.body.deletedCount).toBeGreaterThanOrEqual(1);
+
+    const empPayments = await request(app)
+      .get('/api/employee/payments')
+      .set('Cookie', empCookie);
+    expect(empPayments.status).toBe(200);
+    expect(empPayments.body.payments).toHaveLength(1);
+    expect(empPayments.body.summary.totalSalaryPaid).toBe('6800.00');
+    expect(empPayments.body.summary.pendingSalaryBalance).toBe('0.00');
+    const receiptId = empPayments.body.payments[0].receipt.id;
+
+    // Global date filter tests: All Time default, single day, empty range, and invalid/future date rejection
+    const allTimeOverview = await request(app)
+      .get('/api/employee/overview')
+      .set('Cookie', empCookie);
+    expect(allTimeOverview.status).toBe(200);
+    expect(allTimeOverview.body.periodRange.mode).toBe('all');
+    expect(allTimeOverview.body.metrics.totalSalaryEarned).toBe('6800.00');
+    expect(allTimeOverview.body.metrics.totalPaidSalary).toBe('6800.00');
+    expect(allTimeOverview.body.metrics.pendingSalaryBalance).toBe('0.00');
+
+    const singleDayOverview = await request(app)
+      .get(`/api/employee/overview?from=${today}&to=${today}`)
+      .set('Cookie', empCookie);
+    expect(singleDayOverview.status).toBe(200);
+    expect(singleDayOverview.body.metrics.totalWorkingHours).toBe('8.00');
+    expect(singleDayOverview.body.metrics.totalPaidSalary).toBe('6800.00');
+
+    const emptyRangeOverview = await request(app)
+      .get('/api/employee/overview?from=2024-01-01&to=2024-01-31')
+      .set('Cookie', empCookie);
+    expect(emptyRangeOverview.status).toBe(200);
+    expect(emptyRangeOverview.body.metrics.totalWorkingHours).toBe('0.00');
+    expect(emptyRangeOverview.body.metrics.totalSalaryEarned).toBe('0.00');
+    expect(emptyRangeOverview.body.metrics.totalPaidSalary).toBe('0.00');
+
+    const futureOverview = await request(app)
+      .get(`/api/employee/overview?from=${addDaysISO(today, 1)}&to=${addDaysISO(today, 2)}`)
+      .set('Cookie', empCookie);
+    expect(futureOverview.status).toBe(400);
+
+    const invalidOrderOverview = await request(app)
+      .get(`/api/employee/overview?from=${today}&to=2024-01-01`)
+      .set('Cookie', empCookie);
+    expect(invalidOrderOverview.status).toBe(400);
+
+    const pdfDownload = await request(app)
+      .get(`/api/employee/receipts/${receiptId}/pdf`)
+      .set('Cookie', empCookie);
+    expect(pdfDownload.status).toBe(200);
+    expect(pdfDownload.headers['content-type']).toContain('application/pdf');
+
+    // Paid work log is permanently locked against employee edits/corrections
+    const editPaid = await request(app)
+      .post(`/api/employee/work-logs/${workLogId}/correction-request`)
+      .set('Cookie', empCookie)
+      .send({ reason: 'Trying to modify paid work log' });
+    expect(editPaid.status).toBe(409);
+  });
+
+  it('computes accurate Reports & Analytics metrics, filters, and PDF export without double-counting', async () => {
+    const [ovRes, repRes] = await Promise.all([
+      request(app).get('/api/admin/overview?period=month').set('Cookie', adminCookie),
+      request(app).get('/api/admin/reports?period=month').set('Cookie', adminCookie),
+    ]);
+    expect(ovRes.status).toBe(200);
+    expect(repRes.status).toBe(200);
+
+    // Control Tower & Reports & Analytics must match identically
+    expect(ovRes.body.metrics.totalEmployees).toBe(repRes.body.employeeAnalytics.totalEmployees);
+    expect(ovRes.body.metrics.activeEmployees).toBe(repRes.body.employeeAnalytics.activeEmployees);
+    expect(ovRes.body.metrics.adminApprovedHours).toBe(repRes.body.hoursAnalytics.adminApprovedHours);
+    expect(ovRes.body.metrics.totalSalaryEarned).toBe(repRes.body.salaryAnalytics.totalSalaryEarned);
+    expect(ovRes.body.metrics.totalPaidSalary).toBe(repRes.body.salaryAnalytics.totalSalaryPaid);
+    expect(ovRes.body.metrics.pendingSalaryBalance).toBe(
+      repRes.body.salaryAnalytics.totalPendingSalary
+    );
+
+    expect(repRes.body.employeeAnalytics.totalEmployees).toBeGreaterThanOrEqual(1);
+    expect(repRes.body.employeeAnalytics.activeEmployees).toBeGreaterThanOrEqual(1);
+    expect(Number(repRes.body.hoursAnalytics.adminApprovedHours)).toBeGreaterThanOrEqual(0);
+    expect(Number(repRes.body.salaryAnalytics.totalSalaryEarned)).toBeGreaterThanOrEqual(0);
+    expect(Number(repRes.body.salaryAnalytics.totalSalaryPaid)).toBeGreaterThanOrEqual(0);
+    expect(Number(repRes.body.salaryAnalytics.totalPendingSalary)).toBeCloseTo(
+      Math.max(
+        0,
+        Number(repRes.body.salaryAnalytics.totalSalaryEarned) -
+          Number(repRes.body.salaryAnalytics.totalSalaryPaid)
+      ),
+      2
+    );
+
+    const empFiltered = await request(app)
+      .get(`/api/admin/reports?period=all&employeeId=${empProfileId}`)
+      .set('Cookie', adminCookie);
+    expect(empFiltered.status).toBe(200);
+    expect(empFiltered.body.charts.employeeWise.length).toBe(1);
+    expect(empFiltered.body.charts.employeeWise[0].employeeId).toBe(empProfileId);
+
+    const pdfRes = await request(app)
+      .get('/api/admin/reports/pdf?period=month')
+      .set('Cookie', adminCookie);
+    expect(pdfRes.status).toBe(200);
+    expect(pdfRes.headers['content-type']).toContain('application/pdf');
+  });
+
+  it('runs end-to-end Leave Management: Admin config, Employee apply/overlap/balance guard, Manager approve/reject, and notifications', async () => {
+    // Pick a future weekday (Monday-Saturday) in current month or next month
+    const today = getTodayKolkataISO();
+    const [ty, tm, td] = today.split('-').map(Number);
+    const d1 = new Date(Date.UTC(ty, tm - 1, td + 2));
+    if (d1.getUTCDay() === 0) d1.setUTCDate(d1.getUTCDate() + 1);
+    const d2 = new Date(d1.getTime() + 86400000);
+    if (d2.getUTCDay() === 0) d2.setUTCDate(d2.getUTCDate() + 1);
+    const date1ISO = d1.toISOString().slice(0, 10);
+    const date2ISO = d2.toISOString().slice(0, 10);
+
+    // 1. Admin configures monthly leave allowance (4 Paid, 2 Unpaid)
+    const cfgRes = await request(app)
+      .put(`/api/leaves/admin/config/${empProfileId}`)
+      .set('Cookie', adminCookie)
+      .send({
+        monthlyPaidAllowance: 4,
+        monthlyUnpaidAllowance: 2,
+        additionalLeaves: 0,
+        carryForwardEnabled: false,
+        carryForwardLimit: 0,
+        effectiveFrom: `${today.slice(0, 7)}-01`,
+        remarks: 'Test leave policy',
+      });
+    expect(cfgRes.status).toBe(200);
+
+    // 2. Employee checks summary
+    const sumBefore = await request(app)
+      .get('/api/leaves/employee/summary?period=month')
+      .set('Cookie', empCookie);
+    expect(sumBefore.status).toBe(200);
+    expect(sumBefore.body.balance.paid.totalAllocated).toBe(4);
+    expect(sumBefore.body.balance.paid.available).toBe(4);
+
+    // 3. Employee applies for Half-Day Paid leave (0.5 day)
+    const halfApply = await request(app)
+      .post('/api/leaves/employee/apply')
+      .set('Cookie', empCookie)
+      .send({
+        leaveType: 'PAID',
+        fromDate: date1ISO,
+        toDate: date1ISO,
+        durationType: 'HALF_DAY',
+        reason: 'Personal appointment half day',
+      });
+    expect(halfApply.status).toBe(201);
+    expect(halfApply.body.request.totalDays).toBe(0.5);
+    const halfReqId = halfApply.body.request.id;
+
+    // 4. Overlapping request must be rejected (409)
+    const overlapApply = await request(app)
+      .post('/api/leaves/employee/apply')
+      .set('Cookie', empCookie)
+      .send({
+        leaveType: 'PAID',
+        fromDate: date1ISO,
+        toDate: date1ISO,
+        durationType: 'FULL_DAY',
+        reason: 'Overlapping leave request',
+      });
+    expect(overlapApply.status).toBe(409);
+
+    // 5. Employee applies for 1-day Paid leave on date2
+    const fullApply = await request(app)
+      .post('/api/leaves/employee/apply')
+      .set('Cookie', empCookie)
+      .send({
+        leaveType: 'PAID',
+        fromDate: date2ISO,
+        toDate: date2ISO,
+        durationType: 'FULL_DAY',
+        reason: 'Family function leave',
+      });
+    expect(fullApply.status).toBe(201);
+    const fullReqId = fullApply.body.request.id;
+
+    // 6. Manager views assigned leave requests & approves half-day, rejects full-day
+    const mgrList = await request(app)
+      .get('/api/leaves/manager/requests?status=PENDING_MANAGER_APPROVAL')
+      .set('Cookie', mgrACookie);
+    expect(mgrList.status).toBe(200);
+    expect(mgrList.body.requests.length).toBeGreaterThanOrEqual(2);
+
+    const approveRes = await request(app)
+      .post(`/api/leaves/manager/${halfReqId}/approve`)
+      .set('Cookie', mgrACookie)
+      .send({ remarks: 'Approved half day' });
+    expect(approveRes.status).toBe(200);
+
+    const rejectRes = await request(app)
+      .post(`/api/leaves/manager/${fullReqId}/reject`)
+      .set('Cookie', mgrACookie)
+      .send({ reason: 'Project release deadline' });
+    expect(rejectRes.status).toBe(200);
+
+    // 7. Verify balance updated accurately (4 - 0.5 = 3.5; rejected 1d NOT deducted)
+    const sumAfter = await request(app)
+      .get(`/api/leaves/employee/summary?month=${date1ISO.slice(0, 7)}`)
+      .set('Cookie', empCookie);
+    expect(sumAfter.status).toBe(200);
+    expect(sumAfter.body.balance.paid.approvedTaken).toBe(0.5);
+    expect(sumAfter.body.balance.paid.available).toBe(3.5);
+
+    // 8. Admin company-wide view reflects both requests
+    const adminLeaves = await request(app)
+      .get(`/api/leaves/admin/requests?month=${date1ISO.slice(0, 7)}&employeeId=${empProfileId}`)
+      .set('Cookie', adminCookie);
+    expect(adminLeaves.status).toBe(200);
+    expect(adminLeaves.body.requests.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('computes accurate Revenue, Salary, Profit & Loss, Client Collections, and blocks Employee/Manager access (403)', async () => {
+    // 1. Confidential access control: Employee & Manager must get 403
+    const empForbid = await request(app)
+      .get('/api/admin/finance/overview?period=all')
+      .set('Cookie', empCookie);
+    expect(empForbid.status).toBe(403);
+
+    const mgrForbid = await request(app)
+      .get('/api/admin/finance/overview?period=all')
+      .set('Cookie', mgrACookie);
+    expect(mgrForbid.status).toBe(403);
+
+    // 2. Configure Employee salary rate 800 & Client billing rate 1000
+    const today = getTodayKolkataISO();
+    const rateRes = await request(app)
+      .post(`/api/admin/finance/rates/${empProfileId}`)
+      .set('Cookie', adminCookie)
+      .send({
+        salaryHourlyRate: 800,
+        billingHourlyRate: 1000,
+        effectiveFrom: `${today.slice(0, 4)}-01-01`,
+      });
+    expect(rateRes.status).toBe(201);
+
+    // 3. Verify P&L calculation (20% margin when billing 1000 vs salary 800)
+    const finRes = await request(app)
+      .get(`/api/admin/finance/overview?period=all&employeeId=${empProfileId}`)
+      .set('Cookie', adminCookie);
+    expect(finRes.status).toBe(200);
+    expect(finRes.body.employees.length).toBe(1);
+    const empRow = finRes.body.employees[0];
+    expect(empRow.totalRevenue).toBeGreaterThan(0);
+    expect(empRow.grossProfitOrLoss).toBeCloseTo(
+      empRow.totalRevenue - empRow.totalSalaryExpense,
+      2
+    );
+
+    // 4. Create Client Billing Record & record partial payment
+    const billRes = await request(app)
+      .post('/api/admin/finance/billings')
+      .set('Cookie', adminCookie)
+      .send({
+        employeeId: empProfileId,
+        clientName: 'Acme Global Corp',
+        projectName: 'Fabric Migration',
+        periodStart: `${today.slice(0, 4)}-01-01`,
+        periodEnd: today,
+      });
+    expect(billRes.status).toBe(201);
+    const billingId = billRes.body.billing.id;
+    const totalBill = Number(billRes.body.billing.totalBillableAmount);
+    expect(totalBill).toBeGreaterThan(0);
+
+    // Duplicate billing of same work logs must fail (409)
+    const dupBill = await request(app)
+      .post('/api/admin/finance/billings')
+      .set('Cookie', adminCookie)
+      .send({
+        employeeId: empProfileId,
+        clientName: 'Acme Global Corp',
+        periodStart: `${today.slice(0, 4)}-01-01`,
+        periodEnd: today,
+      });
+    expect(dupBill.status).toBe(409);
+
+    // Partial client payment
+    const partialAmt = Number((totalBill / 2).toFixed(2));
+    const payRes = await request(app)
+      .post('/api/admin/finance/payments')
+      .set('Cookie', adminCookie)
+      .send({
+        billingId,
+        idempotencyKey: `TEST_CLIPAY_${Date.now()}`,
+        amountReceived: partialAmt,
+        paymentDate: today,
+        paymentMethod: 'NEFT',
+        transactionReference: 'CLIUTR998877',
+      });
+    expect(payRes.status).toBe(201);
+
+    // PDF export
+    const pdfRes = await request(app)
+      .get('/api/admin/finance/export/pdf?period=all')
+      .set('Cookie', adminCookie);
+    expect(pdfRes.status).toBe(200);
+    expect(pdfRes.headers['content-type']).toContain('application/pdf');
+  });
+
+  it('invalidates other sessions when password changes and enforces brute-force lockout', async () => {
+    const otherLogin = await request(app).post('/api/auth/login').send({
+      email: empEmail,
+      password: empPass,
+      expectedRole: 'EMPLOYEE',
+    });
+    expect(otherLogin.status).toBe(200);
+    const otherSessionCookie = extractSessionCookie(otherLogin);
+
+    const changeRes = await request(app)
+      .post('/api/auth/change-password')
+      .set('Cookie', empCookie)
+      .send({
+        currentPassword: empPass,
+        newPassword: empNewPass,
+        confirmNewPassword: empNewPass,
+      });
+    expect(changeRes.status).toBe(200);
+
+    // Other device session cookie must now be rejected (401)
+    const staleMe = await request(app).get('/api/auth/me').set('Cookie', otherSessionCookie);
+    expect(staleMe.status).toBe(401);
+
+    // Brute-force lockout after 5 wrong password attempts
+    for (let i = 0; i < 5; i++) {
+      await request(app).post('/api/auth/login').send({
+        email: empEmail,
+        password: 'WrongPassword@1',
+        expectedRole: 'EMPLOYEE',
+      });
+    }
+    const lockedRes = await request(app).post('/api/auth/login').send({
+      email: empEmail,
+      password: empNewPass,
+      expectedRole: 'EMPLOYEE',
+    });
+    expect(lockedRes.status).toBe(423);
+    expect(lockedRes.body.remainingMinutes).toBeGreaterThanOrEqual(1);
+
+    // Manager brute-force lockout -> Admin inspects lock status -> Admin unlocks account
+    for (let i = 0; i < 5; i++) {
+      await request(app).post('/api/auth/login').send({
+        email: mgrBEmail,
+        password: 'WrongManagerPassword@1',
+        expectedRole: 'MANAGER',
+      });
+    }
+    const lockedMgrRes = await request(app).post('/api/auth/login').send({
+      email: mgrBEmail,
+      password: mgrBEmail,
+      expectedRole: 'MANAGER',
+    });
+    expect(lockedMgrRes.status).toBe(423);
+    expect(lockedMgrRes.body.remainingMinutes).toBeGreaterThanOrEqual(1);
+
+    const lockedMgrDetail = await request(app)
+      .get(`/api/admin/managers/${mgrBProfileId}`)
+      .set('Cookie', adminCookie);
+    expect(lockedMgrDetail.status).toBe(200);
+    expect(lockedMgrDetail.body.manager.isLocked).toBe(true);
+    expect(lockedMgrDetail.body.manager.failedLoginAttempts).toBe(5);
+
+    const unlockMgrRes = await request(app)
+      .post(`/api/admin/managers/${mgrBProfileId}/unlock`)
+      .set('Cookie', adminCookie)
+      .send({});
+    expect(unlockMgrRes.status).toBe(200);
+    expect(unlockMgrRes.body.isLocked).toBe(false);
+    expect(unlockMgrRes.body.failedLoginAttempts).toBe(0);
+
+    const unlockedMgrLogin = await request(app).post('/api/auth/login').send({
+      email: mgrBEmail,
+      password: mgrBEmail,
+      expectedRole: 'MANAGER',
+    });
+    expect(unlockedMgrLogin.status).toBe(200);
+
+    // All three roles: staying logged in preserves session; confirming logout revokes session & clears cookie
+    for (const [roleCookie, protectedEndpoint, expectedRole] of [
+      [empCookie, '/api/employee/overview', 'EMPLOYEE'],
+      [mgrACookie, '/api/manager/overview', 'MANAGER'],
+      [adminCookie, '/api/admin/overview', 'ADMIN'],
+    ] as const) {
+      const stayActive = await request(app).get('/api/auth/me').set('Cookie', roleCookie);
+      expect(stayActive.status).toBe(200);
+      expect(stayActive.body.user.role).toBe(expectedRole);
+
+      const logoutRes = await request(app).post('/api/auth/logout').set('Cookie', roleCookie);
+      expect(logoutRes.status).toBe(200);
+      const setCookies = Array.isArray(logoutRes.headers['set-cookie'])
+        ? logoutRes.headers['set-cookie'].join(';')
+        : String(logoutRes.headers['set-cookie'] || '');
+      expect(setCookies).toContain('lcap_session=');
+
+      const afterMe = await request(app).get('/api/auth/me').set('Cookie', roleCookie);
+      expect(afterMe.status).toBe(401);
+
+      const blockedProtected = await request(app).get(protectedEndpoint).set('Cookie', roleCookie);
+      expect(blockedProtected.status).toBe(401);
+    }
+  });
+});

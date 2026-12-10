@@ -1,0 +1,796 @@
+import { Router } from 'express';
+import bcrypt from 'bcryptjs';
+import { AccountStatus, Role } from '@prisma/client';
+import { env } from '../config/env.js';
+import { prisma } from '../config/prisma.js';
+import {
+  authRateLimiter,
+  clearSessionCookie,
+  requireAuth,
+  requireRole,
+  setSessionCookie,
+  signSessionJwt,
+} from '../middleware/auth.js';
+import { recordAuditLog } from '../services/audit.js';
+import { sendMail } from '../services/mailer.js';
+import { createNotification } from '../services/notifications.js';
+import {
+  generateRandomToken,
+  generateTotpSecret,
+  hashToken,
+  verifyTotpCode,
+} from '../utils/crypto.js';
+import {
+  changePasswordSchema,
+  employeeSignupSchema,
+  loginSchema,
+  passwordPolicySchema,
+} from '../utils/validators.js';
+
+const router = Router();
+
+function nextEmployeeCodeSuffix(seq: number): string {
+  return `LCAP-EMP-${String(seq).padStart(4, '0')}`;
+}
+
+/**
+ * POST /api/auth/employee/signup
+ * Public self-registration is strictly scoped to Role.EMPLOYEE.
+ */
+router.post('/employee/signup', authRateLimiter, async (req, res, next) => {
+  try {
+    const parsed = employeeSignupSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Validation failed.' });
+      return;
+    }
+
+    const { fullName, email, password } = parsed.data;
+
+    if (env.adminEmail && email === env.adminEmail) {
+      res.status(403).json({ error: 'This email address is reserved.' });
+      return;
+    }
+
+    const existing = await prisma.user.findUnique({ where: { email } });
+    if (existing) {
+      res.status(409).json({ error: 'An account with this email address already exists.' });
+      return;
+    }
+
+    const passwordHash = await bcrypt.hash(password, 12);
+    const rawVerifyToken = generateRandomToken(32);
+    const verifyTokenHash = hashToken(rawVerifyToken);
+
+    const createdUser = await prisma.$transaction(async (tx) => {
+      const count = await tx.employeeProfile.count();
+      const employeeCode = nextEmployeeCodeSuffix(count + 1);
+
+      const user = await tx.user.create({
+        data: {
+          email,
+          passwordHash,
+          role: Role.EMPLOYEE,
+          accountStatus: AccountStatus.PENDING_VERIFICATION,
+        },
+      });
+
+      await tx.employeeProfile.create({
+        data: {
+          userId: user.id,
+          employeeCode,
+          fullName,
+          profileCompletionPercent: 15,
+        },
+      });
+
+      await tx.emailVerificationToken.create({
+        data: {
+          userId: user.id,
+          tokenHash: verifyTokenHash,
+          expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
+        },
+      });
+
+      await recordAuditLog({
+        performedBy: user.id,
+        action: 'EMPLOYEE_SIGNUP',
+        entityType: 'USER',
+        entityId: user.id,
+        newValue: { email, role: 'EMPLOYEE', accountStatus: 'PENDING_VERIFICATION' },
+        ipAddress: req.ip,
+        tx,
+      });
+
+      return user;
+    });
+
+    const verifyUrl = `${env.appUrl}/verify-email?token=${rawVerifyToken}`;
+    const mailResult = await sendMail({
+      to: email,
+      subject: 'Verify your LCAPTECH Employee Account',
+      text: `Welcome to LCAPTECH, ${fullName}.\n\nPlease verify your email address by opening this link:\n${verifyUrl}\n\nThis link expires in 24 hours.`,
+    });
+
+    res.status(201).json({
+      message:
+        'Registration successful. Please verify your email address before logging in.',
+      userId: createdUser.id,
+      ...(env.isProduction || mailResult.delivered ? {} : { devVerificationToken: rawVerifyToken }),
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+/**
+ * POST /api/auth/verify-email
+ */
+router.post('/verify-email', authRateLimiter, async (req, res, next) => {
+  try {
+    const rawToken = String(req.body?.token || '').trim();
+    if (!rawToken) {
+      res.status(400).json({ error: 'Verification token is required.' });
+      return;
+    }
+
+    const tokenHash = hashToken(rawToken);
+    const tokenRecord = await prisma.emailVerificationToken.findUnique({
+      where: { tokenHash },
+      include: { user: { include: { employeeProfile: true } } },
+    });
+
+    if (!tokenRecord || tokenRecord.usedAt || tokenRecord.expiresAt <= new Date()) {
+      res.status(400).json({ error: 'Verification token is invalid or has expired.' });
+      return;
+    }
+
+    const verifySession = await prisma.$transaction(async (tx) => {
+      await tx.emailVerificationToken.update({
+        where: { id: tokenRecord.id },
+        data: { usedAt: new Date() },
+      });
+
+      const nextStatus =
+        tokenRecord.user.accountStatus === AccountStatus.PENDING_VERIFICATION
+          ? AccountStatus.PENDING_ADMIN_ACTIVATION
+          : tokenRecord.user.accountStatus;
+
+      await tx.user.update({
+        where: { id: tokenRecord.userId },
+        data: {
+          emailVerifiedAt: new Date(),
+          accountStatus: nextStatus,
+        },
+      });
+
+      const admins = await tx.user.findMany({
+        where: { role: Role.ADMIN, accountStatus: AccountStatus.ACTIVE },
+        select: { id: true },
+      });
+
+      for (const admin of admins) {
+        await createNotification({
+          userId: admin.id,
+          notificationType: 'NEW_EMPLOYEE_REGISTRATION',
+          title: 'New Employee Verified Email',
+          message: `${tokenRecord.user.employeeProfile?.fullName || tokenRecord.user.email} verified their email and is awaiting admin approval.`,
+          relatedRecordId: tokenRecord.user.employeeProfile?.id || tokenRecord.userId,
+          linkPath: '/admin/dashboard?tab=employees',
+          tx,
+        });
+      }
+
+      await recordAuditLog({
+        performedBy: tokenRecord.userId,
+        action: 'EMAIL_VERIFIED',
+        entityType: 'USER',
+        entityId: tokenRecord.userId,
+        newValue: { emailVerified: true, accountStatus: nextStatus },
+        ipAddress: req.ip,
+        tx,
+      });
+
+      const rawPlaceholder = generateRandomToken(32);
+      const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000);
+      const createdSess = await tx.session.create({
+        data: {
+          userId: tokenRecord.userId,
+          tokenHash: hashToken(rawPlaceholder),
+          rememberMe: false,
+          expiresAt,
+          userAgent: req.get('user-agent') || null,
+          ipAddress: req.ip || null,
+        },
+      });
+      const jwtToken = signSessionJwt(createdSess.id, tokenRecord.userId, false);
+      await tx.session.update({
+        where: { id: createdSess.id },
+        data: { tokenHash: hashToken(jwtToken) },
+      });
+
+      return { nextStatus, jwtToken };
+    });
+
+    setSessionCookie(res, verifySession.jwtToken, false);
+
+    res.json({
+      message:
+        'Email verified successfully. Redirecting to mandatory profile completion...',
+      redirectTo: '/employee/dashboard?tab=profile',
+      user: {
+        userId: tokenRecord.userId,
+        email: tokenRecord.user.email,
+        role: tokenRecord.user.role,
+        accountStatus: verifySession.nextStatus,
+        fullName: tokenRecord.user.employeeProfile?.fullName || tokenRecord.user.email,
+        mustChangePassword: tokenRecord.user.mustChangePassword,
+        profileCompletionPercent: tokenRecord.user.employeeProfile?.profileCompletionPercent ?? 15,
+      },
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+/**
+ * POST /api/auth/manager/accept-invite
+ * Activates a newly invited manager account using one-time token & custom password.
+ */
+router.post('/manager/accept-invite', authRateLimiter, async (req, res, next) => {
+  try {
+    const rawToken = String(req.body?.token || '').trim();
+    const parsedPassword = passwordPolicySchema.safeParse(req.body?.newPassword);
+    if (!rawToken || !parsedPassword.success) {
+      res.status(400).json({
+        error: parsedPassword.success
+          ? 'Activation token is required.'
+          : parsedPassword.error.issues[0]?.message,
+      });
+      return;
+    }
+
+    const tokenHash = hashToken(rawToken);
+    const invite = await prisma.managerInviteToken.findUnique({
+      where: { tokenHash },
+      include: { user: true },
+    });
+
+    if (!invite || invite.usedAt || invite.expiresAt <= new Date()) {
+      res.status(400).json({ error: 'Activation link is invalid or expired.' });
+      return;
+    }
+
+    if (invite.user.role !== Role.MANAGER) {
+      res.status(403).json({ error: 'Invalid invitation role.' });
+      return;
+    }
+
+    const passwordHash = await bcrypt.hash(parsedPassword.data, 12);
+    await prisma.$transaction(async (tx) => {
+      await tx.managerInviteToken.update({
+        where: { id: invite.id },
+        data: { usedAt: new Date() },
+      });
+
+      await tx.user.update({
+        where: { id: invite.userId },
+        data: {
+          passwordHash,
+          emailVerifiedAt: new Date(),
+          accountStatus: AccountStatus.ACTIVE,
+          mustChangePassword: false,
+        },
+      });
+
+      await recordAuditLog({
+        performedBy: invite.userId,
+        action: 'MANAGER_INVITE_ACCEPTED',
+        entityType: 'USER',
+        entityId: invite.userId,
+        ipAddress: req.ip,
+        tx,
+      });
+    });
+
+    res.json({ message: 'Manager account activated successfully. You can now log in.' });
+  } catch (err) {
+    next(err);
+  }
+});
+
+/**
+ * POST /api/auth/login
+ * Enforces role-isolated login portals, password validation, Admin email allowlist,
+ * Admin 2FA TOTP (if enabled), and brute-force lockout protection.
+ */
+router.post('/login', authRateLimiter, async (req, res, next) => {
+  try {
+    const parsed = loginSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid login input.' });
+      return;
+    }
+
+    const { email, password, rememberMe, totpCode } = parsed.data;
+    const expectedRole = req.body?.expectedRole as Role | undefined;
+
+    const user = await prisma.user.findUnique({
+      where: { email },
+      include: {
+        employeeProfile: {
+          select: { id: true, fullName: true, profileCompletionPercent: true },
+        },
+        managerProfile: { select: { id: true, fullName: true } },
+      },
+    });
+
+    if (!user || user.deletedAt !== null) {
+      res.status(401).json({ error: 'Invalid email or password.' });
+      return;
+    }
+
+    // Strict Admin email guard — fail closed unless ADMIN_EMAIL is configured and matches
+    if (user.role === Role.ADMIN && (!env.adminEmail || user.email !== env.adminEmail)) {
+      res.status(403).json({ error: 'This administrator account is not authorised.' });
+      return;
+    }
+
+    // Role portal guard — never let one role log in via another role's portal
+    if (expectedRole && user.role !== expectedRole) {
+      res.status(403).json({
+        error: `Please sign in using the ${user.role.toLowerCase()} login portal.`,
+      });
+      return;
+    }
+
+    if (user.lockedUntil && user.lockedUntil > new Date()) {
+      const remainingMinutes = Math.max(
+        1,
+        Math.ceil((user.lockedUntil.getTime() - Date.now()) / 60000)
+      );
+      res.status(423).json({
+        error: `Account temporarily locked due to repeated failed attempts. Please try again in ${remainingMinutes} minute${remainingMinutes === 1 ? '' : 's'} or contact your administrator.`,
+        lockedUntil: user.lockedUntil,
+        remainingMinutes,
+      });
+      return;
+    }
+
+    const passwordMatches = await bcrypt.compare(password, user.passwordHash);
+    if (!passwordMatches) {
+      const isExpiredLock = Boolean(user.lockedUntil && user.lockedUntil <= new Date());
+      const nextAttempts = isExpiredLock ? 1 : user.failedLoginAttempts + 1;
+      const lockedUntil = nextAttempts >= 5 ? new Date(Date.now() + 15 * 60 * 1000) : null;
+      await prisma.user.update({
+        where: { id: user.id },
+        data: { failedLoginAttempts: nextAttempts, lockedUntil },
+      });
+      res.status(401).json({ error: 'Invalid email or password.' });
+      return;
+    }
+
+    if (user.accountStatus === AccountStatus.PENDING_VERIFICATION) {
+      res.status(403).json({
+        error: 'Please verify your email address before signing in.',
+      });
+      return;
+    }
+
+    if (
+      user.accountStatus === AccountStatus.REJECTED ||
+      user.accountStatus === AccountStatus.SUSPENDED ||
+      user.accountStatus === AccountStatus.INACTIVE ||
+      user.accountStatus === AccountStatus.ARCHIVED
+    ) {
+      res.status(403).json({
+        error:
+          user.accountStatus === AccountStatus.REJECTED
+            ? 'Your account application was rejected by the administrator.'
+            : `Your account is ${user.accountStatus.toLowerCase()}. Contact your administrator.`,
+      });
+      return;
+    }
+
+    if (user.twoFactorEnabled) {
+      if (!totpCode) {
+        res.status(200).json({
+          requiresTwoFactor: true,
+          message: 'Enter the 6-digit authenticator verification code.',
+        });
+        return;
+      }
+      if (!user.twoFactorSecret || !verifyTotpCode(user.twoFactorSecret, totpCode)) {
+        res.status(401).json({ error: 'Invalid two-factor verification code.' });
+        return;
+      }
+    }
+
+    const rawSessionIdPlaceholder = generateRandomToken(32);
+    const expiresAt = new Date(
+      Date.now() + (rememberMe ? 30 * 24 : 24) * 60 * 60 * 1000
+    );
+
+    const session = await prisma.$transaction(async (tx) => {
+      await tx.user.update({
+        where: { id: user.id },
+        data: { failedLoginAttempts: 0, lockedUntil: null },
+      });
+
+      const createdSession = await tx.session.create({
+        data: {
+          userId: user.id,
+          tokenHash: hashToken(rawSessionIdPlaceholder),
+          rememberMe,
+          expiresAt,
+          userAgent: req.get('user-agent') || null,
+          ipAddress: req.ip || null,
+          sensitiveAccessVerifiedAt: new Date(),
+        },
+      });
+
+      const jwtToken = signSessionJwt(createdSession.id, user.id, rememberMe);
+      const updated = await tx.session.update({
+        where: { id: createdSession.id },
+        data: { tokenHash: hashToken(jwtToken) },
+      });
+
+      await recordAuditLog({
+        performedBy: user.id,
+        action: 'USER_LOGIN',
+        entityType: 'SESSION',
+        entityId: updated.id,
+        ipAddress: req.ip,
+        tx,
+      });
+
+      return { session: updated, jwtToken };
+    });
+
+    setSessionCookie(res, session.jwtToken, rememberMe);
+
+    const fullName =
+      user.employeeProfile?.fullName ||
+      user.managerProfile?.fullName ||
+      (user.role === Role.ADMIN ? 'System Administrator' : user.email);
+
+    res.json({
+      user: {
+        userId: user.id,
+        email: user.email,
+        role: user.role,
+        accountStatus: user.accountStatus,
+        fullName,
+        mustChangePassword: user.mustChangePassword,
+        profileCompletionPercent: user.employeeProfile?.profileCompletionPercent ?? 100,
+        twoFactorEnabled: user.twoFactorEnabled,
+      },
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+/**
+ * POST /api/auth/logout
+ */
+router.post('/logout', async (req, res, next) => {
+  try {
+    const rawCookie = req.cookies?.lcap_session as string | undefined;
+    if (rawCookie) {
+      await prisma.session.updateMany({
+        where: { tokenHash: hashToken(rawCookie), revokedAt: null },
+        data: { revokedAt: new Date() },
+      });
+    }
+    clearSessionCookie(res);
+    res.json({ message: 'Signed out successfully.' });
+  } catch (err) {
+    next(err);
+  }
+});
+
+/**
+ * POST /api/auth/forgot-password
+ */
+router.post('/forgot-password', authRateLimiter, async (req, res, next) => {
+  try {
+    const email = String(req.body?.email || '').trim().toLowerCase();
+    if (!email) {
+      res.status(400).json({ error: 'Email address is required.' });
+      return;
+    }
+
+    const user = await prisma.user.findUnique({ where: { email } });
+    if (user && user.role === Role.MANAGER) {
+      res.status(403).json({
+        error: 'Please contact your administrator.',
+      });
+      return;
+    }
+    let devResetToken: string | undefined;
+
+    if (user && !user.deletedAt && user.accountStatus !== AccountStatus.ARCHIVED) {
+      const rawToken = generateRandomToken(32);
+      await prisma.passwordResetToken.create({
+        data: {
+          userId: user.id,
+          tokenHash: hashToken(rawToken),
+          expiresAt: new Date(Date.now() + 60 * 60 * 1000),
+        },
+      });
+
+      const resetUrl = `${env.appUrl}/reset-password?token=${rawToken}`;
+      const mailRes = await sendMail({
+        to: email,
+        subject: 'LCAPTECH Password Reset Request',
+        text: `A password reset was requested for your account.\n\nReset link (valid for 1 hour):\n${resetUrl}\n\nIf you did not request this, ignore this message.`,
+      });
+      if (!env.isProduction && !mailRes.delivered) {
+        devResetToken = rawToken;
+      }
+    }
+
+    res.json({
+      message: 'If an account matches that email, a password reset link has been sent.',
+      ...(devResetToken ? { devResetToken } : {}),
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+/**
+ * POST /api/auth/reset-password
+ */
+router.post('/reset-password', authRateLimiter, async (req, res, next) => {
+  try {
+    const rawToken = String(req.body?.token || '').trim();
+    const parsedPass = passwordPolicySchema.safeParse(req.body?.newPassword);
+
+    if (!rawToken || !parsedPass.success) {
+      res.status(400).json({
+        error: parsedPass.success ? 'Reset token is required.' : parsedPass.error.issues[0]?.message,
+      });
+      return;
+    }
+
+    const tokenRecord = await prisma.passwordResetToken.findUnique({
+      where: { tokenHash: hashToken(rawToken) },
+      include: { user: { select: { role: true } } },
+    });
+
+    if (!tokenRecord || tokenRecord.usedAt || tokenRecord.expiresAt <= new Date()) {
+      res.status(400).json({ error: 'Password reset token is invalid or expired.' });
+      return;
+    }
+
+    if (tokenRecord.user.role === Role.MANAGER) {
+      res.status(403).json({ error: 'Please contact your administrator.' });
+      return;
+    }
+
+    const passwordHash = await bcrypt.hash(parsedPass.data, 12);
+
+    await prisma.$transaction(async (tx) => {
+      await tx.passwordResetToken.update({
+        where: { id: tokenRecord.id },
+        data: { usedAt: new Date() },
+      });
+
+      await tx.user.update({
+        where: { id: tokenRecord.userId },
+        data: { passwordHash, failedLoginAttempts: 0, lockedUntil: null },
+      });
+
+      await tx.session.updateMany({
+        where: { userId: tokenRecord.userId, revokedAt: null },
+        data: { revokedAt: new Date() },
+      });
+
+      await createNotification({
+        userId: tokenRecord.userId,
+        notificationType: 'PASSWORD_CHANGED',
+        title: 'Password Reset Completed',
+        message: 'Your account password was successfully reset and previous sessions were signed out.',
+        linkPath: '/employee/login',
+        tx,
+      });
+
+      await recordAuditLog({
+        performedBy: tokenRecord.userId,
+        action: 'PASSWORD_RESET',
+        entityType: 'USER',
+        entityId: tokenRecord.userId,
+        ipAddress: req.ip,
+        tx,
+      });
+    });
+
+    res.json({ message: 'Password updated successfully. You may now sign in.' });
+  } catch (err) {
+    next(err);
+  }
+});
+
+/**
+ * POST /api/auth/change-password
+ * Validates current password server-side, updates hash, revokes other active sessions.
+ */
+router.post('/change-password', requireAuth, async (req, res, next) => {
+  try {
+    const parsed = changePasswordSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid password input.' });
+      return;
+    }
+
+    const auth = req.auth!;
+    const { currentPassword, newPassword } = parsed.data;
+    const user = await prisma.user.findUnique({ where: { id: auth.userId } });
+
+    if (!user) {
+      res.status(404).json({ error: 'Account not found.' });
+      return;
+    }
+
+    if (user.role === Role.MANAGER) {
+      res.status(403).json({
+        error: 'Managers cannot change their own password. Please contact your administrator.',
+      });
+      return;
+    }
+
+    const matches = await bcrypt.compare(currentPassword, user.passwordHash);
+    if (!matches) {
+      res.status(400).json({ error: 'Current password is incorrect.' });
+      return;
+    }
+
+    if (currentPassword === newPassword) {
+      res.status(400).json({ error: 'New password must differ from current password.' });
+      return;
+    }
+
+    const passwordHash = await bcrypt.hash(newPassword, 12);
+
+    await prisma.$transaction(async (tx) => {
+      await tx.user.update({
+        where: { id: user.id },
+        data: { passwordHash, mustChangePassword: false },
+      });
+
+      // Invalidate all other active sessions cleanly
+      await tx.session.updateMany({
+        where: { userId: user.id, id: { not: auth.sessionId }, revokedAt: null },
+        data: { revokedAt: new Date() },
+      });
+
+      await createNotification({
+        userId: user.id,
+        notificationType: 'PASSWORD_CHANGED',
+        title: 'Password Changed Successfully',
+        message: 'Your LCAPTECH portal password was changed and other active sessions were signed out.',
+        emailTo: user.email,
+        tx,
+      });
+
+      await recordAuditLog({
+        performedBy: user.id,
+        action: 'PASSWORD_CHANGED',
+        entityType: 'USER',
+        entityId: user.id,
+        ipAddress: req.ip,
+        tx,
+      });
+    });
+
+    res.json({ message: 'Password Changed Successfully' });
+  } catch (err) {
+    next(err);
+  }
+});
+
+/**
+ * GET /api/auth/me
+ */
+router.get('/me', requireAuth, async (req, res, next) => {
+  try {
+    const auth = req.auth!;
+    const [unreadCount, user] = await Promise.all([
+      prisma.notification.count({
+        where: { userId: auth.userId, isRead: false },
+      }),
+      prisma.user.findUnique({
+        where: { id: auth.userId },
+        select: {
+          twoFactorEnabled: true,
+          mustChangePassword: true,
+          employeeProfile: { select: { profileCompletionPercent: true } },
+        },
+      }),
+    ]);
+
+    res.json({
+      user: {
+        ...auth,
+        mustChangePassword: Boolean(user?.mustChangePassword),
+        profileCompletionPercent: user?.employeeProfile?.profileCompletionPercent ?? 100,
+        twoFactorEnabled: Boolean(user?.twoFactorEnabled),
+        unreadNotifications: unreadCount,
+      },
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+/**
+ * Admin Two-Factor Authentication Setup & Toggle
+ */
+router.post('/admin/2fa/setup', requireAuth, requireRole(Role.ADMIN), async (req, res, next) => {
+  try {
+    const auth = req.auth!;
+    const secret = generateTotpSecret(20);
+    await prisma.user.update({
+      where: { id: auth.userId },
+      data: { twoFactorSecret: secret },
+    });
+
+    const otpauthUrl = `otpauth://totp/LCAPTECH:${encodeURIComponent(auth.email)}?secret=${secret}&issuer=LCAPTECH`;
+    res.json({ secret, otpauthUrl });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/admin/2fa/enable', requireAuth, requireRole(Role.ADMIN), async (req, res, next) => {
+  try {
+    const auth = req.auth!;
+    const code = String(req.body?.code || '').trim();
+    const user = await prisma.user.findUnique({ where: { id: auth.userId } });
+
+    if (!user?.twoFactorSecret || !verifyTotpCode(user.twoFactorSecret, code)) {
+      res.status(400).json({ error: 'Invalid verification code.' });
+      return;
+    }
+
+    await prisma.user.update({
+      where: { id: auth.userId },
+      data: { twoFactorEnabled: true },
+    });
+    await recordAuditLog({
+      performedBy: auth.userId,
+      action: 'ADMIN_2FA_ENABLED',
+      entityType: 'USER',
+      entityId: auth.userId,
+      ipAddress: req.ip,
+    });
+    res.json({ message: 'Two-factor authentication enabled successfully.' });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/admin/2fa/disable', requireAuth, requireRole(Role.ADMIN), async (req, res, next) => {
+  try {
+    const auth = req.auth!;
+    await prisma.user.update({
+      where: { id: auth.userId },
+      data: { twoFactorEnabled: false, twoFactorSecret: null },
+    });
+    await recordAuditLog({
+      performedBy: auth.userId,
+      action: 'ADMIN_2FA_DISABLED',
+      entityType: 'USER',
+      entityId: auth.userId,
+      ipAddress: req.ip,
+    });
+    res.json({ message: 'Two-factor authentication disabled.' });
+  } catch (err) {
+    next(err);
+  }
+});
+
+export default router;
+

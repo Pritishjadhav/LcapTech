@@ -1,0 +1,706 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  EMPLOYEE
+  MANAGER
+  ADMIN
+}
+
+enum AccountStatus {
+  PENDING_VERIFICATION
+  PENDING_ADMIN_ACTIVATION
+  ACTIVE
+  INACTIVE
+  REJECTED
+  SUSPENDED
+  ARCHIVED
+}
+
+enum ProfileCompletionStatus {
+  INCOMPLETE
+  PENDING_VERIFICATION
+  VERIFIED
+}
+
+enum VerificationStatus {
+  PENDING
+  VERIFIED
+  REJECTED
+}
+
+enum WorkLogApprovalStatus {
+  DRAFT
+  PENDING_MANAGER_APPROVAL
+  MANAGER_APPROVED
+  MANAGER_REJECTED
+  RETURNED_FOR_CORRECTION
+  PENDING_ADMIN_APPROVAL
+  ADMIN_APPROVED
+  ADMIN_REJECTED
+}
+
+enum WorkLogPaymentStatus {
+  UNPAID
+  SALARY_CALCULATED
+  PAYMENT_PENDING
+  PAID
+}
+
+enum PayrollStatus {
+  CALCULATED
+  PAYMENT_PENDING
+  PAID
+  CANCELLED
+}
+
+enum PaymentMethod {
+  BANK_TRANSFER
+  NEFT
+  RTGS
+  IMPS
+  UPI
+  CHEQUE
+  CASH
+  OTHER
+}
+
+enum ChangeApprovalStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum LeaveType {
+  PAID
+  UNPAID
+}
+
+enum LeaveDurationType {
+  FULL_DAY
+  HALF_DAY
+}
+
+enum LeaveRequestStatus {
+  PENDING_MANAGER_APPROVAL
+  APPROVED
+  REJECTED
+  CANCELLED
+}
+
+enum LeaveTransactionType {
+  ALLOCATION
+  ADJUSTMENT
+  CARRY_FORWARD
+  DEDUCTION
+  REVERSAL
+}
+
+enum ClientPaymentStatus {
+  UNPAID
+  PARTIAL
+  PAID
+}
+
+model User {
+  id                  String        @id @default(cuid())
+  email               String        @unique
+  passwordHash        String        @map("password_hash")
+  role                Role
+  accountStatus       AccountStatus @default(PENDING_VERIFICATION) @map("account_status")
+  emailVerifiedAt     DateTime?     @map("email_verified_at")
+  mustChangePassword  Boolean       @default(false) @map("must_change_password")
+  twoFactorEnabled    Boolean       @default(false) @map("two_factor_enabled")
+  twoFactorSecret     String?       @map("two_factor_secret")
+  failedLoginAttempts Int           @default(0) @map("failed_login_attempts")
+  lockedUntil         DateTime?     @map("locked_until")
+  createdAt           DateTime      @default(now()) @map("created_at")
+  updatedAt           DateTime      @updatedAt @map("updated_at")
+  deletedAt           DateTime?     @map("deleted_at")
+
+  employeeProfile         EmployeeProfile?
+  managerProfile          ManagerProfile?
+  sessions                Session[]
+  passwordResetTokens     PasswordResetToken[]
+  emailVerificationTokens EmailVerificationToken[]
+  managerInviteTokens     ManagerInviteToken[]
+  notifications           Notification[]
+  auditLogs               AuditLog[]               @relation("AuditPerformedBy")
+
+  @@index([role, accountStatus])
+  @@index([deletedAt])
+  @@map("users")
+}
+
+model EmployeeProfile {
+  id                        String                  @id @default(cuid())
+  userId                    String                  @unique @map("user_id")
+  employeeCode              String                  @unique @map("employee_code")
+  fullName                  String                  @map("full_name")
+  gender                    String?
+  encryptedAadhaarNumber    String?                 @map("encrypted_aadhaar_number")
+  aadhaarLast4              String?                 @map("aadhaar_last4")
+  encryptedPanNumber        String?                 @map("encrypted_pan_number")
+  panMasked                 String?                 @map("pan_masked")
+  encryptedUanNumber        String?                 @map("encrypted_uan_number")
+  uanNotApplicable          Boolean                 @default(false) @map("uan_not_applicable")
+  encryptedPfNumber         String?                 @map("encrypted_pf_number")
+  pfNotApplicable           Boolean                 @default(false) @map("pf_not_applicable")
+  phoneNumber               String?                 @map("phone_number")
+  dateOfBirth               DateTime?               @db.Date @map("date_of_birth")
+  residentialAddress        String?                 @map("residential_address")
+  profilePhotoUrl           String?                 @map("profile_photo_url")
+  kycVerifiedAt             DateTime?               @map("kyc_verified_at")
+  designation               String?
+  department                String?
+  dateOfJoining             DateTime?               @db.Date @map("date_of_joining")
+  reportingManagerId        String?                 @map("reporting_manager_id")
+  pendingReportingManagerId String?                 @map("pending_reporting_manager_id")
+  profileCompletionPercent  Int                     @default(15) @map("profile_completion_percent")
+  profileCompletionStatus   ProfileCompletionStatus @default(INCOMPLETE) @map("profile_completion_status")
+  createdAt                 DateTime                @default(now()) @map("created_at")
+  updatedAt                 DateTime                @updatedAt @map("updated_at")
+
+  user                  User                   @relation(fields: [userId], references: [id], onDelete: Restrict)
+  reportingManager      ManagerProfile?        @relation("ReportingManager", fields: [reportingManagerId], references: [id], onDelete: SetNull)
+  bankDetails           EmployeeBankDetail?
+  managerAssignments    ManagerAssignment[]
+  workLogs              WorkLog[]
+  salaryRates           SalaryRate[]
+  payrollRecords        PayrollRecord[]
+  payments              Payment[]
+  profileChangeRequests ProfileChangeRequest[]
+  leaveConfig           EmployeeLeaveConfig?
+  monthlyLeaveAllocs    MonthlyLeaveAllocation[]
+  leaveRequests         LeaveRequest[]
+  leaveTransactions     LeaveBalanceTransaction[]
+  clientBillingRates    ClientBillingRate[]
+  clientBillings        ClientBillingRecord[]
+  clientPayments        ClientPayment[]
+
+  @@index([reportingManagerId])
+  @@map("employee_profiles")
+}
+
+model ManagerProfile {
+  id            String    @id @default(cuid())
+  userId        String    @unique @map("user_id")
+  managerCode   String    @unique @map("manager_code")
+  fullName      String    @map("full_name")
+  phoneNumber   String    @map("phone_number")
+  department    String
+  designation   String
+  dateOfJoining DateTime  @db.Date @map("date_of_joining")
+  createdAt     DateTime  @default(now()) @map("created_at")
+  updatedAt     DateTime  @updatedAt @map("updated_at")
+
+  user              User                @relation(fields: [userId], references: [id], onDelete: Restrict)
+  assignedEmployees EmployeeProfile[]   @relation("ReportingManager")
+  assignments       ManagerAssignment[]
+  workLogs          WorkLog[]
+  leaveRequests     LeaveRequest[]
+
+  @@map("manager_profiles")
+}
+
+model EmployeeBankDetail {
+  id                     String             @id @default(cuid())
+  employeeId             String             @unique @map("employee_id")
+  accountHolderName      String             @map("account_holder_name")
+  bankName               String             @map("bank_name")
+  encryptedAccountNumber String             @map("encrypted_account_number")
+  accountLast4           String             @map("account_last4")
+  ifscCode               String             @map("ifsc_code")
+  branchName             String?            @map("branch_name")
+  accountType            String?            @map("account_type")
+  verificationStatus     VerificationStatus @default(PENDING) @map("verification_status")
+  createdAt              DateTime           @default(now()) @map("created_at")
+  updatedAt              DateTime           @updatedAt @map("updated_at")
+
+  employee EmployeeProfile @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+
+  @@map("employee_bank_details")
+}
+
+model ManagerAssignment {
+  id            String    @id @default(cuid())
+  employeeId    String    @map("employee_id")
+  managerId     String    @map("manager_id")
+  assignedBy    String    @map("assigned_by")
+  effectiveFrom DateTime  @default(now()) @map("effective_from")
+  effectiveTo   DateTime? @map("effective_to")
+
+  employee EmployeeProfile @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  manager  ManagerProfile  @relation(fields: [managerId], references: [id], onDelete: Restrict)
+
+  @@index([employeeId, effectiveTo])
+  @@index([managerId, effectiveTo])
+  @@map("manager_assignments")
+}
+
+model WorkLog {
+  id                 String                @id @default(cuid())
+  employeeId         String                @map("employee_id")
+  reportingManagerId String?               @map("reporting_manager_id")
+  workDate           DateTime              @db.Date @map("work_date")
+  startTime          String?               @map("start_time")
+  endTime            String?               @map("end_time")
+  breakMinutes       Int                   @default(0) @map("break_minutes")
+  hoursWorked        Decimal               @db.Decimal(6, 2) @map("hours_worked")
+  billableHours      Decimal?              @db.Decimal(6, 2) @map("billable_hours")
+  isBillable         Boolean               @default(true) @map("is_billable")
+  workDescription    String                @map("work_description")
+  remarks            String?
+  projectName        String?               @map("project_name")
+  attachmentPath     String?               @map("attachment_path")
+  attachmentName     String?               @map("attachment_name")
+  approvalStatus     WorkLogApprovalStatus @default(DRAFT) @map("approval_status")
+  paymentStatus      WorkLogPaymentStatus  @default(UNPAID) @map("payment_status")
+  submittedAt        DateTime?             @map("submitted_at")
+  managerApprovedAt  DateTime?             @map("manager_approved_at")
+  managerApprovedBy  String?               @map("manager_approved_by")
+  managerRemarks     String?               @map("manager_remarks")
+  adminApprovedAt    DateTime?             @map("admin_approved_at")
+  adminApprovedBy    String?               @map("admin_approved_by")
+  adminRemarks       String?               @map("admin_remarks")
+  approvedAt         DateTime?             @map("approved_at")
+  approvedBy         String?               @map("approved_by")
+  rejectionReason    String?               @map("rejection_reason")
+  createdAt          DateTime              @default(now()) @map("created_at")
+  updatedAt          DateTime              @updatedAt @map("updated_at")
+
+  employee         EmployeeProfile  @relation(fields: [employeeId], references: [id], onDelete: Restrict)
+  reportingManager ManagerProfile?  @relation(fields: [reportingManagerId], references: [id], onDelete: SetNull)
+  history          WorkLogHistory[]
+  payrollItem      PayrollItem?
+  clientBillingItem ClientBillingItem?
+
+  @@unique([employeeId, workDate])
+  @@index([reportingManagerId, approvalStatus])
+  @@index([approvalStatus, paymentStatus])
+  @@index([workDate])
+  @@map("work_logs")
+}
+
+model WorkLogHistory {
+  id             String   @id @default(cuid())
+  workLogId      String   @map("work_log_id")
+  action         String
+  previousStatus String?  @map("previous_status")
+  newStatus      String   @map("new_status")
+  previousData   Json?    @map("previous_data")
+  newData        Json?    @map("new_data")
+  performedBy    String   @map("performed_by")
+  remarks        String?
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  workLog WorkLog @relation(fields: [workLogId], references: [id], onDelete: Cascade)
+
+  @@index([workLogId, createdAt])
+  @@map("work_log_history")
+}
+
+model SalaryRate {
+  id            String    @id @default(cuid())
+  employeeId    String    @map("employee_id")
+  hourlyRate    Decimal   @db.Decimal(12, 2) @map("hourly_rate")
+  currency      String    @default("INR")
+  effectiveFrom DateTime  @db.Date @map("effective_from")
+  effectiveTo   DateTime? @db.Date @map("effective_to")
+  createdBy     String    @map("created_by")
+  createdAt     DateTime  @default(now()) @map("created_at")
+
+  employee EmployeeProfile @relation(fields: [employeeId], references: [id], onDelete: Restrict)
+
+  @@index([employeeId, effectiveFrom, effectiveTo])
+  @@map("salary_rates")
+}
+
+model PayrollRecord {
+  id                 String        @id @default(cuid())
+  employeeId         String        @map("employee_id")
+  periodStart        DateTime      @db.Date @map("period_start")
+  periodEnd          DateTime      @db.Date @map("period_end")
+  totalApprovedHours Decimal       @db.Decimal(8, 2) @map("total_approved_hours")
+  grossSalary        Decimal       @db.Decimal(12, 2) @map("gross_salary")
+  bonus              Decimal       @default(0) @db.Decimal(12, 2)
+  deductions         Decimal       @default(0) @db.Decimal(12, 2)
+  netSalary          Decimal       @db.Decimal(12, 2) @map("net_salary")
+  payrollStatus      PayrollStatus @default(CALCULATED) @map("payroll_status")
+  createdBy          String        @map("created_by")
+  createdAt          DateTime      @default(now()) @map("created_at")
+
+  employee EmployeeProfile @relation(fields: [employeeId], references: [id], onDelete: Restrict)
+  items    PayrollItem[]
+  payment  Payment?
+
+  @@index([employeeId, periodStart, periodEnd])
+  @@map("payroll_records")
+}
+
+model PayrollItem {
+  id                   String  @id @default(cuid())
+  payrollId            String  @map("payroll_id")
+  workLogId            String  @unique @map("work_log_id")
+  approvedHours        Decimal @db.Decimal(6, 2) @map("approved_hours")
+  applicableHourlyRate Decimal @db.Decimal(12, 2) @map("applicable_hourly_rate")
+  calculatedAmount     Decimal @db.Decimal(12, 2) @map("calculated_amount")
+
+  payroll PayrollRecord @relation(fields: [payrollId], references: [id], onDelete: Cascade)
+  workLog WorkLog       @relation(fields: [workLogId], references: [id], onDelete: Restrict)
+
+  @@index([payrollId])
+  @@map("payroll_items")
+}
+
+model Payment {
+  id                   String        @id @default(cuid())
+  payrollId            String        @unique @map("payroll_id")
+  employeeId           String        @map("employee_id")
+  idempotencyKey       String        @unique @map("idempotency_key")
+  amount               Decimal       @db.Decimal(12, 2)
+  paymentMethod        PaymentMethod @map("payment_method")
+  transactionReference String        @map("transaction_reference")
+  paymentDate          DateTime      @db.Date @map("payment_date")
+  paymentProof         String?       @map("payment_proof")
+  paymentStatus        String        @default("PAID") @map("payment_status")
+  remarks              String?
+  externalConfirmed    Boolean       @default(false) @map("external_confirmed")
+  recordedBy           String        @map("recorded_by")
+  createdAt            DateTime      @default(now()) @map("created_at")
+
+  payroll  PayrollRecord   @relation(fields: [payrollId], references: [id], onDelete: Restrict)
+  employee EmployeeProfile @relation(fields: [employeeId], references: [id], onDelete: Restrict)
+  receipt  PaymentReceipt?
+
+  @@index([employeeId, paymentDate])
+  @@map("payments")
+}
+
+model PaymentReceipt {
+  id                String   @id @default(cuid())
+  paymentId         String   @unique @map("payment_id")
+  receiptNumber     String   @unique @map("receipt_number")
+  verificationToken String   @unique @map("verification_token")
+  receiptSnapshot   Json     @map("receipt_snapshot")
+  receiptFilePath   String   @map("receipt_file_path")
+  generatedAt       DateTime @default(now()) @map("generated_at")
+
+  payment Payment @relation(fields: [paymentId], references: [id], onDelete: Restrict)
+
+  @@map("payment_receipts")
+}
+
+model Notification {
+  id               String   @id @default(cuid())
+  userId           String   @map("user_id")
+  notificationType String   @map("notification_type")
+  title            String
+  message          String
+  relatedRecordId  String?  @map("related_record_id")
+  linkPath         String?  @map("link_path")
+  metadata         Json?
+  isRead           Boolean  @default(false) @map("is_read")
+  createdAt        DateTime @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, isRead, createdAt])
+  @@map("notifications")
+}
+
+model ProfileChangeRequest {
+  id               String               @id @default(cuid())
+  employeeId       String               @map("employee_id")
+  requestedChanges Json                 @map("requested_changes")
+  approvalStatus   ChangeApprovalStatus @default(PENDING) @map("approval_status")
+  reviewedBy       String?              @map("reviewed_by")
+  reviewedAt       DateTime?            @map("reviewed_at")
+  remarks          String?
+  createdAt        DateTime             @default(now()) @map("created_at")
+
+  employee EmployeeProfile @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+
+  @@index([employeeId, approvalStatus])
+  @@map("profile_change_requests")
+}
+
+model AuditLog {
+  id                    String   @id @default(cuid())
+  performedBy           String?  @map("performed_by")
+  action                String
+  entityType            String   @map("entity_type")
+  entityId              String   @map("entity_id")
+  redactedPreviousValue Json?    @map("redacted_previous_value")
+  redactedNewValue      Json?    @map("redacted_new_value")
+  ipAddress             String?  @map("ip_address")
+  createdAt             DateTime @default(now()) @map("created_at")
+
+  actor User? @relation("AuditPerformedBy", fields: [performedBy], references: [id], onDelete: SetNull)
+
+  @@index([entityType, entityId])
+  @@index([createdAt])
+  @@map("audit_logs")
+}
+
+model Session {
+  id         String    @id @default(cuid())
+  userId     String    @map("user_id")
+  tokenHash  String    @unique @map("token_hash")
+  rememberMe Boolean   @default(false) @map("remember_me")
+  expiresAt  DateTime  @map("expires_at")
+  revokedAt  DateTime? @map("revoked_at")
+  userAgent                 String?   @map("user_agent")
+  ipAddress                 String?   @map("ip_address")
+  sensitiveAccessVerifiedAt DateTime? @map("sensitive_access_verified_at")
+  createdAt                 DateTime  @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, expiresAt])
+  @@map("sessions")
+}
+
+model PasswordResetToken {
+  id        String    @id @default(cuid())
+  userId    String    @map("user_id")
+  tokenHash String    @unique @map("token_hash")
+  expiresAt DateTime  @map("expires_at")
+  usedAt    DateTime? @map("used_at")
+  createdAt DateTime  @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("password_reset_tokens")
+}
+
+model EmailVerificationToken {
+  id        String    @id @default(cuid())
+  userId    String    @map("user_id")
+  tokenHash String    @unique @map("token_hash")
+  expiresAt DateTime  @map("expires_at")
+  usedAt    DateTime? @map("used_at")
+  createdAt DateTime  @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("email_verification_tokens")
+}
+
+model ManagerInviteToken {
+  id        String    @id @default(cuid())
+  userId    String    @map("user_id")
+  tokenHash String    @unique @map("token_hash")
+  expiresAt DateTime  @map("expires_at")
+  usedAt    DateTime? @map("used_at")
+  createdAt DateTime  @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("manager_invite_tokens")
+}
+
+model SystemSetting {
+  id        String   @id @default(cuid())
+  key       String   @unique
+  value     String
+  updatedBy String?  @map("updated_by")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@map("system_settings")
+}
+
+model EmployeeLeaveConfig {
+  id                     String    @id @default(cuid())
+  employeeId             String    @unique @map("employee_id")
+  monthlyPaidAllowance   Decimal   @default(0) @db.Decimal(5, 2) @map("monthly_paid_allowance")
+  monthlyUnpaidAllowance Decimal   @default(0) @db.Decimal(5, 2) @map("monthly_unpaid_allowance")
+  additionalLeaves       Decimal   @default(0) @db.Decimal(5, 2) @map("additional_leaves")
+  carryForwardEnabled    Boolean   @default(false) @map("carry_forward_enabled")
+  carryForwardLimit      Decimal   @default(0) @db.Decimal(5, 2) @map("carry_forward_limit")
+  effectiveFrom          DateTime  @db.Date @map("effective_from")
+  effectiveTo            DateTime? @db.Date @map("effective_to")
+  remarks                String?
+  configuredBy           String    @map("configured_by")
+  createdAt              DateTime  @default(now()) @map("created_at")
+  updatedAt              DateTime  @updatedAt @map("updated_at")
+
+  employee EmployeeProfile @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+
+  @@map("employee_leave_configs")
+}
+
+model MonthlyLeaveAllocation {
+  id                 String   @id @default(cuid())
+  employeeId         String   @map("employee_id")
+  monthKey           String?  @map("month_key")
+  effectiveFrom      DateTime @db.Date @map("effective_from")
+  effectiveTo        DateTime @db.Date @map("effective_to")
+  paidAllowance      Decimal  @default(0) @db.Decimal(5, 2) @map("paid_allowance")
+  unpaidAllowance    Decimal  @default(0) @db.Decimal(5, 2) @map("unpaid_allowance")
+  additionalLeaves   Decimal  @default(0) @db.Decimal(5, 2) @map("additional_leaves")
+  carryForwardLeaves Decimal  @default(0) @db.Decimal(5, 2) @map("carry_forward_leaves")
+  remarks            String?
+  configuredBy       String   @map("configured_by")
+  createdAt          DateTime @default(now()) @map("created_at")
+  updatedAt          DateTime @updatedAt @map("updated_at")
+
+  employee EmployeeProfile @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+
+  @@index([employeeId, monthKey])
+  @@index([employeeId, effectiveFrom, effectiveTo])
+  @@map("monthly_leave_allocations")
+}
+
+model LeaveRequest {
+  id                 String             @id @default(cuid())
+  employeeId         String             @map("employee_id")
+  reportingManagerId String?            @map("reporting_manager_id")
+  leaveType          LeaveType          @map("leave_type")
+  fromDate           DateTime           @db.Date @map("from_date")
+  toDate             DateTime           @db.Date @map("to_date")
+  durationType       LeaveDurationType  @default(FULL_DAY) @map("duration_type")
+  totalDays          Decimal            @db.Decimal(5, 2) @map("total_days")
+  monthlyBreakdown   Json?              @map("monthly_breakdown")
+  reason             String
+  status             LeaveRequestStatus @default(PENDING_MANAGER_APPROVAL)
+  appliedAt          DateTime           @default(now()) @map("applied_at")
+  managerDecisionAt  DateTime?          @map("manager_decision_at")
+  managerDecisionBy  String?            @map("manager_decision_by")
+  managerRemarks     String?            @map("manager_remarks")
+  rejectionReason    String?            @map("rejection_reason")
+  cancelledAt        DateTime?          @map("cancelled_at")
+  createdAt          DateTime           @default(now()) @map("created_at")
+  updatedAt          DateTime           @updatedAt @map("updated_at")
+
+  employee         EmployeeProfile           @relation(fields: [employeeId], references: [id], onDelete: Restrict)
+  reportingManager ManagerProfile?           @relation(fields: [reportingManagerId], references: [id], onDelete: SetNull)
+  history          LeaveApprovalHistory[]
+  transactions     LeaveBalanceTransaction[]
+
+  @@index([employeeId, status])
+  @@index([reportingManagerId, status])
+  @@index([fromDate, toDate])
+  @@map("leave_requests")
+}
+
+model LeaveBalanceTransaction {
+  id              String               @id @default(cuid())
+  employeeId      String               @map("employee_id")
+  leaveRequestId  String?              @map("leave_request_id")
+  monthKey        String               @map("month_key")
+  leaveType       LeaveType            @map("leave_type")
+  transactionType LeaveTransactionType @map("transaction_type")
+  days            Decimal              @db.Decimal(5, 2)
+  balanceAfter    Decimal              @db.Decimal(5, 2) @map("balance_after")
+  remarks         String?
+  performedBy     String               @map("performed_by")
+  createdAt       DateTime             @default(now()) @map("created_at")
+
+  employee     EmployeeProfile @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  leaveRequest LeaveRequest?   @relation(fields: [leaveRequestId], references: [id], onDelete: SetNull)
+
+  @@index([employeeId, monthKey])
+  @@map("leave_balance_transactions")
+}
+
+model LeaveApprovalHistory {
+  id             String   @id @default(cuid())
+  leaveRequestId String   @map("leave_request_id")
+  action         String
+  previousStatus String?  @map("previous_status")
+  newStatus      String   @map("new_status")
+  performedBy    String   @map("performed_by")
+  remarks        String?
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  leaveRequest LeaveRequest @relation(fields: [leaveRequestId], references: [id], onDelete: Cascade)
+
+  @@index([leaveRequestId])
+  @@map("leave_approval_history")
+}
+
+model ClientBillingRate {
+  id            String    @id @default(cuid())
+  employeeId    String    @map("employee_id")
+  hourlyRate    Decimal   @db.Decimal(12, 2) @map("hourly_rate")
+  currency      String    @default("INR")
+  effectiveFrom DateTime  @db.Date @map("effective_from")
+  effectiveTo   DateTime? @db.Date @map("effective_to")
+  createdBy     String    @map("created_by")
+  createdAt     DateTime  @default(now()) @map("created_at")
+
+  employee EmployeeProfile @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+
+  @@index([employeeId, effectiveFrom, effectiveTo])
+  @@map("client_billing_rates")
+}
+
+model ClientBillingRecord {
+  id                  String              @id @default(cuid())
+  employeeId          String              @map("employee_id")
+  clientName          String              @map("client_name")
+  projectName         String?             @map("project_name")
+  periodStart         DateTime            @db.Date @map("period_start")
+  periodEnd           DateTime            @db.Date @map("period_end")
+  totalBillableHours  Decimal             @db.Decimal(8, 2) @map("total_billable_hours")
+  totalBillableAmount Decimal             @db.Decimal(12, 2) @map("total_billable_amount")
+  amountReceived      Decimal             @default(0) @db.Decimal(12, 2) @map("amount_received")
+  outstandingAmount   Decimal             @db.Decimal(12, 2) @map("outstanding_amount")
+  paymentStatus       ClientPaymentStatus @default(UNPAID) @map("payment_status")
+  remarks             String?
+  createdBy           String              @map("created_by")
+  createdAt           DateTime            @default(now()) @map("created_at")
+  updatedAt           DateTime            @updatedAt @map("updated_at")
+
+  employee EmployeeProfile     @relation(fields: [employeeId], references: [id], onDelete: Restrict)
+  items    ClientBillingItem[]
+  payments ClientPayment[]
+
+  @@index([employeeId, periodStart, periodEnd])
+  @@index([paymentStatus])
+  @@map("client_billing_records")
+}
+
+model ClientBillingItem {
+  id                    String  @id @default(cuid())
+  billingId             String  @map("billing_id")
+  workLogId             String  @unique @map("work_log_id")
+  billableHours         Decimal @db.Decimal(6, 2) @map("billable_hours")
+  applicableBillingRate Decimal @db.Decimal(12, 2) @map("applicable_billing_rate")
+  billedAmount          Decimal @db.Decimal(12, 2) @map("billed_amount")
+
+  billing ClientBillingRecord @relation(fields: [billingId], references: [id], onDelete: Cascade)
+  workLog WorkLog             @relation(fields: [workLogId], references: [id], onDelete: Restrict)
+
+  @@index([billingId])
+  @@map("client_billing_items")
+}
+
+model ClientPayment {
+  id                   String        @id @default(cuid())
+  billingId            String        @map("billing_id")
+  employeeId           String        @map("employee_id")
+  idempotencyKey       String        @unique @map("idempotency_key")
+  amountReceived       Decimal       @db.Decimal(12, 2) @map("amount_received")
+  paymentDate          DateTime      @db.Date @map("payment_date")
+  paymentMethod        PaymentMethod @map("payment_method")
+  transactionReference String        @map("transaction_reference")
+  remarks              String?
+  recordedBy           String        @map("recorded_by")
+  createdAt            DateTime      @default(now()) @map("created_at")
+
+  billing  ClientBillingRecord @relation(fields: [billingId], references: [id], onDelete: Cascade)
+  employee EmployeeProfile     @relation(fields: [employeeId], references: [id], onDelete: Restrict)
+
+  @@index([billingId])
+  @@index([paymentDate])
+  @@map("client_payments")
+}
+

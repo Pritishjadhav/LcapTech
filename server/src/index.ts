@@ -1,0 +1,78 @@
+import fs from 'fs';
+import path from 'path';
+import express, { NextFunction, Request, Response } from 'express';
+import cookieParser from 'cookie-parser';
+import cors from 'cors';
+import helmet from 'helmet';
+import { env } from './config/env.js';
+import { apiRateLimiter, csrfOriginCheck } from './middleware/auth.js';
+import adminRoutes from './routes/admin.js';
+import authRoutes from './routes/auth.js';
+import employeeRoutes from './routes/employee.js';
+import managerRoutes from './routes/manager.js';
+import notificationRoutes from './routes/notifications.js';
+import leaveRoutes from './routes/leaves.js';
+import financeRoutes from './routes/finance.js';
+
+export function createApp() {
+  const app = express();
+
+  app.set('trust proxy', 1);
+  app.use(
+    helmet({
+      crossOriginResourcePolicy: { policy: 'same-origin' },
+    })
+  );
+  app.use(
+    cors({
+      origin: [env.appUrl, 'http://localhost:5173', 'http://localhost:5174'],
+      credentials: true,
+    })
+  );
+  app.use(express.json({ limit: '1mb' }));
+  app.use(express.urlencoded({ extended: false, limit: '1mb' }));
+  app.use(cookieParser());
+  app.use('/api', apiRateLimiter, csrfOriginCheck);
+
+  app.get('/api/health', (_req, res) => {
+    res.json({ status: 'ok', timezone: 'Asia/Kolkata' });
+  });
+
+  app.use('/api/auth', authRoutes);
+  app.use('/api/employee', employeeRoutes);
+  app.use('/api/manager', managerRoutes);
+  app.use('/api/admin', adminRoutes);
+  app.use('/api/notifications', notificationRoutes);
+  app.use('/api/leaves', leaveRoutes);
+  app.use('/api/admin/finance', financeRoutes);
+
+  // Serve built Vite SPA in production if `dist/` exists
+  const distPath = path.resolve(process.cwd(), 'dist');
+  if (env.isProduction && fs.existsSync(distPath)) {
+    app.use(express.static(distPath));
+    app.get(/^(?!\/api\/).*/, (_req, res) => {
+      res.sendFile(path.join(distPath, 'index.html'));
+    });
+  }
+
+  // Centralized error handler — never expose internal secrets or stack traces to clients
+  app.use((err: any, _req: Request, res: Response, _next: NextFunction) => {
+    if (!env.isProduction) {
+      console.error('[api:error]', err?.message || err);
+    }
+    const status = typeof err?.statusCode === 'number' ? err.statusCode : 500;
+    const message =
+      status < 500 ? err.message : 'An unexpected server error occurred. Please try again.';
+    res.status(status).json({ error: message });
+  });
+
+  return app;
+}
+
+if (process.env.NODE_ENV !== 'test') {
+  const app = createApp();
+  app.listen(env.port, () => {
+    console.log(`[server] LCAPTECH API server listening on http://localhost:${env.port}`);
+  });
+}
+
