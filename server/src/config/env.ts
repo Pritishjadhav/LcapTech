@@ -8,12 +8,16 @@ function requireSecret(name: string, minLength = 32): string {
   return val;
 }
 
+const railwayOrigin = process.env.RAILWAY_PUBLIC_DOMAIN
+  ? `https://${process.env.RAILWAY_PUBLIC_DOMAIN}`
+  : '';
+
 export const env = {
   nodeEnv: process.env.NODE_ENV || 'development',
   isProduction: process.env.NODE_ENV === 'production',
   port: Number(process.env.PORT || 4000),
-  appUrl: (process.env.APP_URL || 'http://localhost:5173').replace(/\/$/, ''),
-  apiUrl: (process.env.API_URL || 'http://localhost:4000').replace(/\/$/, ''),
+  appUrl: (process.env.APP_URL || railwayOrigin || 'http://localhost:5173').replace(/\/$/, ''),
+  apiUrl: (process.env.API_URL || railwayOrigin || 'http://localhost:4000').replace(/\/$/, ''),
   jwtSecret: requireSecret('JWT_SECRET', 32),
   encryptionKey: requireSecret('ENCRYPTION_KEY', 64),
   adminEmail: (process.env.ADMIN_EMAIL || '').trim().toLowerCase(),

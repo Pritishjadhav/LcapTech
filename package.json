@@ -3,11 +3,15 @@
   "private": true,
   "version": "1.0.0",
   "type": "module",
+  "engines": {
+    "node": ">=20.18.0 <23.0.0"
+  },
   "scripts": {
     "dev": "vite",
     "dev:server": "tsx watch server/src/index.ts",
     "dev:all": "concurrently -n WEB,API -c blue,cyan \"npm run dev\" \"npm run dev:server\"",
-    "build": "vite build",
+    "build": "prisma generate && vite build && tsc -p tsconfig.server.json",
+    "build:client": "vite build",
     "build:server": "tsc -p tsconfig.server.json",
     "preview": "vite preview",
     "start": "NODE_ENV=production node server/dist/server/src/index.js",

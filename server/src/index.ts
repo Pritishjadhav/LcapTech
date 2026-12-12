@@ -71,8 +71,8 @@ export function createApp() {
 
 if (process.env.NODE_ENV !== 'test') {
   const app = createApp();
-  app.listen(env.port, () => {
-    console.log(`[server] LCAPTECH API server listening on http://localhost:${env.port}`);
+  app.listen(env.port, '0.0.0.0', () => {
+    console.log(`[server] LCAPTECH API server listening on http://0.0.0.0:${env.port}`);
   });
 }
 
