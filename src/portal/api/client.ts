@@ -56,11 +56,22 @@ export async function apiRequest<T = any>(
     ) {
       window.dispatchEvent(new CustomEvent('lcap:session-expired'));
     }
-    throw new ApiError(
-      data?.error || `Request failed with status ${res.status}`,
-      res.status,
-      data
-    );
+    const fallbackMessage =
+      res.status === 400
+        ? 'Invalid request. Please check your input.'
+        : res.status === 401
+          ? 'Invalid credentials. Please check your email and password.'
+          : res.status === 403
+            ? 'Unauthorized access. You do not have permission to perform this action.'
+            : res.status === 429
+              ? 'Too many login attempts. Please wait a few minutes and try again.'
+              : res.status === 503
+                ? 'Service temporarily unavailable. Please try again shortly.'
+                : res.status >= 500
+                  ? 'Internal server error or backend service unavailable. Please try again shortly.'
+                  : `Request failed with status ${res.status}`;
+
+    throw new ApiError(data?.error || fallbackMessage, res.status, data);
   }
 
   return data as T;

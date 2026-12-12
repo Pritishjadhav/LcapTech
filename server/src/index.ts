@@ -57,9 +57,25 @@ export function createApp() {
 
   // Centralized error handler — never expose internal secrets or stack traces to clients
   app.use((err: any, _req: Request, res: Response, _next: NextFunction) => {
-    if (!env.isProduction) {
-      console.error('[api:error]', err?.message || err);
+    const isDbUnavailable =
+      err?.code === 'P1001' ||
+      err?.code === 'P1002' ||
+      err?.name === 'PrismaClientInitializationError';
+
+    console.error('[api:error]', {
+      name: err?.name || 'Error',
+      code: err?.code || null,
+      statusCode: err?.statusCode || (isDbUnavailable ? 503 : 500),
+      message: err?.message || 'Unexpected error',
+    });
+
+    if (isDbUnavailable) {
+      res.status(503).json({
+        error: 'Database service temporarily unavailable. Please try again shortly.',
+      });
+      return;
     }
+
     const status = typeof err?.statusCode === 'number' ? err.statusCode : 500;
     const message =
       status < 500 ? err.message : 'An unexpected server error occurred. Please try again.';
