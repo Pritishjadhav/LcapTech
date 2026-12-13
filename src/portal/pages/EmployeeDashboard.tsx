@@ -131,7 +131,6 @@ export function EmployeeDashboard() {
   // Profile state
   const [profileData, setProfileData] = useState<any>(null);
   const [activeManagers, setActiveManagers] = useState<any[]>([]);
-  const [pendingChangeRequests, setPendingChangeRequests] = useState<any[]>([]);
   const [profileEditing, setProfileEditing] = useState(false);
   const [profileDirty, setProfileDirty] = useState(false);
   const [profileForm, setProfileForm] = useState({
@@ -273,7 +272,6 @@ export function EmployeeDashboard() {
       const res = await apiRequest<any>('/api/employee/profile');
       setProfileData(res.profile);
       setActiveManagers(res.activeManagers || []);
-      setPendingChangeRequests(res.pendingChangeRequests || []);
       setProfileForm({
         fullName: res.profile.fullName || '',
         gender: res.profile.gender || 'Prefer Not to Say',
@@ -774,16 +772,6 @@ export function EmployeeDashboard() {
               </button>
             ) : null}
           </div>
-
-          {pendingChangeRequests.length > 0 && (
-            <div className="rounded-2xl border border-[#BFDBFE] bg-[#EFF6FF] p-4 text-xs text-[#1E40AF]">
-              <p className="font-bold">Sensitive Update Pending Admin Verification</p>
-              <p className="mt-0.5">
-                You have {pendingChangeRequests.length} queued change request(s) awaiting Admin
-                approval before verified ID, bank, or reporting manager fields update.
-              </p>
-            </div>
-          )}
 
           {profileMsg && (
             <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-medium text-emerald-800 flex items-center gap-2">

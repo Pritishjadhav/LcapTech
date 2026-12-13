@@ -5,7 +5,6 @@ import {
   Activity,
   AlertCircle,
   ArrowLeft,
-  BadgeCheck,
   Briefcase,
   Building2,
   Calendar,
@@ -32,7 +31,6 @@ import {
   User,
   UserCheck,
   UserX,
-  X,
 } from 'lucide-react';
 import { apiRequest, getReceiptPdfUrl } from '../api/client';
 import { AdminLeaveConfigPanel } from '../components/AdminLeaveConfigPanel';
@@ -117,7 +115,7 @@ const SIDEBAR_ITEMS: Array<{
   { id: 'overview', label: 'Overview', icon: LayoutDashboard },
   { id: 'personal', label: 'Personal Details', icon: User },
   { id: 'employment', label: 'Employment Details', icon: Briefcase },
-  { id: 'kyc', label: 'KYC Verification', icon: FileCheck2 },
+  { id: 'kyc', label: 'KYC Details', icon: FileCheck2 },
   { id: 'bank', label: 'Bank Details', icon: Building2 },
   { id: 'salary_billing', label: 'Salary & Billing Configuration', icon: IndianRupee },
   { id: 'leaves', label: 'Leave Management', icon: Calendar },
@@ -171,28 +169,9 @@ export function AdminEmployeeWorkspace() {
   const [overviewData, setOverviewData] = useState<any>(null);
   const [overviewLoading, setOverviewLoading] = useState(false);
 
-  // Personal & Employment Edit forms
-  const [personalForm, setPersonalForm] = useState({
-    fullName: '',
-    phoneNumber: '',
-    dateOfBirth: '',
-    gender: '',
-    profilePhotoUrl: '',
-    residentialAddress: '',
-  });
+  // Admin-controlled Reporting Manager assignment
   const [employmentForm, setEmploymentForm] = useState({
-    department: '',
-    designation: '',
-    dateOfJoining: '',
     reportingManagerId: '',
-  });
-  const [bankForm, setBankForm] = useState({
-    accountHolderName: '',
-    bankName: '',
-    bankAccountNumber: '',
-    ifscCode: '',
-    branchName: '',
-    accountType: '',
   });
   const [savingSection, setSavingSection] = useState(false);
 
@@ -285,27 +264,8 @@ export function AdminEmployeeWorkspace() {
       setEmployee(emp);
       setManagers(mgrRes.managers || []);
 
-      setPersonalForm({
-        fullName: emp.fullName || '',
-        phoneNumber: emp.phoneNumber || '',
-        dateOfBirth: emp.dateOfBirth || '',
-        gender: emp.gender || '',
-        profilePhotoUrl: emp.profilePhotoUrl || '',
-        residentialAddress: emp.residentialAddress || '',
-      });
       setEmploymentForm({
-        department: emp.department || '',
-        designation: emp.designation || '',
-        dateOfJoining: emp.dateOfJoining || '',
         reportingManagerId: emp.reportingManagerId || '',
-      });
-      setBankForm({
-        accountHolderName: emp.bankDetails?.accountHolderName || '',
-        bankName: emp.bankDetails?.bankName || '',
-        bankAccountNumber: emp.bankDetails?.accountNumber || '',
-        ifscCode: emp.bankDetails?.ifscCode || '',
-        branchName: emp.bankDetails?.branchName || '',
-        accountType: emp.bankDetails?.accountType || '',
       });
       setRateSalary(emp.salaryRates?.[0]?.hourlyRate ? String(emp.salaryRates[0].hourlyRate) : '');
       setRateBilling(
@@ -460,26 +420,6 @@ export function AdminEmployeeWorkspace() {
     if (activeSection === 'profit_loss') loadEmployeePnl();
   });
 
-  const handleSavePersonal = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!employeeId) return;
-    setSavingSection(true);
-    setBannerErr('');
-    setBannerMsg('');
-    try {
-      await apiRequest(`/api/admin/employees/${employeeId}`, {
-        method: 'PUT',
-        body: JSON.stringify(personalForm),
-      });
-      setBannerMsg('Personal details updated cleanly.');
-      await loadEmployeeCore();
-    } catch (err: any) {
-      setBannerErr(err.message || 'Failed to save personal details.');
-    } finally {
-      setSavingSection(false);
-    }
-  };
-
   const handleSaveEmployment = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!employeeId) return;
@@ -489,73 +429,14 @@ export function AdminEmployeeWorkspace() {
     try {
       await apiRequest(`/api/admin/employees/${employeeId}`, {
         method: 'PUT',
-        body: JSON.stringify(employmentForm),
+        body: JSON.stringify({ reportingManagerId: employmentForm.reportingManagerId }),
       });
-      setBannerMsg('Employment details & reporting manager updated cleanly.');
+      setBannerMsg('Reporting manager assignment updated cleanly.');
       await loadEmployeeCore();
     } catch (err: any) {
-      setBannerErr(err.message || 'Failed to save employment details.');
+      setBannerErr(err.message || 'Failed to update reporting manager.');
     } finally {
       setSavingSection(false);
-    }
-  };
-
-  const handleSaveBank = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!employeeId) return;
-    setSavingSection(true);
-    setBannerErr('');
-    setBannerMsg('');
-    try {
-      await apiRequest(`/api/admin/employees/${employeeId}`, {
-        method: 'PUT',
-        body: JSON.stringify({
-          accountHolderName: bankForm.accountHolderName,
-          bankName: bankForm.bankName,
-          bankAccountNumber: bankForm.bankAccountNumber || undefined,
-          ifscCode: bankForm.ifscCode,
-          branchName: bankForm.branchName,
-          accountType: bankForm.accountType,
-        }),
-      });
-      setBannerMsg('Bank details updated cleanly.');
-      await loadEmployeeCore();
-    } catch (err: any) {
-      setBannerErr(err.message || 'Failed to save bank details.');
-    } finally {
-      setSavingSection(false);
-    }
-  };
-
-  const handleVerifyKyc = async (status: 'VERIFIED' | 'REJECTED') => {
-    if (!employeeId) return;
-    setBannerErr('');
-    setBannerMsg('');
-    try {
-      await apiRequest(`/api/admin/kyc/${employeeId}/verify`, {
-        method: 'POST',
-        body: JSON.stringify({ status }),
-      });
-      setBannerMsg(`KYC marked as ${status}.`);
-      await loadEmployeeCore();
-    } catch (err: any) {
-      setBannerErr(err.message || 'Failed to update KYC verification.');
-    }
-  };
-
-  const handleVerifyBank = async (status: 'VERIFIED' | 'REJECTED') => {
-    if (!employeeId) return;
-    setBannerErr('');
-    setBannerMsg('');
-    try {
-      await apiRequest(`/api/admin/bank/${employeeId}/verify`, {
-        method: 'POST',
-        body: JSON.stringify({ status }),
-      });
-      setBannerMsg(`Bank details marked as ${status}.`);
-      await loadEmployeeCore();
-    } catch (err: any) {
-      setBannerErr(err.message || 'Failed to update bank verification.');
     }
   };
 
@@ -1020,12 +901,26 @@ export function AdminEmployeeWorkspace() {
                       </div>
 
                       <div className="rounded-2xl border border-[#E2E8F0] bg-white p-4 shadow-2xs">
-                        <p className="text-[11.5px] font-semibold text-[#64748B]">KYC &amp; Bank Status</p>
+                        <p className="text-[11.5px] font-semibold text-[#64748B]">Profile &amp; Bank Info</p>
                         <div className="mt-2 flex flex-wrap gap-1.5">
-                          <StatusBadge status={employee.profileCompletionStatus} />
-                          <StatusBadge
-                            status={employee.bankDetails?.verificationStatus || 'PENDING'}
-                          />
+                          <span
+                            className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${
+                              employee.profileCompletionPercent === 100
+                                ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                : 'bg-amber-50 text-amber-800 border-amber-200'
+                            }`}
+                          >
+                            {employee.profileCompletionPercent === 100 ? 'Complete' : 'Incomplete'}
+                          </span>
+                          <span
+                            className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${
+                              employee.bankDetails?.accountMasked
+                                ? 'bg-[#EFF6FF] text-[#1D4ED8] border-[#BFDBFE]'
+                                : 'bg-[#F1F5F9] text-[#475569] border-[#CBD5E1]'
+                            }`}
+                          >
+                            Bank: {employee.bankDetails?.accountMasked ? 'Provided' : 'Not Provided'}
+                          </span>
                         </div>
                       </div>
 
@@ -1136,17 +1031,14 @@ export function AdminEmployeeWorkspace() {
                   </div>
                 )}
 
-                {/* 2. PERSONAL DETAILS */}
+                {/* 2. PERSONAL DETAILS (Employee-managed, read-only for Admin) */}
                 {activeSection === 'personal' && (
-                  <form
-                    onSubmit={handleSavePersonal}
-                    className="rounded-2xl border border-[#E2E8F0] bg-white p-6 shadow-2xs space-y-5"
-                  >
+                  <div className="rounded-2xl border border-[#E2E8F0] bg-white p-6 shadow-2xs space-y-5">
                     <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#F1F5F9] pb-4">
                       <div>
                         <h2 className="text-[16px] font-bold text-[#0F172A]">Personal Details</h2>
                         <p className="text-[12.5px] text-[#64748B]">
-                          View and update personal contact and identity metadata.
+                          Employee-managed personal contact and profile information (synced automatically).
                         </p>
                       </div>
                       <div className="flex flex-wrap items-center gap-2">
@@ -1166,101 +1058,40 @@ export function AdminEmployeeWorkspace() {
                           {copiedKey === 'email' ? <Check className="h-3 w-3 text-[#047857]" /> : <Copy className="h-3 w-3" />}
                           {employee.user?.email}
                         </button>
+                        {employee.phoneNumber && (
+                          <button
+                            type="button"
+                            onClick={() => handleCopy(employee.phoneNumber, 'phone')}
+                            className="inline-flex items-center gap-1 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] px-2.5 py-1 text-[11.5px] font-semibold text-[#334155]"
+                          >
+                            {copiedKey === 'phone' ? <Check className="h-3 w-3 text-[#047857]" /> : <Copy className="h-3 w-3" />}
+                            {employee.phoneNumber}
+                          </button>
+                        )}
                       </div>
                     </div>
 
                     <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                      <div>
-                        <label className="mb-1 block text-[12px] font-semibold text-[#334155]">
-                          Full Name
-                        </label>
-                        <input
-                          type="text"
-                          required
-                          value={personalForm.fullName}
-                          onChange={(e) =>
-                            setPersonalForm({ ...personalForm, fullName: e.target.value })
-                          }
-                          className="w-full rounded-xl border border-[#CBD5E1] px-3 py-2 text-[13px]"
-                        />
-                      </div>
-                      <div>
-                        <label className="mb-1 block text-[12px] font-semibold text-[#334155]">
-                          Phone Number
-                        </label>
-                        <input
-                          type="text"
-                          value={personalForm.phoneNumber}
-                          onChange={(e) =>
-                            setPersonalForm({ ...personalForm, phoneNumber: e.target.value })
-                          }
-                          className="w-full rounded-xl border border-[#CBD5E1] px-3 py-2 text-[13px]"
-                        />
-                      </div>
-                      <div>
-                        <label className="mb-1 block text-[12px] font-semibold text-[#334155]">
-                          Date of Birth
-                        </label>
-                        <input
-                          type="date"
-                          value={personalForm.dateOfBirth}
-                          onChange={(e) =>
-                            setPersonalForm({ ...personalForm, dateOfBirth: e.target.value })
-                          }
-                          className="w-full rounded-xl border border-[#CBD5E1] px-3 py-2 text-[13px]"
-                        />
-                      </div>
-                      <div>
-                        <label className="mb-1 block text-[12px] font-semibold text-[#334155]">
-                          Gender
-                        </label>
-                        <input
-                          type="text"
-                          value={personalForm.gender}
-                          onChange={(e) =>
-                            setPersonalForm({ ...personalForm, gender: e.target.value })
-                          }
-                          className="w-full rounded-xl border border-[#CBD5E1] px-3 py-2 text-[13px]"
-                        />
-                      </div>
-                      <div className="sm:col-span-2">
-                        <label className="mb-1 block text-[12px] font-semibold text-[#334155]">
-                          Profile Photo URL
-                        </label>
-                        <input
-                          type="url"
-                          value={personalForm.profilePhotoUrl}
-                          onChange={(e) =>
-                            setPersonalForm({ ...personalForm, profilePhotoUrl: e.target.value })
-                          }
-                          className="w-full rounded-xl border border-[#CBD5E1] px-3 py-2 text-[13px]"
-                        />
-                      </div>
-                      <div className="sm:col-span-2">
-                        <label className="mb-1 block text-[12px] font-semibold text-[#334155]">
-                          Residential Address
-                        </label>
-                        <textarea
-                          rows={2}
-                          value={personalForm.residentialAddress}
-                          onChange={(e) =>
-                            setPersonalForm({ ...personalForm, residentialAddress: e.target.value })
-                          }
-                          className="w-full rounded-xl border border-[#CBD5E1] px-3 py-2 text-[13px]"
-                        />
-                      </div>
+                      {[
+                        ['Full Name', employee.fullName || 'Not Provided'],
+                        ['Phone Number', employee.phoneNumber || 'Not Provided'],
+                        ['Date of Birth', employee.dateOfBirth || 'Not Provided'],
+                        ['Gender', employee.gender || 'Not Provided'],
+                        ['Residential Address', employee.residentialAddress || 'Not Provided'],
+                        ['Profile Photograph', employee.profilePhotoUrl ? 'Provided' : 'Not Provided'],
+                      ].map(([label, val]) => (
+                        <div
+                          key={String(label)}
+                          className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-4 py-3"
+                        >
+                          <p className="text-[11px] font-semibold text-[#64748B]">{label}</p>
+                          <p className="mt-1 text-[13px] font-semibold text-[#0F172A] break-words">
+                            {val}
+                          </p>
+                        </div>
+                      ))}
                     </div>
-
-                    <div className="flex justify-end">
-                      <button
-                        type="submit"
-                        disabled={savingSection}
-                        className="rounded-xl bg-[#1D4ED8] px-5 py-2.5 text-[13px] font-semibold text-white hover:bg-[#1E40AF] disabled:opacity-60"
-                      >
-                        {savingSection ? 'Saving...' : 'Save Personal Details'}
-                      </button>
-                    </div>
-                  </form>
+                  </div>
                 )}
 
                 {/* 3. EMPLOYMENT DETAILS */}
@@ -1272,53 +1103,43 @@ export function AdminEmployeeWorkspace() {
                     <div className="border-b border-[#F1F5F9] pb-4">
                       <h2 className="text-[16px] font-bold text-[#0F172A]">Employment Details</h2>
                       <p className="text-[12.5px] text-[#64748B]">
-                        Manage department, designation, joining date, and reporting manager assignment.
+                        Employee-submitted employment &amp; PF details, plus Admin-controlled Reporting Manager assignment.
                       </p>
                     </div>
 
-                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                      <div>
+                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                      {[
+                        ['Employee ID', employee.employeeCode || '—'],
+                        ['Department', employee.department || 'Not Provided'],
+                        ['Designation', employee.designation || 'Not Provided'],
+                        ['Date of Joining', employee.dateOfJoining || 'Not Provided'],
+                        [
+                          'UAN Number',
+                          employee.uanNotApplicable
+                            ? 'Not Applicable'
+                            : employee.uanNumber || employee.uanMasked || 'Not Provided',
+                        ],
+                        [
+                          'PF Number',
+                          employee.pfNotApplicable
+                            ? 'Not Applicable'
+                            : employee.pfNumber || employee.pfMasked || 'Not Provided',
+                        ],
+                      ].map(([label, val]) => (
+                        <div
+                          key={String(label)}
+                          className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-4 py-3"
+                        >
+                          <p className="text-[11px] font-semibold text-[#64748B]">{label}</p>
+                          <p className="mt-1 text-[13px] font-semibold text-[#0F172A]">{val}</p>
+                        </div>
+                      ))}
+                    </div>
+
+                    <div className="border-t border-[#F1F5F9] pt-4 flex flex-wrap items-end justify-between gap-4">
+                      <div className="flex-1 min-w-[240px]">
                         <label className="mb-1 block text-[12px] font-semibold text-[#334155]">
-                          Department
-                        </label>
-                        <input
-                          type="text"
-                          value={employmentForm.department}
-                          onChange={(e) =>
-                            setEmploymentForm({ ...employmentForm, department: e.target.value })
-                          }
-                          className="w-full rounded-xl border border-[#CBD5E1] px-3 py-2 text-[13px]"
-                        />
-                      </div>
-                      <div>
-                        <label className="mb-1 block text-[12px] font-semibold text-[#334155]">
-                          Designation
-                        </label>
-                        <input
-                          type="text"
-                          value={employmentForm.designation}
-                          onChange={(e) =>
-                            setEmploymentForm({ ...employmentForm, designation: e.target.value })
-                          }
-                          className="w-full rounded-xl border border-[#CBD5E1] px-3 py-2 text-[13px]"
-                        />
-                      </div>
-                      <div>
-                        <label className="mb-1 block text-[12px] font-semibold text-[#334155]">
-                          Date of Joining
-                        </label>
-                        <input
-                          type="date"
-                          value={employmentForm.dateOfJoining}
-                          onChange={(e) =>
-                            setEmploymentForm({ ...employmentForm, dateOfJoining: e.target.value })
-                          }
-                          className="w-full rounded-xl border border-[#CBD5E1] px-3 py-2 text-[13px]"
-                        />
-                      </div>
-                      <div>
-                        <label className="mb-1 block text-[12px] font-semibold text-[#334155]">
-                          Assigned Reporting Manager
+                          Assigned Reporting Manager (Admin Controlled)
                         </label>
                         <select
                           value={employmentForm.reportingManagerId}
@@ -1338,31 +1159,39 @@ export function AdminEmployeeWorkspace() {
                           ))}
                         </select>
                       </div>
-                    </div>
 
-                    <div className="flex justify-end">
                       <button
                         type="submit"
                         disabled={savingSection}
-                        className="rounded-xl bg-[#1D4ED8] px-5 py-2.5 text-[13px] font-semibold text-white hover:bg-[#1E40AF] disabled:opacity-60"
+                        className="rounded-xl bg-[#1D4ED8] px-5 py-2 text-[13px] font-semibold text-white hover:bg-[#1E40AF] disabled:opacity-60"
                       >
-                        {savingSection ? 'Saving...' : 'Save Employment Details'}
+                        {savingSection ? 'Saving...' : 'Save Reporting Manager'}
                       </button>
                     </div>
                   </form>
                 )}
 
-                {/* 4. KYC VERIFICATION */}
+                {/* 4. KYC DETAILS (Read-only synchronized view) */}
                 {activeSection === 'kyc' && (
                   <div className="rounded-2xl border border-[#E2E8F0] bg-white p-6 shadow-2xs space-y-5">
                     <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#F1F5F9] pb-4">
                       <div>
-                        <h2 className="text-[16px] font-bold text-[#0F172A]">KYC Verification</h2>
+                        <h2 className="text-[16px] font-bold text-[#0F172A]">KYC Details</h2>
                         <p className="text-[12.5px] text-[#64748B]">
-                          Authorized Administrator view of employee KYC identifiers and verification controls.
+                          Authorized Administrator view of employee-submitted Aadhaar, PAN, UAN, PF, and uploaded documents.
                         </p>
                       </div>
-                      <StatusBadge status={employee.profileCompletionStatus} />
+                      <span
+                        className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${
+                          employee.aadhaarNumber || employee.aadhaarMasked
+                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                            : 'bg-[#F1F5F9] text-[#475569] border-[#CBD5E1]'
+                        }`}
+                      >
+                        {employee.aadhaarNumber || employee.aadhaarMasked
+                          ? 'Provided'
+                          : 'Not Provided'}
+                      </span>
                     </div>
 
                     <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
@@ -1417,7 +1246,7 @@ export function AdminEmployeeWorkspace() {
                           <div className="min-w-0">
                             <p className="text-[11.5px] font-semibold text-[#64748B]">{docLabel}</p>
                             <p className="mt-1 truncate text-[12.5px] font-medium text-[#0F172A]">
-                              {docName || (docUrl ? 'Uploaded Document' : 'Not Uploaded')}
+                              {docName || (docUrl ? 'Provided' : 'Not Provided')}
                             </p>
                           </div>
                           {docUrl && (
@@ -1433,152 +1262,55 @@ export function AdminEmployeeWorkspace() {
                         </div>
                       ))}
                     </div>
-
-                    <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#F1F5F9] pt-4">
-                      <p className="text-[12px] text-[#64748B]">
-                        Verified at:{' '}
-                        {employee.kycVerifiedAt
-                          ? new Date(employee.kycVerifiedAt).toLocaleString()
-                          : 'Pending Verification'}
-                      </p>
-                      <div className="flex gap-2.5">
-                        <button
-                          type="button"
-                          onClick={() => handleVerifyKyc('VERIFIED')}
-                          className="inline-flex items-center gap-1.5 rounded-xl bg-[#047857] px-4 py-2 text-[13px] font-semibold text-white hover:bg-[#065F46]"
-                        >
-                          <BadgeCheck className="h-4 w-4" />
-                          Verify KYC
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleVerifyKyc('REJECTED')}
-                          className="inline-flex items-center gap-1.5 rounded-xl border border-[#FECACA] bg-[#FEF2F2] px-4 py-2 text-[13px] font-semibold text-[#B91C1C]"
-                        >
-                          <X className="h-4 w-4" />
-                          Reject KYC
-                        </button>
-                      </div>
-                    </div>
                   </div>
                 )}
 
-                {/* 5. BANK DETAILS */}
+                {/* 5. BANK DETAILS (Employee-managed, read-only for Admin) */}
                 {activeSection === 'bank' && (
                   <div className="rounded-2xl border border-[#E2E8F0] bg-white p-6 shadow-2xs space-y-5">
                     <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#F1F5F9] pb-4">
                       <div>
                         <h2 className="text-[16px] font-bold text-[#0F172A]">Bank Details</h2>
                         <p className="text-[12.5px] text-[#64748B]">
-                          Manage and verify employee bank payout details.
+                          Employee-managed bank payout details (synced automatically).
                         </p>
                       </div>
-                      <StatusBadge status={employee.bankDetails?.verificationStatus || 'PENDING'} />
+                      <span
+                        className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${
+                          employee.bankDetails?.accountMasked
+                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                            : 'bg-[#F1F5F9] text-[#475569] border-[#CBD5E1]'
+                        }`}
+                      >
+                        {employee.bankDetails?.accountMasked ? 'Provided' : 'Not Provided'}
+                      </span>
                     </div>
 
-                    <form onSubmit={handleSaveBank} className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                      <div>
-                        <label className="mb-1 block text-[12px] font-semibold text-[#334155]">
-                          Account Holder Name
-                        </label>
-                        <input
-                          type="text"
-                          value={bankForm.accountHolderName}
-                          onChange={(e) =>
-                            setBankForm({ ...bankForm, accountHolderName: e.target.value })
-                          }
-                          className="w-full rounded-xl border border-[#CBD5E1] px-3 py-2 text-[13px]"
-                        />
-                      </div>
-                      <div>
-                        <label className="mb-1 block text-[12px] font-semibold text-[#334155]">
-                          Bank Name
-                        </label>
-                        <input
-                          type="text"
-                          value={bankForm.bankName}
-                          onChange={(e) => setBankForm({ ...bankForm, bankName: e.target.value })}
-                          className="w-full rounded-xl border border-[#CBD5E1] px-3 py-2 text-[13px]"
-                        />
-                      </div>
-                      <div>
-                        <label className="mb-1 block text-[12px] font-semibold text-[#334155]">
-                          Account Number
-                        </label>
-                        <input
-                          type="text"
-                          value={bankForm.bankAccountNumber}
-                          onChange={(e) =>
-                            setBankForm({ ...bankForm, bankAccountNumber: e.target.value })
-                          }
-                          placeholder={employee.bankDetails?.accountMasked || 'Enter account number'}
-                          className="w-full rounded-xl border border-[#CBD5E1] font-mono px-3 py-2 text-[13px]"
-                        />
-                      </div>
-                      <div>
-                        <label className="mb-1 block text-[12px] font-semibold text-[#334155]">
-                          IFSC Code
-                        </label>
-                        <input
-                          type="text"
-                          value={bankForm.ifscCode}
-                          onChange={(e) => setBankForm({ ...bankForm, ifscCode: e.target.value })}
-                          className="w-full rounded-xl border border-[#CBD5E1] font-mono px-3 py-2 text-[13px]"
-                        />
-                      </div>
-                      <div>
-                        <label className="mb-1 block text-[12px] font-semibold text-[#334155]">
-                          Branch Name
-                        </label>
-                        <input
-                          type="text"
-                          value={bankForm.branchName}
-                          onChange={(e) => setBankForm({ ...bankForm, branchName: e.target.value })}
-                          className="w-full rounded-xl border border-[#CBD5E1] px-3 py-2 text-[13px]"
-                        />
-                      </div>
-                      <div>
-                        <label className="mb-1 block text-[12px] font-semibold text-[#334155]">
-                          Account Type
-                        </label>
-                        <input
-                          type="text"
-                          value={bankForm.accountType}
-                          onChange={(e) => setBankForm({ ...bankForm, accountType: e.target.value })}
-                          placeholder="Savings / Current"
-                          className="w-full rounded-xl border border-[#CBD5E1] px-3 py-2 text-[13px]"
-                        />
-                      </div>
-
-                      <div className="sm:col-span-2 flex flex-wrap items-center justify-between gap-3 border-t border-[#F1F5F9] pt-4">
-                        <div className="flex gap-2.5">
-                          <button
-                            type="button"
-                            onClick={() => handleVerifyBank('VERIFIED')}
-                            className="inline-flex items-center gap-1.5 rounded-xl bg-[#047857] px-4 py-2 text-[13px] font-semibold text-white hover:bg-[#065F46]"
-                          >
-                            <BadgeCheck className="h-4 w-4" />
-                            Verify Bank
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleVerifyBank('REJECTED')}
-                            className="inline-flex items-center gap-1.5 rounded-xl border border-[#FECACA] bg-[#FEF2F2] px-4 py-2 text-[13px] font-semibold text-[#B91C1C]"
-                          >
-                            <X className="h-4 w-4" />
-                            Reject Bank
-                          </button>
-                        </div>
-
-                        <button
-                          type="submit"
-                          disabled={savingSection}
-                          className="rounded-xl bg-[#1D4ED8] px-5 py-2 text-[13px] font-semibold text-white hover:bg-[#1E40AF] disabled:opacity-60"
+                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                      {[
+                        ['Account Holder Name', employee.bankDetails?.accountHolderName || 'Not Provided'],
+                        ['Bank Name', employee.bankDetails?.bankName || 'Not Provided'],
+                        [
+                          'Account Number',
+                          employee.bankDetails?.accountNumber ||
+                            employee.bankDetails?.accountMasked ||
+                            'Not Provided',
+                        ],
+                        ['IFSC Code', employee.bankDetails?.ifscCode || 'Not Provided'],
+                        ['Branch Name', employee.bankDetails?.branchName || 'Not Provided'],
+                        ['Account Type', employee.bankDetails?.accountType || 'Not Provided'],
+                      ].map(([label, val]) => (
+                        <div
+                          key={String(label)}
+                          className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-4 py-3"
                         >
-                          {savingSection ? 'Saving...' : 'Save Bank Details'}
-                        </button>
-                      </div>
-                    </form>
+                          <p className="text-[11px] font-semibold text-[#64748B]">{label}</p>
+                          <p className="mt-1 font-mono text-[13px] font-semibold text-[#0F172A]">
+                            {val}
+                          </p>
+                        </div>
+                      ))}
+                    </div>
                   </div>
                 )}
 

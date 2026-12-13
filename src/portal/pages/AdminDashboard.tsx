@@ -1608,11 +1608,6 @@ export function AdminDashboard() {
                             ? `${emp.bankDetails.bankName} (${emp.bankDetails.accountMasked})`
                             : 'Not set'}
                         </p>
-                        {emp.pendingChangeCount > 0 && (
-                          <span className="inline-block mt-1 rounded-full bg-amber-50 border border-amber-200 px-2 py-0.5 text-[10px] font-semibold text-amber-800">
-                            {emp.pendingChangeCount} Sensitive Change Pending
-                          </span>
-                        )}
                       </td>
                       <td className="py-3.5 px-5 text-right whitespace-nowrap">
                         <div className="inline-flex items-center justify-end gap-2">
