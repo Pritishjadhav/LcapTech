@@ -33,6 +33,7 @@ import { SignaturePearlOverview } from '../components/SignaturePearlOverview';
 import { EmployeeLeavePanel } from '../components/EmployeeLeavePanel';
 import {
   WorkCalendar,
+  WorkCalendarSummary,
   type CalendarApprovedLeave,
   type CalendarWorkLog,
 } from '../components/WorkCalendar';
@@ -1214,19 +1215,15 @@ export function EmployeeDashboard() {
         <>
           {/* DAILY WORK LOGS */}
           {activeTab === 'worklogs' && (
-        <div className="space-y-6">
-          <WorkCalendar
+        <div className="space-y-5">
+          <WorkCalendarSummary
             monthKey={calendarMonth}
-            selectedDate={logDate}
-            todayISO={todayISO}
-            minDate={profileData?.dateOfJoining}
             workLogs={calendarLogs}
             approvedLeaves={calendarLeaves}
-            disableIneligibleDates={true}
-            onMonthChange={setCalendarMonth}
-            onSelectDate={handleSelectCalendarDateForLog}
           />
 
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+            <div className="lg:col-span-7 space-y-4">
           {(() => {
             const existingOnSelected = calendarLogs.find((l) => l.workDate === logDate);
             if (!existingOnSelected) return null;
@@ -1405,6 +1402,22 @@ export function EmployeeDashboard() {
                 <Send className="w-3.5 h-3.5" />
                 <span>{editingLogId ? 'Update & Submit to Manager' : 'Submit to Manager'}</span>
               </button>
+            </div>
+          </div>
+            </div>
+
+            <div className="lg:col-span-5 flex lg:justify-end">
+              <WorkCalendar
+                monthKey={calendarMonth}
+                selectedDate={logDate}
+                todayISO={todayISO}
+                minDate={profileData?.dateOfJoining}
+                workLogs={calendarLogs}
+                approvedLeaves={calendarLeaves}
+                disableIneligibleDates={true}
+                onMonthChange={setCalendarMonth}
+                onSelectDate={handleSelectCalendarDateForLog}
+              />
             </div>
           </div>
 
@@ -1702,22 +1715,18 @@ export function EmployeeDashboard() {
 
           {historyViewMode === 'calendar' ? (
             <div className="space-y-5">
-              <WorkCalendar
+              <WorkCalendarSummary
                 monthKey={calendarMonth}
-                selectedDate={selectedHistoryDate}
-                todayISO={todayISO}
-                minDate={profileData?.dateOfJoining}
                 workLogs={calendarLogs}
                 approvedLeaves={calendarLeaves}
-                disableIneligibleDates={false}
-                onMonthChange={setCalendarMonth}
-                onSelectDate={(d) => setSelectedHistoryDate(d)}
               />
 
-              <AnimatePresence mode="wait">
-                {selectedHistoryDate && (
-                  <motion.div
-                    key={selectedHistoryDate}
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+                <div className="lg:col-span-7">
+                  <AnimatePresence mode="wait">
+                    {selectedHistoryDate ? (
+                      <motion.div
+                        key={selectedHistoryDate}
                     initial={shouldReduceMotion ? false : { opacity: 0, y: 8 }}
                     animate={{ opacity: 1, y: 0 }}
                     exit={shouldReduceMotion ? undefined : { opacity: 0, y: -6 }}
@@ -1914,8 +1923,28 @@ export function EmployeeDashboard() {
                       );
                     })()}
                   </motion.div>
-                )}
-              </AnimatePresence>
+                    ) : (
+                      <div className="rounded-2xl border border-[#E2E8F0] bg-white p-8 text-center text-xs text-[#64748B]">
+                        Select any date on the calendar to view work logs and approval details.
+                      </div>
+                    )}
+                  </AnimatePresence>
+                </div>
+
+                <div className="lg:col-span-5 flex lg:justify-end">
+                  <WorkCalendar
+                    monthKey={calendarMonth}
+                    selectedDate={selectedHistoryDate}
+                    todayISO={todayISO}
+                    minDate={profileData?.dateOfJoining}
+                    workLogs={calendarLogs}
+                    approvedLeaves={calendarLeaves}
+                    disableIneligibleDates={false}
+                    onMonthChange={setCalendarMonth}
+                    onSelectDate={(d) => setSelectedHistoryDate(d)}
+                  />
+                </div>
+              </div>
             </div>
           ) : (
             <>

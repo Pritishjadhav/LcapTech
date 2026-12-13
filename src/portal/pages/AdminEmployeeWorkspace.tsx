@@ -37,7 +37,7 @@ import {
 import { apiRequest, getReceiptPdfUrl } from '../api/client';
 import { AdminLeaveConfigPanel } from '../components/AdminLeaveConfigPanel';
 import { ReceiptViewerModal } from '../components/ReceiptViewerModal';
-import { Footer } from '../../components/Footer';
+import { PortalFooter } from '../components/PortalFooter';
 
 function formatInr(amount: string | number | null | undefined): string {
   const num = Number(amount || 0);
@@ -2308,7 +2308,7 @@ export function AdminEmployeeWorkspace() {
           )}
         </main>
 
-        <Footer showFloatingCall={false} />
+        <PortalFooter />
       </div>
 
       {/* Leave Decision Modal */}

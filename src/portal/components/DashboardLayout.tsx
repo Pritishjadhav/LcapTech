@@ -7,7 +7,7 @@ import { useAuth } from '../context/AuthContext';
 import { LogoutConfirmModal } from './LogoutConfirmModal';
 import { ProfileMenu } from './ProfileMenu';
 import { SignOutButton } from './SignOutButton';
-import { Footer } from '../../components/Footer';
+import { PortalFooter } from './PortalFooter';
 import { dashboardPathForRole } from './RouteGuards';
 
 export interface SidebarNavItem {
@@ -391,7 +391,7 @@ export function DashboardLayout({
               </motion.div>
             </div>
 
-            <Footer showFloatingCall={false} />
+            <PortalFooter />
           </div>
         </main>
       </div>
