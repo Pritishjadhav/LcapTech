@@ -157,7 +157,9 @@
 .lcap-auth-right {
   background-color: #ffffff;
   min-height: 100dvh;
-  padding: clamp(20px, 2.5vw, 32px) clamp(20px, 4vw, 56px);
+  padding: clamp(16px, 2.5vw, 32px) clamp(16px, 4vw, 56px);
+  padding-top: max(16px, env(safe-area-inset-top));
+  padding-bottom: max(16px, env(safe-area-inset-bottom));
   display: flex;
   flex-direction: column;
   justify-content: space-between;
@@ -202,12 +204,62 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 24px 0;
+  padding: 16px 0;
+  overflow-y: auto;
 }
 
 .lcap-auth-form-box {
   width: 100%;
   max-width: 440px;
+  margin: auto 0;
+}
+
+/* Segmented Portal Switcher (Employee / Manager / Admin) */
+.lcap-auth-switcher {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+  padding: 4px;
+  margin-bottom: 16px;
+  border-radius: 12px;
+  background-color: #f1f5f9;
+  border: 1px solid #e2e8f0;
+}
+
+.lcap-auth-switcher-tab {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 8px;
+  border-radius: 9px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #64748b;
+  text-decoration: none;
+  white-space: nowrap;
+  z-index: 1;
+  transition: color 0.2s ease;
+}
+
+.lcap-auth-switcher-tab:hover {
+  color: #0f172a;
+}
+
+.lcap-auth-switcher-tab--active {
+  color: #1d4ed8;
+}
+
+.lcap-auth-switcher-pill {
+  position: absolute;
+  inset: 0;
+  border-radius: 9px;
+  background-color: #ffffff;
+  border: 1px solid #dbeafe;
+  box-shadow: 0 2px 6px -2px rgba(15, 23, 42, 0.1);
+  z-index: -1;
 }
 
 .lcap-auth-form-box--signup {
@@ -533,8 +585,8 @@
   box-shadow: 0 12px 32px -16px rgba(16, 24, 40, 0.1);
 }
 
-/* Switch to single-column layout strictly below 768px */
-@media (max-width: 767.98px) {
+/* Switch to single-column centered card layout below 1024px (mobile & tablet) */
+@media (max-width: 1023.98px) {
   .lcap-auth-page {
     grid-template-columns: 1fr;
   }
@@ -544,7 +596,10 @@
   }
 
   .lcap-auth-right {
-    padding: 20px;
+    background: linear-gradient(180deg, #f3f7ff 0%, #ffffff 42%, #f8fafc 100%);
+    padding: 14px 16px;
+    padding-top: max(14px, env(safe-area-inset-top));
+    padding-bottom: max(14px, env(safe-area-inset-bottom));
     min-height: 100dvh;
   }
 
@@ -557,12 +612,133 @@
     align-items: center;
   }
 
-  .lcap-auth-heading {
-    font-size: 26px;
+  .lcap-auth-main {
+    padding: 12px 0;
+  }
+
+  .lcap-auth-form-box {
+    background-color: #ffffff;
+    border: 1px solid #e2e8f0;
+    border-radius: 18px;
+    padding: 22px 20px;
+    box-shadow: 0 14px 36px -20px rgba(15, 23, 42, 0.14);
   }
 
   .lcap-utility-card {
     padding: 24px 20px;
+  }
+}
+
+/* Compact mobile optimization (<= 767.98px, 320px-430px phones) */
+@media (max-width: 767.98px) {
+  .lcap-auth-right {
+    padding: 12px 12px;
+    padding-top: max(12px, env(safe-area-inset-top));
+    padding-bottom: max(12px, env(safe-area-inset-bottom));
+  }
+
+  .lcap-auth-back-link {
+    padding: 6px 11px;
+    font-size: 12px;
+    border-radius: 9px;
+  }
+
+  .lcap-auth-form-box {
+    border-radius: 16px;
+    padding: 18px 16px;
+  }
+
+  .lcap-auth-switcher {
+    margin-bottom: 14px;
+  }
+
+  .lcap-auth-switcher-tab {
+    height: 36px;
+    font-size: 12px;
+    gap: 4px;
+    padding: 0 4px;
+  }
+
+  .lcap-auth-role-badge {
+    padding: 4px 10px;
+    font-size: 11.5px;
+    border-radius: 8px;
+  }
+
+  .lcap-auth-heading {
+    font-size: 22px;
+    margin: 10px 0 4px;
+  }
+
+  .lcap-auth-subtitle {
+    font-size: 13px;
+    line-height: 1.45;
+    margin: 0 0 16px;
+  }
+
+  .lcap-auth-form {
+    gap: 13px;
+  }
+
+  .lcap-auth-label {
+    font-size: 12.5px;
+    margin-bottom: 5px;
+  }
+
+  .lcap-auth-input {
+    height: 46px;
+    font-size: 16px; /* Prevents iOS Safari auto-zoom on focus */
+    padding: 0 14px 0 42px;
+  }
+
+  .lcap-auth-input--with-toggle {
+    padding-right: 44px;
+  }
+
+  .lcap-auth-input-icon-left {
+    left: 14px;
+    width: 16px;
+    height: 16px;
+  }
+
+  .lcap-auth-submit {
+    height: 46px;
+    font-size: 14.5px;
+  }
+
+  .lcap-auth-switch {
+    margin-top: 14px;
+    font-size: 13px;
+  }
+
+  .lcap-auth-role-links {
+    display: none;
+  }
+
+  .lcap-auth-footer {
+    padding-top: 10px;
+    font-size: 11px;
+    justify-content: center;
+    text-align: center;
+  }
+}
+
+@media (max-width: 359.98px) {
+  .lcap-auth-form-box {
+    padding: 15px 13px;
+  }
+
+  .lcap-auth-switcher-tab {
+    font-size: 11px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lcap-auth-input,
+  .lcap-auth-submit,
+  .lcap-auth-switcher-tab,
+  .lcap-auth-back-link {
+    transition: none;
   }
 }
 

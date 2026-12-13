@@ -122,10 +122,10 @@ export function DashboardLayout({
   const visibleNavItems = navItems.filter((item) => item.id !== 'logout');
 
   const renderSidebarInner = () => (
-    <div className="flex h-full flex-col justify-between bg-[#FFFFFF] border-r border-[#E2E8F0]">
+    <div className="flex h-full flex-col justify-between bg-[#FFFFFF] border-r border-[#E2E8F0] shadow-[4px_0_24px_-12px_rgba(15,23,42,0.12)] lg:shadow-none">
       <div className="flex flex-col min-h-0 flex-1">
         {/* Sidebar Header: Logo navigates strictly to the user's dashboard home */}
-        <div className="flex items-center justify-between h-16 px-5 border-b border-[#E2E8F0] shrink-0">
+        <div className="flex items-center justify-between h-14 sm:h-16 px-4 sm:px-5 border-b border-[#E2E8F0] shrink-0 pt-[env(safe-area-inset-top)]">
           <Link
             to={dashboardHome}
             onClick={() => {
@@ -141,7 +141,7 @@ export function DashboardLayout({
             type="button"
             onClick={() => setMobileOpen(false)}
             aria-label="Close sidebar"
-            className="lg:hidden inline-flex h-9 w-9 items-center justify-center rounded-lg border border-[#E2E8F0] text-[#475569]"
+            className="lg:hidden inline-flex h-9 w-9 items-center justify-center rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] text-[#475569] hover:bg-[#EFF6FF] hover:text-[#1D4ED8] transition-colors"
           >
             <X className="w-4 h-4" />
           </button>
@@ -149,7 +149,7 @@ export function DashboardLayout({
 
         <nav
           aria-label="Portal navigation"
-          className="p-3 space-y-1 overflow-y-auto flex-1"
+          className="p-2.5 sm:p-3 space-y-1 overflow-y-auto overscroll-contain flex-1"
         >
           {visibleNavItems.map((item) => {
             const Icon = item.icon;
@@ -159,18 +159,20 @@ export function DashboardLayout({
                 key={item.id}
                 type="button"
                 onClick={() => handleNavClick(item.id)}
-                className={`flex w-full items-center justify-between gap-3 rounded-xl px-3.5 py-2.5 text-sm font-medium transition-colors ${
+                className={`relative flex w-full items-center justify-between gap-2.5 rounded-xl px-3 py-2.5 text-[13.5px] sm:text-sm font-medium transition-all duration-200 ${
                   isActive
-                    ? 'bg-[#EFF6FF] text-[#1D4ED8] font-semibold'
-                    : 'text-[#475569] hover:bg-[#F8FAFC] hover:text-[#0F172A]'
+                    ? 'bg-[#EFF6FF] text-[#1D4ED8] font-semibold border border-[#BFDBFE]/80 shadow-[0_1px_2px_rgba(29,78,216,0.06)]'
+                    : 'text-[#475569] border border-transparent hover:bg-[#F8FAFC] hover:text-[#0F172A]'
                 }`}
               >
-                <span className="flex items-center gap-3 min-w-0">
-                  <Icon
-                    className={`w-4 h-4 shrink-0 ${
-                      isActive ? 'text-[#1D4ED8]' : 'text-[#64748B]'
+                <span className="flex items-center gap-2.5 sm:gap-3 min-w-0">
+                  <span
+                    className={`inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition-colors ${
+                      isActive ? 'bg-[#DBEAFE]/70 text-[#1D4ED8]' : 'text-[#64748B]'
                     }`}
-                  />
+                  >
+                    <Icon className="w-4 h-4" />
+                  </span>
                   <span className="truncate">{item.label}</span>
                 </span>
                 <AnimatePresence>
@@ -196,7 +198,7 @@ export function DashboardLayout({
       </div>
 
       {/* Bottom of Sidebar: Static non-clickable profile card + standalone Logout button */}
-      <div className="p-3 border-t border-[#E2E8F0] bg-[#F8FAFC] space-y-2 shrink-0">
+      <div className="p-2.5 sm:p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] border-t border-[#E2E8F0] bg-[#F8FAFC] space-y-2 shrink-0">
         {user ? (
           <div className="flex items-center gap-2.5 rounded-xl border border-[#E2E8F0] bg-[#FFFFFF] p-2.5 select-none">
             <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-[#1D4ED8] to-[#06B6D4] text-xs font-bold text-white">
@@ -263,27 +265,33 @@ export function DashboardLayout({
         </motion.div>
       </motion.aside>
 
-      {/* Mobile & Tablet Sliding Sidebar Drawer */}
+      {/* Mobile & Tablet Sliding Sidebar Drawer (70-75% width, light-grey translucent overlay) */}
       <AnimatePresence>
         {mobileOpen ? (
-          <div className="lg:hidden fixed inset-0 z-50 flex">
+          <div
+            id="lcap-mobile-drawer"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Navigation menu"
+            className="lg:hidden fixed inset-0 z-50 flex"
+          >
             <motion.div
               initial={shouldReduceMotion ? false : { opacity: 0 }}
               animate={{ opacity: 1 }}
               exit={shouldReduceMotion ? undefined : { opacity: 0 }}
-              transition={{ duration: 0.25 }}
+              transition={{ duration: 0.22 }}
               onClick={() => setMobileOpen(false)}
-              className="fixed inset-0 bg-[#0F172A]/35 backdrop-blur-[1px]"
+              className="fixed inset-0 bg-[#94A3B8]/35 backdrop-blur-[2px]"
               aria-hidden="true"
             />
             <motion.aside
-              initial={shouldReduceMotion ? false : { x: -288 }}
+              initial={shouldReduceMotion ? false : { x: '-100%' }}
               animate={{ x: 0 }}
-              exit={shouldReduceMotion ? undefined : { x: -288 }}
+              exit={shouldReduceMotion ? undefined : { x: '-100%' }}
               transition={
-                shouldReduceMotion ? { duration: 0 } : { duration: 0.3, ease: [0.4, 0, 0.2, 1] }
+                shouldReduceMotion ? { duration: 0 } : { duration: 0.28, ease: [0.22, 1, 0.36, 1] }
               }
-              className="relative z-10 w-72 max-w-[82vw] h-full shadow-xl"
+              className="relative z-10 w-[74vw] min-w-[240px] max-w-[300px] h-full"
             >
               {renderSidebarInner()}
             </motion.aside>
@@ -292,10 +300,13 @@ export function DashboardLayout({
       </AnimatePresence>
 
       {/* Main Content Area */}
-      <div className="flex-1 min-w-0 min-h-0 h-full flex flex-col overflow-hidden">
+      <div
+        {...(mobileOpen ? ({ inert: '' } as any) : {})}
+        className="flex-1 min-w-0 min-h-0 h-full flex flex-col overflow-hidden"
+      >
         {/* Fixed Top Navigation Bar (No Public Navbar) */}
-        <header className="shrink-0 z-30 h-16 bg-[#FFFFFF]/95 backdrop-blur border-b border-[#E2E8F0] px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-4">
-          <div className="flex items-center gap-3 min-w-0">
+        <header className="shrink-0 z-30 min-h-14 sm:h-16 bg-[#FFFFFF]/95 backdrop-blur border-b border-[#E2E8F0] px-3 sm:px-6 lg:px-8 pt-[env(safe-area-inset-top)] flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 sm:gap-3 min-w-0 py-2 sm:py-0">
             {/* Desktop Sidebar Toggle */}
             <button
               type="button"
@@ -319,6 +330,7 @@ export function DashboardLayout({
               title={mobileOpen ? 'Close Sidebar' : 'Open Sidebar'}
               aria-label={mobileOpen ? 'Close Sidebar' : 'Open Sidebar'}
               aria-expanded={mobileOpen}
+              aria-controls="lcap-mobile-drawer"
               className="lg:hidden inline-flex h-9 w-9 items-center justify-center rounded-xl border border-[#E2E8F0] bg-[#FFFFFF] text-[#475569] hover:bg-[#EFF6FF] hover:border-[#93C5FD] hover:text-[#1D4ED8] transition-colors shrink-0"
             >
               {mobileOpen ? (
@@ -329,7 +341,7 @@ export function DashboardLayout({
             </button>
 
             <div className="min-w-0">
-              <h1 className="font-heading text-base sm:text-lg font-bold text-[#0F172A] leading-tight truncate">
+              <h1 className="font-heading text-[15px] sm:text-lg font-bold text-[#0F172A] leading-tight truncate">
                 {title}
               </h1>
               {subtitle ? (
@@ -377,7 +389,7 @@ export function DashboardLayout({
         >
           <div className="min-h-full flex flex-col">
             <div
-              className={`flex-1 p-4 sm:p-6 lg:p-8 w-full mx-auto transition-[max-width] duration-300 ease-in-out ${
+              className={`flex-1 p-3 sm:p-6 lg:p-8 w-full mx-auto transition-[max-width] duration-300 ease-in-out ${
                 desktopOpen ? 'max-w-7xl' : 'max-w-full'
               }`}
             >

@@ -800,23 +800,24 @@ export function AdminEmployeeWorkspace() {
         {sidebarContent}
       </aside>
 
-      {/* Mobile Sidebar Drawer */}
+      {/* Mobile Sidebar Drawer (70-75% width, light-grey translucent overlay) */}
       <AnimatePresence>
         {mobileOpen && (
-          <div className="fixed inset-0 z-50 lg:hidden flex">
+          <div role="dialog" aria-modal="true" aria-label="Employee workspace menu" className="fixed inset-0 z-50 lg:hidden flex">
             <motion.div
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
+              transition={{ duration: 0.22 }}
               onClick={() => setMobileOpen(false)}
-              className="fixed inset-0 bg-[#0F172A]/40 backdrop-blur-[2px]"
+              className="fixed inset-0 bg-[#94A3B8]/35 backdrop-blur-[2px]"
             />
             <motion.aside
               initial={{ x: '-100%' }}
               animate={{ x: 0 }}
               exit={{ x: '-100%' }}
-              transition={{ duration: 0.25, ease: [0.22, 1, 0.36, 1] }}
-              className="relative z-10 w-[272px] max-w-[85vw] h-full"
+              transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
+              className="relative z-10 w-[74vw] min-w-[240px] max-w-[300px] h-full shadow-[4px_0_24px_-12px_rgba(15,23,42,0.12)]"
             >
               {sidebarContent}
             </motion.aside>

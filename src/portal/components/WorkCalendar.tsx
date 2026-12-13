@@ -285,9 +285,9 @@ export function WorkCalendar({
   const currentMonthKey = todayISO.slice(0, 7);
 
   return (
-    <div className="w-full lg:max-w-[408px] rounded-2xl border border-[#E2E8F0] bg-white p-3.5 shadow-2xs">
+    <div className="w-full lg:max-w-[408px] rounded-2xl border border-[#E2E8F0] bg-white p-2.5 sm:p-3.5 shadow-2xs">
       {/* Compact Header */}
-      <div className="mb-3 flex items-center justify-between gap-2">
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2 min-w-0">
           <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[#EFF6FF] text-[#1D4ED8]">
             <CalendarIcon className="h-3.5 w-3.5" />

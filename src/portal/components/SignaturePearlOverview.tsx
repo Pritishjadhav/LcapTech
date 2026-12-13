@@ -165,7 +165,7 @@ export function SignaturePearlOverview({
           borderColor: '#E9ECF3',
           boxShadow: '0 4px 24px -6px rgba(38, 53, 77, 0.05), inset 0 1px 0 rgba(255,255,255,0.9)',
         }}
-        className="relative overflow-hidden rounded-[18px] border px-5 py-4 sm:px-6"
+        className="relative overflow-hidden rounded-[18px] border px-3.5 py-3.5 sm:px-6 sm:py-4"
       >
         {/* Subtle Pastel Blue & Lavender Ambient Glow */}
         <motion.div
@@ -210,15 +210,15 @@ export function SignaturePearlOverview({
           {/* Compact Segmented Date Filter */}
           <div
             style={{ backgroundColor: '#FCFCFE', borderColor: '#E9ECF3' }}
-            className="flex flex-wrap items-center gap-2 rounded-2xl border p-1.5 self-start xl:self-center"
+            className="flex flex-wrap items-center gap-2 rounded-2xl border p-1.5 w-full xl:w-auto self-start xl:self-center"
           >
-            <span className="pl-1.5 text-[#5275D8]" aria-hidden="true">
+            <span className="hidden sm:inline-flex pl-1.5 text-[#5275D8]" aria-hidden="true">
               <Calendar className="w-4 h-4" />
             </span>
 
             <div
               style={{ backgroundColor: '#F8F9FC', borderColor: '#E9ECF3' }}
-              className="relative inline-flex rounded-xl border p-0.5"
+              className="relative grid grid-cols-2 sm:inline-flex w-full sm:w-auto rounded-xl border p-0.5 gap-0.5 sm:gap-0"
             >
               {(
                 [

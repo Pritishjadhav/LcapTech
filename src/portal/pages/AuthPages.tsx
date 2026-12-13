@@ -70,6 +70,48 @@ const resetSchema = z
     path: ['confirmPassword'],
   });
 
+function AuthPortalSwitcher({
+  active,
+}: {
+  active: 'employee' | 'manager' | 'admin';
+}) {
+  const shouldReduceMotion = useReducedMotion();
+  const portals = [
+    { id: 'employee' as const, label: 'Employee', to: '/employee/login', icon: UserCheck },
+    { id: 'manager' as const, label: 'Manager', to: '/manager/login', icon: Briefcase },
+    { id: 'admin' as const, label: 'Admin', to: '/admin/login', icon: ShieldCheck },
+  ];
+
+  return (
+    <nav aria-label="Portal login switcher" className="lcap-auth-switcher">
+      {portals.map((p) => {
+        const Icon = p.icon;
+        const isActive = active === p.id;
+        return (
+          <Link
+            key={p.id}
+            to={p.to}
+            aria-current={isActive ? 'page' : undefined}
+            className={`lcap-auth-switcher-tab ${
+              isActive ? 'lcap-auth-switcher-tab--active' : ''
+            }`}
+          >
+            {isActive ? (
+              <motion.span
+                layoutId={shouldReduceMotion ? undefined : 'lcap-auth-portal-pill'}
+                transition={{ duration: 0.25, ease: [0.22, 1, 0.36, 1] }}
+                className="lcap-auth-switcher-pill"
+              />
+            ) : null}
+            <Icon className="w-3.5 h-3.5 shrink-0" />
+            <span>{p.label}</span>
+          </Link>
+        );
+      })}
+    </nav>
+  );
+}
+
 function dashboardPathForUser(user: AuthUser): string {
   if (user.role === 'ADMIN') return '/admin/dashboard';
   if (user.role === 'MANAGER') return '/manager/dashboard';
@@ -251,13 +293,14 @@ export function EmployeeLoginPage() {
 
   return (
     <AuthLayout variant="employee" formMaxWidth="login">
+      <AuthPortalSwitcher active="employee" />
       <motion.div
-        initial={shouldReduceMotion ? false : { opacity: 0, y: 12 }}
+        initial={shouldReduceMotion ? false : { opacity: 0, y: 10 }}
         animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.3, ease: [0.22, 1, 0.36, 1] }}
+        transition={{ duration: 0.25, ease: [0.22, 1, 0.36, 1] }}
       >
         <div className="lcap-auth-role-badge">
-          <UserCheck className="w-4 h-4" />
+          <UserCheck className="w-3.5 h-3.5" />
           <span>Employee Portal</span>
         </div>
 
@@ -600,13 +643,14 @@ function RoleLoginView({
 
   return (
     <AuthLayout variant={role === 'ADMIN' ? 'admin' : 'manager'} formMaxWidth="login">
+      <AuthPortalSwitcher active={role === 'ADMIN' ? 'admin' : 'manager'} />
       <motion.div
-        initial={shouldReduceMotion ? false : { opacity: 0, y: 12 }}
+        initial={shouldReduceMotion ? false : { opacity: 0, y: 10 }}
         animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.3, ease: [0.22, 1, 0.36, 1] }}
+        transition={{ duration: 0.25, ease: [0.22, 1, 0.36, 1] }}
       >
         <div className="lcap-auth-role-badge">
-          <RoleIcon className="w-4 h-4" />
+          <RoleIcon className="w-3.5 h-3.5" />
           <span>{badge}</span>
         </div>
 

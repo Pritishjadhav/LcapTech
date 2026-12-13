@@ -191,7 +191,7 @@ export function AuthLayout({
       <div className="lcap-auth-right">
         <header className="lcap-auth-header">
           <Link to="/" className="lcap-auth-mobile-logo" aria-label="LCAPTECH Home">
-            <Logo />
+            <Logo compact />
           </Link>
           <Link to="/" className="lcap-auth-back-link">
             <ArrowLeft className="w-3.5 h-3.5" />

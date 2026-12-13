@@ -19,6 +19,12 @@
     color: #475569;
     background-color: #ffffff;
     overflow-x: clip;
+    -webkit-tap-highlight-color: rgba(36, 88, 219, 0.08);
+  }
+
+  /* Smooth touch horizontal scrolling for wide tables/tabs on mobile */
+  .overflow-x-auto {
+    -webkit-overflow-scrolling: touch;
   }
 
   h1,
