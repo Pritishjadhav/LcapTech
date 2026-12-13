@@ -22,10 +22,31 @@ import { fromPaise, multiplyHoursAndRate, sumDecimals, toPaise } from '../utils/
 const router = Router();
 router.use(requireAuth, requirePasswordChanged, requireRole(Role.ADMIN));
 
+const optionalRateField = (minExclusive: boolean, label: string) =>
+  z.preprocess(
+    (val) => (val === '' || val === null || val === undefined ? undefined : val),
+    z
+      .coerce.number({ error: `${label} must be a valid number.` })
+      .refine((n) => Number.isFinite(n), `${label} must be a valid number.`)
+      .refine(
+        (n) => (minExclusive ? n > 0 : n >= 0),
+        minExclusive ? `${label} must be greater than 0.` : `${label} must be 0 or greater.`
+      )
+      .refine((n) => n <= 1000000, `${label} cannot exceed 1,000,000.`)
+      .optional()
+  );
+
 const financialRatesSchema = z.object({
-  salaryHourlyRate: z.coerce.number().min(0).max(1000000).optional(),
-  billingHourlyRate: z.coerce.number().min(0).max(1000000).optional(),
-  effectiveFrom: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  salaryHourlyRate: optionalRateField(true, 'Employee hourly salary rate'),
+  billingHourlyRate: optionalRateField(false, 'Client hourly billing rate'),
+  effectiveFrom: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/, 'Effective date must be in YYYY-MM-DD format.')
+    .refine((s) => {
+      const [y, m, d] = s.split('-').map(Number);
+      const dt = new Date(Date.UTC(y, m - 1, d));
+      return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d;
+    }, 'Effective date is not a valid calendar date.'),
 });
 
 const createBillingSchema = z.object({
@@ -119,52 +140,67 @@ router.post('/rates/:employeeId', async (req, res, next) => {
     const effDate = parseDateISO(effectiveFrom);
     const dayBefore = new Date(effDate.getTime() - 86400000);
 
-    await prisma.$transaction(async (tx) => {
-      if (salaryHourlyRate !== undefined && salaryHourlyRate > 0) {
-        const existingSal = await tx.salaryRate.findMany({
-          where: { employeeId: emp.id },
-          orderBy: { effectiveFrom: 'desc' },
-        });
-        for (const r of existingSal) {
-          if (!r.effectiveTo && r.effectiveFrom < effDate) {
-            await tx.salaryRate.update({
-              where: { id: r.id },
-              data: { effectiveTo: dayBefore },
-            });
-          }
-        }
-        await tx.salaryRate.create({
+    type RateTableDelegate = {
+      findMany: (args: any) => Promise<Array<{ id: string; effectiveFrom: Date; effectiveTo: Date | null }>>;
+      update: (args: any) => Promise<any>;
+      create: (args: any) => Promise<any>;
+    };
+
+    const upsertEffectiveRate = async (
+      delegate: RateTableDelegate,
+      hourlyRateNum: number
+    ) => {
+      const existing = await delegate.findMany({
+        where: { employeeId: emp.id },
+        orderBy: { effectiveFrom: 'asc' },
+      });
+
+      const rateDecimal = new Prisma.Decimal(hourlyRateNum.toFixed(2));
+      const sameDateRecord = existing.find((r) => r.effectiveFrom.getTime() === effDate.getTime());
+
+      if (sameDateRecord) {
+        return delegate.update({
+          where: { id: sameDateRecord.id },
           data: {
-            employeeId: emp.id,
-            hourlyRate: new Prisma.Decimal(salaryHourlyRate.toFixed(2)),
-            effectiveFrom: effDate,
+            hourlyRate: rateDecimal,
             createdBy: req.auth!.userId,
           },
         });
       }
 
-      if (billingHourlyRate !== undefined && billingHourlyRate >= 0) {
-        const existingBill = await tx.clientBillingRate.findMany({
-          where: { employeeId: emp.id },
-          orderBy: { effectiveFrom: 'desc' },
-        });
-        for (const r of existingBill) {
-          if (!r.effectiveTo && r.effectiveFrom < effDate) {
-            await tx.clientBillingRate.update({
-              where: { id: r.id },
-              data: { effectiveTo: dayBefore },
-            });
-          }
+      for (const r of existing) {
+        if (r.effectiveFrom < effDate && (!r.effectiveTo || r.effectiveTo >= effDate)) {
+          await delegate.update({
+            where: { id: r.id },
+            data: { effectiveTo: dayBefore },
+          });
         }
-        await tx.clientBillingRate.create({
-          data: {
-            employeeId: emp.id,
-            hourlyRate: new Prisma.Decimal(billingHourlyRate.toFixed(2)),
-            effectiveFrom: effDate,
-            createdBy: req.auth!.userId,
-          },
-        });
       }
+
+      const nextRate = existing.find((r) => r.effectiveFrom > effDate);
+      const effectiveTo = nextRate ? new Date(nextRate.effectiveFrom.getTime() - 86400000) : null;
+
+      return delegate.create({
+        data: {
+          employeeId: emp.id,
+          hourlyRate: rateDecimal,
+          effectiveFrom: effDate,
+          effectiveTo,
+          createdBy: req.auth!.userId,
+        },
+      });
+    };
+
+    const saved = await prisma.$transaction(async (tx) => {
+      const salaryRate =
+        salaryHourlyRate !== undefined
+          ? await upsertEffectiveRate(tx.salaryRate, salaryHourlyRate)
+          : null;
+
+      const billingRate =
+        billingHourlyRate !== undefined
+          ? await upsertEffectiveRate(tx.clientBillingRate, billingHourlyRate)
+          : null;
 
       await recordAuditLog({
         performedBy: req.auth!.userId,
@@ -175,9 +211,33 @@ router.post('/rates/:employeeId', async (req, res, next) => {
         ipAddress: req.ip,
         tx,
       });
+
+      return { salaryRate, billingRate };
     });
 
-    res.status(201).json({ message: `Financial rates saved cleanly for ${emp.fullName}.` });
+    res.status(201).json({
+      message: `Financial rates saved cleanly for ${emp.fullName}.`,
+      salaryRate: saved.salaryRate
+        ? {
+            id: saved.salaryRate.id,
+            hourlyRate: Number(saved.salaryRate.hourlyRate),
+            effectiveFrom: formatDateISO(saved.salaryRate.effectiveFrom),
+            effectiveTo: saved.salaryRate.effectiveTo
+              ? formatDateISO(saved.salaryRate.effectiveTo)
+              : null,
+          }
+        : null,
+      billingRate: saved.billingRate
+        ? {
+            id: saved.billingRate.id,
+            hourlyRate: Number(saved.billingRate.hourlyRate),
+            effectiveFrom: formatDateISO(saved.billingRate.effectiveFrom),
+            effectiveTo: saved.billingRate.effectiveTo
+              ? formatDateISO(saved.billingRate.effectiveTo)
+              : null,
+          }
+        : null,
+    });
   } catch (err) {
     next(err);
   }

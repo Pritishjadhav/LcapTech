@@ -342,9 +342,16 @@ export function AdminEmployeeWorkspace() {
       setEmploymentForm({
         reportingManagerId: emp.reportingManagerId || '',
       });
-      setRateSalary(emp.salaryRates?.[0]?.hourlyRate ? String(emp.salaryRates[0].hourlyRate) : '');
+      setRateSalary(
+        emp.salaryRates?.[0]?.hourlyRate !== undefined && emp.salaryRates?.[0]?.hourlyRate !== null
+          ? String(emp.salaryRates[0].hourlyRate)
+          : ''
+      );
       setRateBilling(
-        emp.clientBillingRates?.[0]?.hourlyRate ? String(emp.clientBillingRates[0].hourlyRate) : ''
+        emp.clientBillingRates?.[0]?.hourlyRate !== undefined &&
+          emp.clientBillingRates?.[0]?.hourlyRate !== null
+          ? String(emp.clientBillingRates[0].hourlyRate)
+          : ''
       );
       setRateEffectiveFrom(getTodayKolkataISO());
     } catch (err: any) {
@@ -517,22 +524,57 @@ export function AdminEmployeeWorkspace() {
 
   const handleSaveRates = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!employeeId) return;
-    setSavingRates(true);
+    if (!employeeId || savingRates) return;
     setBannerErr('');
     setBannerMsg('');
+
+    const salaryTrim = rateSalary.trim();
+    const billingTrim = rateBilling.trim();
+
+    if (!salaryTrim && !billingTrim) {
+      setBannerErr('Please enter an employee salary rate, a client billing rate, or both.');
+      return;
+    }
+
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(rateEffectiveFrom)) {
+      setBannerErr('Please select a valid effective date.');
+      return;
+    }
+
+    const payload: {
+      salaryHourlyRate?: number;
+      billingHourlyRate?: number;
+      effectiveFrom: string;
+    } = {
+      effectiveFrom: rateEffectiveFrom,
+    };
+
+    if (salaryTrim !== '') {
+      const parsedSalary = Number(salaryTrim);
+      if (!Number.isFinite(parsedSalary) || parsedSalary <= 0 || parsedSalary > 1000000) {
+        setBannerErr('Employee hourly salary rate must be greater than ₹0 and at most ₹10,00,000.');
+        return;
+      }
+      payload.salaryHourlyRate = parsedSalary;
+    }
+
+    if (billingTrim !== '') {
+      const parsedBilling = Number(billingTrim);
+      if (!Number.isFinite(parsedBilling) || parsedBilling < 0 || parsedBilling > 1000000) {
+        setBannerErr('Client hourly billing rate must be ₹0 or greater and at most ₹10,00,000.');
+        return;
+      }
+      payload.billingHourlyRate = parsedBilling;
+    }
+
+    setSavingRates(true);
     try {
-      await apiRequest(`/api/admin/finance/rates/${employeeId}`, {
+      const res = await apiRequest<{ message?: string }>(`/api/admin/finance/rates/${employeeId}`, {
         method: 'POST',
-        body: JSON.stringify({
-          hourlySalaryRate: Number(rateSalary),
-          clientBillingRate: rateBilling ? Number(rateBilling) : 0,
-          effectiveFrom: rateEffectiveFrom,
-        }),
+        body: payload,
       });
-      setBannerMsg('Salary & client billing rates updated cleanly.');
-      await loadEmployeeCore();
-      if (activeSection === 'overview') await loadOverview();
+      setBannerMsg(res?.message || 'Salary & client billing rates updated cleanly.');
+      await Promise.all([loadEmployeeCore(), loadOverview()]);
     } catch (err: any) {
       setBannerErr(err.message || 'Failed to update financial rates.');
     } finally {
@@ -1613,8 +1655,8 @@ export function AdminEmployeeWorkspace() {
                           <input
                             type="number"
                             step="0.01"
-                            min="1"
-                            required
+                            min="0.01"
+                            placeholder="e.g. 800"
                             value={rateSalary}
                             onChange={(e) => setRateSalary(e.target.value)}
                             className="w-full rounded-xl border border-[#CBD5E1] px-3 py-2 text-[13px]"
@@ -1628,6 +1670,7 @@ export function AdminEmployeeWorkspace() {
                             type="number"
                             step="0.01"
                             min="0"
+                            placeholder="e.g. 1000"
                             value={rateBilling}
                             onChange={(e) => setRateBilling(e.target.value)}
                             className="w-full rounded-xl border border-[#CBD5E1] px-3 py-2 text-[13px]"
@@ -1663,8 +1706,9 @@ export function AdminEmployeeWorkspace() {
                         <button
                           type="submit"
                           disabled={savingRates}
-                          className="rounded-xl bg-[#1D4ED8] px-5 py-2 text-[13px] font-semibold text-white hover:bg-[#1E40AF] disabled:opacity-60"
+                          className="inline-flex items-center gap-2 rounded-xl bg-[#1D4ED8] px-5 py-2 text-[13px] font-semibold text-white hover:bg-[#1E40AF] disabled:opacity-60"
                         >
+                          {savingRates && <Loader2 className="h-4 w-4 animate-spin" />}
                           {savingRates ? 'Saving...' : 'Save Rate Configuration'}
                         </button>
                       </div>

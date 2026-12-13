@@ -1505,6 +1505,103 @@ describe('LCAPTECH Employee Management & Payroll System (E2E API + DB)', () => {
     expect(mgrPhotoRes.status).toBe(403);
   });
 
+  it('handles salary & client billing rate configuration: simultaneous, individual, same-date idempotency, decimals, validation, and RBAC', async () => {
+    // 1. Unauthorized access blocked (403)
+    const mgrRes = await request(app)
+      .post(`/api/admin/finance/rates/${empProfileId}`)
+      .set('Cookie', mgrACookie)
+      .send({ salaryHourlyRate: 800, billingHourlyRate: 1000, effectiveFrom: '2026-12-14' });
+    expect(mgrRes.status).toBe(403);
+
+    const empRes = await request(app)
+      .post(`/api/admin/finance/rates/${empProfileId}`)
+      .set('Cookie', empCookie)
+      .send({ salaryHourlyRate: 800, billingHourlyRate: 1000, effectiveFrom: '2026-12-14' });
+    expect(empRes.status).toBe(403);
+
+    // 2. Invalid inputs rejected with 400
+    const emptyRes = await request(app)
+      .post(`/api/admin/finance/rates/${empProfileId}`)
+      .set('Cookie', adminCookie)
+      .send({ effectiveFrom: '2026-12-14' });
+    expect(emptyRes.status).toBe(400);
+    expect(emptyRes.body.error).toBe('Provide at least one rate to update.');
+
+    const zeroSalRes = await request(app)
+      .post(`/api/admin/finance/rates/${empProfileId}`)
+      .set('Cookie', adminCookie)
+      .send({ salaryHourlyRate: 0, effectiveFrom: '2026-12-14' });
+    expect(zeroSalRes.status).toBe(400);
+
+    const negBillRes = await request(app)
+      .post(`/api/admin/finance/rates/${empProfileId}`)
+      .set('Cookie', adminCookie)
+      .send({ billingHourlyRate: -10, effectiveFrom: '2026-12-14' });
+    expect(negBillRes.status).toBe(400);
+
+    const badDateRes = await request(app)
+      .post(`/api/admin/finance/rates/${empProfileId}`)
+      .set('Cookie', adminCookie)
+      .send({ salaryHourlyRate: 800, effectiveFrom: '2026-02-30' });
+    expect(badDateRes.status).toBe(400);
+
+    // 3. Simultaneous update (800 salary, 1000 billing on 2027-01-14)
+    const bothRes = await request(app)
+      .post(`/api/admin/finance/rates/${empProfileId}`)
+      .set('Cookie', adminCookie)
+      .send({ salaryHourlyRate: 800, billingHourlyRate: 1000, effectiveFrom: '2027-01-14' });
+    expect(bothRes.status).toBe(201);
+    expect(bothRes.body.salaryRate.hourlyRate).toBe(800);
+    expect(bothRes.body.billingRate.hourlyRate).toBe(1000);
+
+    // 4. Same-date re-save (unchanged values) updates in place without creating duplicates
+    const sameDateRes = await request(app)
+      .post(`/api/admin/finance/rates/${empProfileId}`)
+      .set('Cookie', adminCookie)
+      .send({ salaryHourlyRate: 800, billingHourlyRate: 1000, effectiveFrom: '2027-01-14' });
+    expect(sameDateRes.status).toBe(201);
+
+    const salCountOnDate = await prisma.salaryRate.count({
+      where: { employeeId: empProfileId, effectiveFrom: new Date('2027-01-14T00:00:00.000Z') },
+    });
+    const billCountOnDate = await prisma.clientBillingRate.count({
+      where: { employeeId: empProfileId, effectiveFrom: new Date('2027-01-14T00:00:00.000Z') },
+    });
+    expect(salCountOnDate).toBe(1);
+    expect(billCountOnDate).toBe(1);
+
+    // 5. Salary-only decimal update on later date closes prior salary rate, leaves billing untouched
+    const salOnlyRes = await request(app)
+      .post(`/api/admin/finance/rates/${empProfileId}`)
+      .set('Cookie', adminCookie)
+      .send({ salaryHourlyRate: 850.5, effectiveFrom: '2027-01-20' });
+    expect(salOnlyRes.status).toBe(201);
+    expect(salOnlyRes.body.salaryRate.hourlyRate).toBe(850.5);
+    expect(salOnlyRes.body.billingRate).toBeNull();
+
+    const prevSal = await prisma.salaryRate.findFirst({
+      where: { employeeId: empProfileId, effectiveFrom: new Date('2027-01-14T00:00:00.000Z') },
+    });
+    expect(prevSal?.effectiveTo?.toISOString().slice(0, 10)).toBe('2027-01-19');
+
+    // 6. Billing-only decimal update on later date closes prior billing rate, leaves salary untouched
+    const billOnlyRes = await request(app)
+      .post(`/api/admin/finance/rates/${empProfileId}`)
+      .set('Cookie', adminCookie)
+      .send({ billingHourlyRate: 1125.75, effectiveFrom: '2027-01-25' });
+    expect(billOnlyRes.status).toBe(201);
+    expect(billOnlyRes.body.billingRate.hourlyRate).toBe(1125.75);
+    expect(billOnlyRes.body.salaryRate).toBeNull();
+
+    const detailRes = await request(app)
+      .get(`/api/admin/finance/employee/${empProfileId}`)
+      .set('Cookie', adminCookie);
+    expect(detailRes.status).toBe(200);
+    expect(detailRes.body.currentSalaryRate).toBe(850.5);
+    expect(detailRes.body.currentBillingRate).toBe(1125.75);
+    expect(detailRes.body.profitPerHour).toBe(275.25);
+  });
+
   it('invalidates other sessions when password changes and enforces brute-force lockout', async () => {
     const otherLogin = await request(app).post('/api/auth/login').send({
       email: empEmail,
