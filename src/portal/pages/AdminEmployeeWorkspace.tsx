@@ -38,6 +38,7 @@ import { apiRequest, getReceiptPdfUrl } from '../api/client';
 import { AdminLeaveConfigPanel } from '../components/AdminLeaveConfigPanel';
 import { ReceiptViewerModal } from '../components/ReceiptViewerModal';
 import { PortalFooter } from '../components/PortalFooter';
+import { useRealtimeSync } from '../hooks/useRealtimeSync';
 
 function formatInr(amount: string | number | null | undefined): string {
   const num = Number(amount || 0);
@@ -449,6 +450,15 @@ export function AdminEmployeeWorkspace() {
   useEffect(() => {
     if (activeSection === 'profit_loss') loadEmployeePnl();
   }, [activeSection, loadEmployeePnl]);
+
+  useRealtimeSync(Boolean(employeeId), (evt) => {
+    if (evt.employeeId && evt.employeeId !== employeeId) return;
+    loadEmployeeCore();
+    loadEmployeeLeaves();
+    if (activeSection === 'overview') loadOverview();
+    if (activeSection === 'salary_payments') loadSalaryCalc();
+    if (activeSection === 'profit_loss') loadEmployeePnl();
+  });
 
   const handleSavePersonal = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -1390,6 +1400,35 @@ export function AdminEmployeeWorkspace() {
                             >
                               {copiedKey === key ? 'Copied' : 'Copy'}
                             </button>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+
+                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                      {[
+                        ['Aadhaar Document', employee.aadhaarDocUrl, employee.aadhaarDocName],
+                        ['PAN Document', employee.panDocUrl, employee.panDocName],
+                      ].map(([docLabel, docUrl, docName]) => (
+                        <div
+                          key={String(docLabel)}
+                          className="flex items-center justify-between rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-4"
+                        >
+                          <div className="min-w-0">
+                            <p className="text-[11.5px] font-semibold text-[#64748B]">{docLabel}</p>
+                            <p className="mt-1 truncate text-[12.5px] font-medium text-[#0F172A]">
+                              {docName || (docUrl ? 'Uploaded Document' : 'Not Uploaded')}
+                            </p>
+                          </div>
+                          {docUrl && (
+                            <a
+                              href={String(docUrl)}
+                              download={String(docName || `${docLabel}.file`)}
+                              className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-[#BFDBFE] bg-[#EFF6FF] px-2.5 py-1 text-[11.5px] font-semibold text-[#1D4ED8]"
+                            >
+                              <Download className="h-3.5 w-3.5" />
+                              View / Download
+                            </a>
                           )}
                         </div>
                       ))}

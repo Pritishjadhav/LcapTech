@@ -45,6 +45,7 @@ import { AdminReportsAnalytics } from '../components/AdminReportsAnalytics';
 import { AdminLeaveConfigPanel } from '../components/AdminLeaveConfigPanel';
 import { AdminLeaveManagementPanel } from '../components/AdminLeaveManagementPanel';
 import { AdminManagementPanel } from '../components/AdminManagementPanel';
+import { useRealtimeSync } from '../hooks/useRealtimeSync';
 import { AdminProfitLossPanel } from '../components/AdminProfitLossPanel';
 import { AdminEmployeeFinanceTab } from '../components/AdminEmployeeFinanceTab';
 
@@ -418,6 +419,15 @@ export function AdminDashboard() {
     loadAuditLogs,
     loadSettings,
   ]);
+
+  useRealtimeSync(Boolean(user), () => {
+    loadCore();
+    refreshUser();
+    if (activeTab === 'worklogs' || activeTab === 'approvals') loadWorkLogs();
+    if (['salary', 'payments', 'receipts'].includes(activeTab)) {
+      loadPayrollsAndReceipts();
+    }
+  });
 
   // Real-time 20s polling + focus sync across Admin tabs
   useEffect(() => {

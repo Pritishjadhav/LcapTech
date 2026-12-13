@@ -24,6 +24,7 @@ import {
 } from '../middleware/auth.js';
 import { recordAuditLog } from '../services/audit.js';
 import { createNotification } from '../services/notifications.js';
+import { publishPortalEvent } from '../services/realtime.js';
 import {
   decryptField,
   encryptField,
@@ -471,6 +472,10 @@ router.get('/profile', async (req, res, next) => {
         dateOfBirth: profile.dateOfBirth ? formatDateISO(profile.dateOfBirth) : '',
         residentialAddress: profile.residentialAddress || '',
         profilePhotoUrl: profile.profilePhotoUrl || '',
+        aadhaarDocUrl: profile.aadhaarDocUrl || '',
+        aadhaarDocName: profile.aadhaarDocName || '',
+        panDocUrl: profile.panDocUrl || '',
+        panDocName: profile.panDocName || '',
         kycVerifiedAt: profile.kycVerifiedAt ? profile.kycVerifiedAt.toISOString() : null,
         designation: profile.designation || '',
         department: profile.department || '',
@@ -522,7 +527,7 @@ router.put('/profile', async (req, res, next) => {
 
     const existing = await prisma.employeeProfile.findUnique({
       where: { userId: auth.userId },
-      include: { bankDetails: true },
+      include: { bankDetails: true, user: { select: { accountStatus: true } } },
     });
 
     if (!existing) {
@@ -530,24 +535,9 @@ router.put('/profile', async (req, res, next) => {
       return;
     }
 
-    const isVerifiedAlready =
-      existing.profileCompletionStatus === ProfileCompletionStatus.VERIFIED ||
-      existing.bankDetails?.verificationStatus === VerificationStatus.VERIFIED;
-
-    const sensitiveSubmitted = Boolean(
-      data.aadhaarNumber ||
-        data.panNumber ||
-        data.accountNumber ||
-        (data.reportingManagerId && data.reportingManagerId !== existing.reportingManagerId)
-    );
-
-    if (data.reportingManagerId) {
-      if (auth.accountStatus !== AccountStatus.ACTIVE) {
-        res.status(403).json({
-          error: 'Reporting manager assignment unlocks only after Admin account approval.',
-        });
-        return;
-      }
+    // Reporting manager assignment is Admin-controlled once assigned; allow initial selection only if unassigned & active
+    let nextReportingManagerId = existing.reportingManagerId;
+    if (!existing.reportingManagerId && data.reportingManagerId && auth.accountStatus === AccountStatus.ACTIVE) {
       const mgr = await prisma.managerProfile.findFirst({
         where: {
           id: data.reportingManagerId,
@@ -558,220 +548,253 @@ router.put('/profile', async (req, res, next) => {
         res.status(400).json({ error: 'Selected reporting manager is not active.' });
         return;
       }
+      nextReportingManagerId = mgr.id;
     }
 
     await prisma.$transaction(async (tx) => {
-      if (isVerifiedAlready && sensitiveSubmitted) {
-        // Queue sensitive edits cleanly rather than overwriting verified financial/ID records directly
-        const requestedChanges: Record<string, unknown> = {
-          fullName: data.fullName,
-          gender: data.gender,
-          phoneNumber: data.phoneNumber,
+      const aadhaarCipher = data.aadhaarNumber
+        ? encryptField(data.aadhaarNumber)
+        : existing.encryptedAadhaarNumber;
+      const aadhaarLast4 = data.aadhaarNumber
+        ? data.aadhaarNumber.slice(-4)
+        : existing.aadhaarLast4;
+
+      const panCipher = data.panNumber ? encryptField(data.panNumber) : existing.encryptedPanNumber;
+      const panMasked = data.panNumber ? maskPan(data.panNumber) : existing.panMasked;
+
+      const uanCipher = data.uanNotApplicable
+        ? null
+        : data.uanNumber
+          ? encryptField(data.uanNumber)
+          : existing.encryptedUanNumber;
+
+      const pfCipher = data.pfNotApplicable
+        ? null
+        : data.pfNumber
+          ? encryptField(data.pfNumber)
+          : existing.encryptedPfNumber;
+
+      const bankCipher = data.accountNumber
+        ? encryptField(data.accountNumber)
+        : existing.bankDetails?.encryptedAccountNumber || null;
+
+      if (!bankCipher && !existing.bankDetails) {
+        throw Object.assign(new Error('Bank account number is required for initial profile setup.'), {
+          statusCode: 400,
+        });
+      }
+
+      const bankLast4 = data.accountNumber
+        ? data.accountNumber.slice(-4)
+        : existing.bankDetails?.accountLast4 || '';
+
+      const isAccountApproved = existing.user.accountStatus === AccountStatus.ACTIVE;
+
+      await tx.employeeBankDetail.upsert({
+        where: { employeeId: existing.id },
+        create: {
+          employeeId: existing.id,
           accountHolderName: data.accountHolderName,
           bankName: data.bankName,
+          encryptedAccountNumber: bankCipher!,
+          accountLast4: bankLast4,
           ifscCode: data.ifscCode,
-        };
-        if (data.aadhaarNumber) {
-          requestedChanges.encryptedAadhaarNumber = encryptField(data.aadhaarNumber);
-          requestedChanges.aadhaarLast4 = data.aadhaarNumber.slice(-4);
-          requestedChanges.aadhaarPreview = maskAadhaar(data.aadhaarNumber);
-        }
-        if (data.panNumber) {
-          requestedChanges.encryptedPanNumber = encryptField(data.panNumber);
-          requestedChanges.panMasked = maskPan(data.panNumber);
-        }
-        if (data.accountNumber) {
-          requestedChanges.encryptedAccountNumber = encryptField(data.accountNumber);
-          requestedChanges.accountLast4 = data.accountNumber.slice(-4);
-          requestedChanges.accountPreview = maskAccountNumber(data.accountNumber);
-        }
-        if (data.reportingManagerId) {
-          requestedChanges.reportingManagerId = data.reportingManagerId;
-        }
+          ...(data.branchName !== undefined ? { branchName: data.branchName || null } : {}),
+          ...(data.accountType !== undefined ? { accountType: data.accountType || null } : {}),
+          verificationStatus: isAccountApproved
+            ? VerificationStatus.VERIFIED
+            : VerificationStatus.PENDING,
+        },
+        update: {
+          accountHolderName: data.accountHolderName,
+          bankName: data.bankName,
+          ...(data.accountNumber
+            ? { encryptedAccountNumber: bankCipher!, accountLast4: bankLast4 }
+            : {}),
+          ifscCode: data.ifscCode,
+          ...(data.branchName !== undefined ? { branchName: data.branchName || null } : {}),
+          ...(data.accountType !== undefined ? { accountType: data.accountType || null } : {}),
+          ...(isAccountApproved ? { verificationStatus: VerificationStatus.VERIFIED } : {}),
+        },
+      });
 
-        await tx.profileChangeRequest.create({
-          data: {
-            employeeId: existing.id,
-            requestedChanges: requestedChanges as Prisma.InputJsonValue,
-            approvalStatus: ChangeApprovalStatus.PENDING,
-          },
-        });
+      const completion = computeCompletionPercent({
+        fullName: data.fullName,
+        gender: data.gender,
+        hasAadhaar: Boolean(aadhaarCipher),
+        hasPan: Boolean(panCipher),
+        phoneNumber: data.phoneNumber,
+        hasUan: Boolean(uanCipher),
+        uanNotApplicable: Boolean(data.uanNotApplicable),
+        hasPf: Boolean(pfCipher),
+        pfNotApplicable: Boolean(data.pfNotApplicable),
+        dateOfJoining: data.dateOfJoining ? parseDateISO(data.dateOfJoining) : existing.dateOfJoining,
+        hasManager: Boolean(nextReportingManagerId),
+        hasBank: true,
+      });
 
-        await tx.employeeProfile.update({
-          where: { id: existing.id },
-          data: {
-            phoneNumber: data.phoneNumber,
-            pendingReportingManagerId: data.reportingManagerId || existing.pendingReportingManagerId,
-          },
-        });
+      const nextProfileStatus =
+        isAccountApproved && completion === 100
+          ? ProfileCompletionStatus.VERIFIED
+          : completion === 100
+            ? ProfileCompletionStatus.PENDING_VERIFICATION
+            : ProfileCompletionStatus.INCOMPLETE;
 
-        const admins = await tx.user.findMany({
-          where: { role: Role.ADMIN, accountStatus: AccountStatus.ACTIVE },
-          select: { id: true },
-        });
-        for (const admin of admins) {
-          await createNotification({
-            userId: admin.id,
-            notificationType: 'SENSITIVE_PROFILE_CHANGE',
-            title: 'Sensitive Profile Change Pending Review',
-            message: `${existing.fullName} (${existing.employeeCode}) submitted verified ID, bank, or reporting manager updates for administrative approval.`,
-            relatedRecordId: existing.id,
-            linkPath: `/admin/dashboard?tab=employees`,
-            tx,
-          });
-        }
-      } else {
-        // Initial profile completion / unverified update
-        const aadhaarCipher = data.aadhaarNumber
-          ? encryptField(data.aadhaarNumber)
-          : existing.encryptedAadhaarNumber;
-        const aadhaarLast4 = data.aadhaarNumber
-          ? data.aadhaarNumber.slice(-4)
-          : existing.aadhaarLast4;
-
-        const panCipher = data.panNumber ? encryptField(data.panNumber) : existing.encryptedPanNumber;
-        const panMasked = data.panNumber ? maskPan(data.panNumber) : existing.panMasked;
-
-        const uanCipher = data.uanNotApplicable
-          ? null
-          : data.uanNumber
-            ? encryptField(data.uanNumber)
-            : existing.encryptedUanNumber;
-
-        const pfCipher = data.pfNotApplicable
-          ? null
-          : data.pfNumber
-            ? encryptField(data.pfNumber)
-            : existing.encryptedPfNumber;
-
-        const bankCipher = data.accountNumber
-          ? encryptField(data.accountNumber)
-          : existing.bankDetails?.encryptedAccountNumber || null;
-
-        if (!bankCipher && !existing.bankDetails) {
-          throw new Error('Bank account number is required for initial profile setup.');
-        }
-
-        const bankLast4 = data.accountNumber
-          ? data.accountNumber.slice(-4)
-          : existing.bankDetails?.accountLast4 || '';
-
-        await tx.employeeBankDetail.upsert({
-          where: { employeeId: existing.id },
-          create: {
-            employeeId: existing.id,
-            accountHolderName: data.accountHolderName,
-            bankName: data.bankName,
-            encryptedAccountNumber: bankCipher!,
-            accountLast4: bankLast4,
-            ifscCode: data.ifscCode,
-            verificationStatus: VerificationStatus.PENDING,
-          },
-          update: {
-            accountHolderName: data.accountHolderName,
-            bankName: data.bankName,
-            ...(data.accountNumber
-              ? { encryptedAccountNumber: bankCipher!, accountLast4: bankLast4 }
-              : {}),
-            ifscCode: data.ifscCode,
-            verificationStatus: VerificationStatus.PENDING,
-          },
-        });
-
-        const pendingMgrId =
-          data.reportingManagerId && data.reportingManagerId !== existing.reportingManagerId
-            ? data.reportingManagerId
-            : existing.pendingReportingManagerId;
-
-        const completion = computeCompletionPercent({
+      await tx.employeeProfile.update({
+        where: { id: existing.id },
+        data: {
           fullName: data.fullName,
           gender: data.gender,
-          hasAadhaar: Boolean(aadhaarCipher),
-          hasPan: Boolean(panCipher),
-          phoneNumber: data.phoneNumber,
-          hasUan: Boolean(uanCipher),
+          encryptedAadhaarNumber: aadhaarCipher,
+          aadhaarLast4,
+          encryptedPanNumber: panCipher,
+          panMasked,
+          encryptedUanNumber: uanCipher,
           uanNotApplicable: Boolean(data.uanNotApplicable),
-          hasPf: Boolean(pfCipher),
+          encryptedPfNumber: pfCipher,
           pfNotApplicable: Boolean(data.pfNotApplicable),
-          dateOfJoining: data.dateOfJoining ? parseDateISO(data.dateOfJoining) : existing.dateOfJoining,
-          hasManager: Boolean(existing.reportingManagerId || pendingMgrId),
-          hasBank: true,
-        });
-
-        await tx.employeeProfile.update({
-          where: { id: existing.id },
-          data: {
-            fullName: data.fullName,
-            gender: data.gender,
-            encryptedAadhaarNumber: aadhaarCipher,
-            aadhaarLast4,
-            encryptedPanNumber: panCipher,
-            panMasked,
-            encryptedUanNumber: uanCipher,
-            uanNotApplicable: Boolean(data.uanNotApplicable),
-            encryptedPfNumber: pfCipher,
-            pfNotApplicable: Boolean(data.pfNotApplicable),
-            phoneNumber: data.phoneNumber,
-            dateOfJoining: data.dateOfJoining
-              ? parseDateISO(data.dateOfJoining)
-              : existing.dateOfJoining,
-            pendingReportingManagerId: pendingMgrId,
-            profileCompletionPercent: completion,
-            profileCompletionStatus:
-              completion === 100
-                ? ProfileCompletionStatus.PENDING_VERIFICATION
-                : ProfileCompletionStatus.INCOMPLETE,
-          },
-        });
-
-        if (completion === 100 || pendingMgrId) {
-          const admins = await tx.user.findMany({
-            where: { role: Role.ADMIN, accountStatus: AccountStatus.ACTIVE },
-            select: { id: true },
-          });
-          for (const admin of admins) {
-            await createNotification({
-              userId: admin.id,
-              notificationType: 'EMPLOYEE_PROFILE_COMPLETED',
-              title: 'Employee Profile Updated for Verification',
-              message: `${data.fullName} (${existing.employeeCode}) updated their profile (${completion}% complete) and requested review.`,
-              relatedRecordId: existing.id,
-              linkPath: '/admin/dashboard?tab=employees',
-              tx,
-            });
-          }
-        }
-      }
+          phoneNumber: data.phoneNumber,
+          ...(data.dateOfBirth !== undefined
+            ? { dateOfBirth: data.dateOfBirth ? parseDateISO(data.dateOfBirth) : null }
+            : {}),
+          ...(data.residentialAddress !== undefined
+            ? { residentialAddress: data.residentialAddress || null }
+            : {}),
+          ...(data.profilePhotoUrl !== undefined
+            ? { profilePhotoUrl: data.profilePhotoUrl || null }
+            : {}),
+          ...(data.aadhaarDocUrl !== undefined
+            ? { aadhaarDocUrl: data.aadhaarDocUrl || null }
+            : {}),
+          ...(data.aadhaarDocName !== undefined
+            ? { aadhaarDocName: data.aadhaarDocName || null }
+            : {}),
+          ...(data.panDocUrl !== undefined ? { panDocUrl: data.panDocUrl || null } : {}),
+          ...(data.panDocName !== undefined ? { panDocName: data.panDocName || null } : {}),
+          ...(data.designation !== undefined ? { designation: data.designation || null } : {}),
+          ...(data.department !== undefined ? { department: data.department || null } : {}),
+          dateOfJoining: data.dateOfJoining
+            ? parseDateISO(data.dateOfJoining)
+            : existing.dateOfJoining,
+          reportingManagerId: nextReportingManagerId,
+          profileCompletionPercent: completion,
+          profileCompletionStatus: nextProfileStatus,
+          ...(isAccountApproved && !existing.kycVerifiedAt ? { kycVerifiedAt: new Date() } : {}),
+        },
+      });
 
       await createNotification({
         userId: auth.userId,
         notificationType: 'PROFILE_UPDATED',
-        title: isVerifiedAlready && sensitiveSubmitted ? 'Profile Change Request Submitted' : 'Profile Saved',
-        message:
-          isVerifiedAlready && sensitiveSubmitted
-            ? 'Sensitive profile/bank edits were submitted for administrative verification.'
-            : 'Your profile details were encrypted and saved successfully.',
+        title: 'Profile Saved',
+        message: 'Your profile details were encrypted and saved successfully.',
         linkPath: '/employee/dashboard?tab=profile',
         tx,
       });
 
       await recordAuditLog({
         performedBy: auth.userId,
-        action: isVerifiedAlready && sensitiveSubmitted ? 'PROFILE_CHANGE_REQUESTED' : 'PROFILE_UPDATED',
+        action: 'PROFILE_UPDATED',
         entityType: 'EMPLOYEE_PROFILE',
         entityId: existing.id,
-        newValue: { fullName: data.fullName, pendingReview: isVerifiedAlready && sensitiveSubmitted },
+        newValue: { fullName: data.fullName, completion },
         ipAddress: req.ip,
         tx,
       });
     });
 
+    publishPortalEvent({
+      type: 'profile.updated',
+      employeeId: existing.id,
+      managerId: nextReportingManagerId,
+      targetUserId: auth.userId,
+    });
+
     res.json({
-      message:
-        isVerifiedAlready && sensitiveSubmitted
-          ? 'Sensitive changes queued for Admin verification.'
-          : 'Profile saved successfully.',
-      requiresAdminVerification: isVerifiedAlready && sensitiveSubmitted,
+      message: 'Profile saved successfully.',
+      requiresAdminVerification: false,
+    });
+  } catch (err: any) {
+    if (err?.statusCode) {
+      res.status(err.statusCode).json({ error: err.message });
+      return;
+    }
+    next(err);
+  }
+});
+
+const docMemoryUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 2 * 1024 * 1024 },
+  fileFilter: (_req, file, cb) => {
+    const allowed = ['image/png', 'image/jpeg', 'image/webp', 'application/pdf'];
+    if (allowed.includes(file.mimetype)) {
+      cb(null, true);
+    } else {
+      cb(new Error('Only PNG, JPEG, WebP, or PDF files up to 2MB are supported.'));
+    }
+  },
+});
+
+router.post('/documents/upload', docMemoryUpload.single('file'), async (req, res, next) => {
+  try {
+    const docType = String(req.body?.docType || '').trim();
+    if (!['photo', 'aadhaar', 'pan'].includes(docType)) {
+      res.status(400).json({ error: 'docType must be photo, aadhaar, or pan.' });
+      return;
+    }
+    if (!req.file) {
+      res.status(400).json({ error: 'Please select a file to upload.' });
+      return;
+    }
+    if (docType === 'photo' && req.file.mimetype === 'application/pdf') {
+      res.status(400).json({ error: 'Profile photograph must be an image (PNG, JPEG, or WebP).' });
+      return;
+    }
+
+    const existing = await prisma.employeeProfile.findUnique({
+      where: { userId: req.auth!.userId },
+      select: { id: true, reportingManagerId: true },
+    });
+    if (!existing) {
+      res.status(404).json({ error: 'Employee profile not found.' });
+      return;
+    }
+
+    const dataUrl = `data:${req.file.mimetype};base64,${req.file.buffer.toString('base64')}`;
+    const safeName = req.file.originalname.replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 120);
+
+    await prisma.employeeProfile.update({
+      where: { id: existing.id },
+      data:
+        docType === 'photo'
+          ? { profilePhotoUrl: dataUrl }
+          : docType === 'aadhaar'
+            ? { aadhaarDocUrl: dataUrl, aadhaarDocName: safeName }
+            : { panDocUrl: dataUrl, panDocName: safeName },
+    });
+
+    await recordAuditLog({
+      performedBy: req.auth!.userId,
+      action: 'EMPLOYEE_DOCUMENT_UPLOADED',
+      entityType: 'EMPLOYEE_PROFILE',
+      entityId: existing.id,
+      newValue: { docType, fileName: safeName },
+      ipAddress: req.ip,
+    });
+
+    publishPortalEvent({
+      type: 'profile.updated',
+      employeeId: existing.id,
+      managerId: existing.reportingManagerId,
+      targetUserId: req.auth!.userId,
+    });
+
+    res.json({
+      message: 'Document uploaded and saved securely.',
+      docType,
+      fileName: safeName,
+      url: dataUrl,
     });
   } catch (err) {
     next(err);
@@ -1018,6 +1041,14 @@ router.post(
         return log;
       });
 
+      publishPortalEvent({
+        type: 'worklog.updated',
+        employeeId: created.employeeId,
+        managerId: created.reportingManagerId,
+        targetUserId: auth.userId,
+        entityId: created.id,
+      });
+
       res.status(201).json({
         workLog: {
           ...created,
@@ -1201,6 +1232,14 @@ router.put(
         return log;
       });
 
+      publishPortalEvent({
+        type: 'worklog.updated',
+        employeeId: updated.employeeId,
+        managerId: updated.reportingManagerId,
+        targetUserId: auth.userId,
+        entityId: updated.id,
+      });
+
       res.json({
         workLog: {
           ...updated,
@@ -1290,6 +1329,14 @@ router.post('/work-logs/:id/submit', requireActiveAccount, async (req, res, next
       }
 
       return saved;
+    });
+
+    publishPortalEvent({
+      type: 'worklog.updated',
+      employeeId: updated.employeeId,
+      managerId: updated.reportingManagerId,
+      targetUserId: req.auth!.userId,
+      entityId: updated.id,
     });
 
     res.json({

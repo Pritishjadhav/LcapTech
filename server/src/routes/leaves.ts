@@ -12,6 +12,7 @@ import { prisma } from '../config/prisma.js';
 import { requireAuth, requirePasswordChanged, requireRole } from '../middleware/auth.js';
 import { recordAuditLog } from '../services/audit.js';
 import { createNotification } from '../services/notifications.js';
+import { publishPortalEvent } from '../services/realtime.js';
 import {
   adjustEmployeeLeaveBalanceByAdmin,
   approveLeaveRequestByAdmin,
@@ -378,6 +379,11 @@ router.post('/admin/:id/approve', requireRole(Role.ADMIN), async (req, res, next
       allowOverride: Boolean(req.body?.allowOverride),
       ipAddress: req.ip,
     });
+    publishPortalEvent({
+      type: 'leave.updated',
+      employeeId: updated.employeeId,
+      entityId: updated.id,
+    });
     res.json({ message: 'Leave request approved.', request: updated });
   } catch (err: any) {
     if (err?.statusCode) {
@@ -396,6 +402,11 @@ router.post('/admin/:id/reject', requireRole(Role.ADMIN), async (req, res, next)
       adminUserId: req.auth!.userId,
       reason,
       ipAddress: req.ip,
+    });
+    publishPortalEvent({
+      type: 'leave.updated',
+      employeeId: updated.employeeId,
+      entityId: updated.id,
     });
     res.json({ message: 'Leave request rejected.', request: updated });
   } catch (err: any) {
@@ -429,6 +440,11 @@ router.post('/admin/adjust-balance/:employeeId', requireRole(Role.ADMIN), async 
       remarks: parsed.data.remarks,
       adminUserId: req.auth!.userId,
       ipAddress: req.ip,
+    });
+
+    publishPortalEvent({
+      type: 'leave.updated',
+      employeeId: String(req.params.employeeId),
     });
 
     res.json({ message: 'Leave balance adjusted cleanly.', balance: after });
@@ -650,6 +666,13 @@ router.post('/employee/apply', requireRole(Role.EMPLOYEE), async (req, res, next
       });
 
       return reqRec;
+    });
+
+    publishPortalEvent({
+      type: 'leave.updated',
+      employeeId: profile.id,
+      targetUserId: req.auth!.userId,
+      entityId: created.id,
     });
 
     res.status(201).json({

@@ -14,6 +14,7 @@ import managerRoutes from './routes/manager.js';
 import notificationRoutes from './routes/notifications.js';
 import leaveRoutes from './routes/leaves.js';
 import financeRoutes from './routes/finance.js';
+import eventsRoutes from './routes/events.js';
 
 export function createApp() {
   const app = express();
@@ -57,6 +58,7 @@ export function createApp() {
   app.use('/api/notifications', notificationRoutes);
   app.use('/api/leaves', leaveRoutes);
   app.use('/api/admin/finance', financeRoutes);
+  app.use('/api/events', eventsRoutes);
 
   // Serve built Vite SPA in production if `dist/` exists
   const distPath = path.resolve(process.cwd(), 'dist');

@@ -1396,6 +1396,66 @@ describe('LCAPTECH Employee Management & Payroll System (E2E API + DB)', () => {
     expect(unlockEmp.status).toBe(200);
   });
 
+  it('allows approved employees to self-update profile & documents directly without re-approval, syncs to Admin, and protects SSE stream', async () => {
+    // 1. Unauthenticated SSE stream must return 401
+    const unauthSse = await request(app).get('/api/events/stream');
+    expect(unauthSse.status).toBe(401);
+
+    // 2. Approved employee directly updates personal, KYC, bank, and address fields without ProfileChangeRequest
+    const directSave = await request(app)
+      .put('/api/employee/profile')
+      .set('Cookie', empCookie)
+      .send({
+        fullName: 'Aarav Joshi Updated',
+        gender: 'Male',
+        phoneNumber: '+91 9876543219',
+        dateOfBirth: '1997-05-15',
+        residentialAddress: 'Kothrud, Pune 411038',
+        designation: 'Lead Power BI Architect',
+        department: 'Data & AI',
+        uanNumber: '100200300499',
+        pfNumber: 'MH/PUN/0099999',
+        accountHolderName: 'Aarav Joshi Updated',
+        bankName: 'ICICI Bank',
+        branchName: 'Kothrud Branch',
+        accountType: 'Savings',
+        ifscCode: 'ICIC0000123',
+        reportingManagerId: mgrBProfileId, // Should NOT overwrite Admin-assigned mgrAProfileId
+      });
+    expect(directSave.status).toBe(200);
+    expect(directSave.body.requiresAdminVerification).toBe(false);
+
+    // 3. Persistent document upload (stored in PostgreSQL)
+    const uploadDoc = await request(app)
+      .post('/api/employee/documents/upload')
+      .set('Cookie', empCookie)
+      .field('docType', 'aadhaar')
+      .attach('file', Buffer.from('%PDF-1.4\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF'), {
+        filename: 'aadhaar-card.pdf',
+        contentType: 'application/pdf',
+      });
+    expect(uploadDoc.status).toBe(200);
+    expect(uploadDoc.body.url).toContain('data:application/pdf;base64,');
+
+    // 4. Verify Admin Employee Workspace reflects all employee edits immediately, while reportingManagerId remains mgrAProfileId
+    const adminCheck = await request(app)
+      .get(`/api/admin/employees/${empProfileId}`)
+      .set('Cookie', adminCookie);
+    expect(adminCheck.status).toBe(200);
+    expect(adminCheck.body.employee.fullName).toBe('Aarav Joshi Updated');
+    expect(adminCheck.body.employee.user.accountStatus).toBe('ACTIVE');
+    expect(adminCheck.body.employee.residentialAddress).toBe('Kothrud, Pune 411038');
+    expect(adminCheck.body.employee.bankDetails.bankName).toBe('ICICI Bank');
+    expect(adminCheck.body.employee.bankDetails.branchName).toBe('Kothrud Branch');
+    expect(adminCheck.body.employee.aadhaarDocName).toBe('aadhaar-card.pdf');
+    expect(adminCheck.body.employee.reportingManagerId).toBe(mgrAProfileId);
+
+    const pendingRequests = await prisma.profileChangeRequest.count({
+      where: { employeeId: empProfileId, approvalStatus: 'PENDING' },
+    });
+    expect(pendingRequests).toBe(0);
+  });
+
   it('invalidates other sessions when password changes and enforces brute-force lockout', async () => {
     const otherLogin = await request(app).post('/api/auth/login').send({
       email: empEmail,

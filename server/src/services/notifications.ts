@@ -1,6 +1,7 @@
 import { Prisma } from '@prisma/client';
 import { prisma } from '../config/prisma.js';
 import { sendMail } from './mailer.js';
+import { publishPortalEvent } from './realtime.js';
 
 export interface NotificationInput {
   userId: string;
@@ -53,6 +54,12 @@ export async function createNotification({
       linkPath: linkPath ?? null,
       ...(metadata ? { metadata } : {}),
     },
+  });
+
+  publishPortalEvent({
+    type: 'notification.created',
+    targetUserId: userId,
+    entityId: relatedRecordId ?? undefined,
   });
 
   if (emailTo) {

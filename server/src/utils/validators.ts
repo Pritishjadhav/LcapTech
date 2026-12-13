@@ -71,11 +71,20 @@ export const employeeProfileSchema = z
     pfNumber: z.string().trim().min(6).max(30).optional().or(z.literal('')),
     pfNotApplicable: z.boolean().optional().default(false),
     dateOfJoining: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Date must be YYYY-MM-DD.').optional().or(z.literal('')),
+    dateOfBirth: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Date of birth must be YYYY-MM-DD.').optional().or(z.literal('')),
+    residentialAddress: z.string().trim().max(400).optional().or(z.literal('')),
+    profilePhotoUrl: z.string().trim().max(3_000_000).optional().or(z.literal('')),
+    aadhaarDocUrl: z.string().trim().max(3_000_000).optional().or(z.literal('')),
+    aadhaarDocName: z.string().trim().max(200).optional().or(z.literal('')),
+    panDocUrl: z.string().trim().max(3_000_000).optional().or(z.literal('')),
+    panDocName: z.string().trim().max(200).optional().or(z.literal('')),
     designation: z.string().trim().max(80).optional(),
     department: z.string().trim().max(80).optional(),
     reportingManagerId: z.string().trim().optional().or(z.literal('')),
     accountHolderName: z.string().trim().min(2, 'Account holder name is required.').max(100),
     bankName: z.string().trim().min(2, 'Bank name is required.').max(100),
+    branchName: z.string().trim().max(120).optional().or(z.literal('')),
+    accountType: z.string().trim().max(50).optional().or(z.literal('')),
     accountNumber: z
       .string()
       .trim()

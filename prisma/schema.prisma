@@ -158,6 +158,11 @@ model EmployeeProfile {
   dateOfBirth               DateTime?               @db.Date @map("date_of_birth")
   residentialAddress        String?                 @map("residential_address")
   profilePhotoUrl           String?                 @map("profile_photo_url")
+  aadhaarDocUrl             String?                 @map("aadhaar_doc_url")
+  aadhaarDocName            String?                 @map("aadhaar_doc_name")
+  panDocUrl                 String?                 @map("pan_doc_url")
+  panDocName                String?                 @map("pan_doc_name")
+  otherDocs                 Json?                   @map("other_docs")
   kycVerifiedAt             DateTime?               @map("kyc_verified_at")
   designation               String?
   department                String?

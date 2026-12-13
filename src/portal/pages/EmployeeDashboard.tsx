@@ -37,6 +37,7 @@ import {
   type CalendarApprovedLeave,
   type CalendarWorkLog,
 } from '../components/WorkCalendar';
+import { useRealtimeSync } from '../hooks/useRealtimeSync';
 import { exportRowsToCsv, exportRowsToExcel } from '../utils/exportReports';
 import type { WorkLogItem } from '../types';
 
@@ -144,15 +145,20 @@ export function EmployeeDashboard() {
     pfNumber: '',
     pfNotApplicable: false,
     dateOfJoining: '',
+    dateOfBirth: '',
+    residentialAddress: '',
     designation: '',
     department: '',
     reportingManagerId: '',
     accountHolderName: '',
     bankName: '',
+    branchName: '',
+    accountType: '',
     accountNumber: '',
     confirmAccountNumber: '',
     ifscCode: '',
   });
+  const [uploadingDoc, setUploadingDoc] = useState<'photo' | 'aadhaar' | 'pan' | null>(null);
   const [profileMsg, setProfileMsg] = useState('');
   const [profileErr, setProfileErr] = useState('');
   const [savingProfile, setSavingProfile] = useState(false);
@@ -279,11 +285,15 @@ export function EmployeeDashboard() {
         pfNumber: '',
         pfNotApplicable: Boolean(res.profile.pfNotApplicable),
         dateOfJoining: res.profile.dateOfJoining || '',
+        dateOfBirth: res.profile.dateOfBirth || '',
+        residentialAddress: res.profile.residentialAddress || '',
         designation: res.profile.designation || '',
         department: res.profile.department || '',
         reportingManagerId: res.profile.reportingManagerId || '',
         accountHolderName: res.profile.bankDetails?.accountHolderName || res.profile.fullName || '',
         bankName: res.profile.bankDetails?.bankName || '',
+        branchName: res.profile.bankDetails?.branchName || '',
+        accountType: res.profile.bankDetails?.accountType || '',
         accountNumber: '',
         confirmAccountNumber: '',
         ifscCode: res.profile.bankDetails?.ifscCode || '',
@@ -385,7 +395,18 @@ export function EmployeeDashboard() {
     }
   }, [user?.accountStatus, calendarMonth, loadCalendarMonth]);
 
-  // Real-time portal synchronization across roles (20s polling + tab focus refresh)
+  useRealtimeSync(Boolean(user), () => {
+    loadOverview();
+    loadProfile();
+    refreshUser();
+    if (user?.accountStatus === 'ACTIVE') {
+      loadWorkLogs();
+      loadCalendarMonth(calendarMonth);
+      loadPayments();
+    }
+  });
+
+  // Fallback portal synchronization across roles (20s polling + tab focus refresh)
   useEffect(() => {
     const syncPortal = () => {
       loadOverview();
@@ -414,6 +435,28 @@ export function EmployeeDashboard() {
     window.addEventListener('beforeunload', handler);
     return () => window.removeEventListener('beforeunload', handler);
   }, [profileEditing, profileDirty]);
+
+  const handleUploadEmployeeDoc = async (docType: 'photo' | 'aadhaar' | 'pan', file: File) => {
+    setProfileErr('');
+    setProfileMsg('');
+    setUploadingDoc(docType);
+    try {
+      const fd = new FormData();
+      fd.append('docType', docType);
+      fd.append('file', file);
+      const res = await apiRequest<{ message: string }>('/api/employee/documents/upload', {
+        method: 'POST',
+        body: fd,
+        isFormData: true,
+      });
+      setProfileMsg(res.message);
+      await loadProfile();
+    } catch (err: any) {
+      setProfileErr(err.message || 'Document upload failed.');
+    } finally {
+      setUploadingDoc(null);
+    }
+  };
 
   const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -963,6 +1006,89 @@ export function EmployeeDashboard() {
                     className="w-full rounded-xl border border-[#E2E8F0] px-3.5 py-2 text-sm disabled:bg-[#F8FAFC]"
                   />
                 </div>
+                <div>
+                  <label className="block text-xs font-semibold text-[#0F172A] mb-1">
+                    Date of Birth
+                  </label>
+                  <input
+                    type="date"
+                    disabled={!profileEditing}
+                    value={profileForm.dateOfBirth}
+                    onChange={(e) => {
+                      setProfileDirty(true);
+                      setProfileForm({ ...profileForm, dateOfBirth: e.target.value });
+                    }}
+                    className="w-full rounded-xl border border-[#E2E8F0] px-3.5 py-2 text-sm disabled:bg-[#F8FAFC]"
+                  />
+                </div>
+                <div className="md:col-span-2">
+                  <label className="block text-xs font-semibold text-[#0F172A] mb-1">
+                    Residential Address
+                  </label>
+                  <input
+                    type="text"
+                    disabled={!profileEditing}
+                    placeholder="Street, City, State, PIN"
+                    value={profileForm.residentialAddress}
+                    onChange={(e) => {
+                      setProfileDirty(true);
+                      setProfileForm({ ...profileForm, residentialAddress: e.target.value });
+                    }}
+                    className="w-full rounded-xl border border-[#E2E8F0] px-3.5 py-2 text-sm disabled:bg-[#F8FAFC]"
+                  />
+                </div>
+              </div>
+
+              {/* Persistent Document & Photo Uploads */}
+              <div className="mt-4 pt-4 border-t border-[#F1F5F9] grid grid-cols-1 md:grid-cols-3 gap-4">
+                <div className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-3">
+                  <p className="text-xs font-semibold text-[#0F172A]">Profile Photograph</p>
+                  <p className="text-[11px] text-[#64748B] mb-2">
+                    {profileData?.profilePhotoUrl ? 'Photo uploaded & saved' : 'PNG/JPG/WebP up to 2MB'}
+                  </p>
+                  <input
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp"
+                    disabled={uploadingDoc === 'photo'}
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      if (f) handleUploadEmployeeDoc('photo', f);
+                    }}
+                    className="block w-full text-[11px] text-[#475569]"
+                  />
+                </div>
+                <div className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-3">
+                  <p className="text-xs font-semibold text-[#0F172A]">Aadhaar Document</p>
+                  <p className="text-[11px] text-[#64748B] mb-2 truncate">
+                    {profileData?.aadhaarDocName || 'PNG/JPG/PDF up to 2MB'}
+                  </p>
+                  <input
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp,application/pdf"
+                    disabled={uploadingDoc === 'aadhaar'}
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      if (f) handleUploadEmployeeDoc('aadhaar', f);
+                    }}
+                    className="block w-full text-[11px] text-[#475569]"
+                  />
+                </div>
+                <div className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-3">
+                  <p className="text-xs font-semibold text-[#0F172A]">PAN Document</p>
+                  <p className="text-[11px] text-[#64748B] mb-2 truncate">
+                    {profileData?.panDocName || 'PNG/JPG/PDF up to 2MB'}
+                  </p>
+                  <input
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp,application/pdf"
+                    disabled={uploadingDoc === 'pan'}
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      if (f) handleUploadEmployeeDoc('pan', f);
+                    }}
+                    className="block w-full text-[11px] text-[#475569]"
+                  />
+                </div>
               </div>
             </div>
 
@@ -1158,6 +1284,38 @@ export function EmployeeDashboard() {
                       setProfileForm({ ...profileForm, ifscCode: e.target.value.toUpperCase() });
                     }}
                     className="w-full rounded-xl border border-[#E2E8F0] px-3.5 py-2 text-sm uppercase disabled:bg-[#F8FAFC]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-[#0F172A] mb-1">
+                    Branch Name
+                  </label>
+                  <input
+                    type="text"
+                    disabled={!profileEditing}
+                    placeholder="e.g. Baner Branch"
+                    value={profileForm.branchName}
+                    onChange={(e) => {
+                      setProfileDirty(true);
+                      setProfileForm({ ...profileForm, branchName: e.target.value });
+                    }}
+                    className="w-full rounded-xl border border-[#E2E8F0] px-3.5 py-2 text-sm disabled:bg-[#F8FAFC]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-[#0F172A] mb-1">
+                    Account Type
+                  </label>
+                  <input
+                    type="text"
+                    disabled={!profileEditing}
+                    placeholder="Savings / Current"
+                    value={profileForm.accountType}
+                    onChange={(e) => {
+                      setProfileDirty(true);
+                      setProfileForm({ ...profileForm, accountType: e.target.value });
+                    }}
+                    className="w-full rounded-xl border border-[#E2E8F0] px-3.5 py-2 text-sm disabled:bg-[#F8FAFC]"
                   />
                 </div>
               </div>

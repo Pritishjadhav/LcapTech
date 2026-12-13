@@ -31,6 +31,7 @@ import { apiRequest } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { PortalLayout, type SidebarNavItem } from '../components/PortalLayout';
 import { NotificationsPanel } from '../components/NotificationsPanel';
+import { useRealtimeSync } from '../hooks/useRealtimeSync';
 import { exportRowsToCsv, exportRowsToExcel } from '../utils/exportReports';
 import type { WorkLogItem } from '../types';
 
@@ -181,6 +182,14 @@ export function ManagerDashboard() {
       loadReports();
     }
   }, [activeTab, loadLogsForTab, loadReports]);
+
+  useRealtimeSync(Boolean(user), () => {
+    loadOverviewAndTeam();
+    refreshUser();
+    if (['pending', 'approved', 'rejected', 'history'].includes(activeTab)) {
+      loadLogsForTab();
+    }
+  });
 
   // Real-time 20s polling + focus sync
   useEffect(() => {

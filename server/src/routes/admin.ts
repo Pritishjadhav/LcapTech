@@ -27,6 +27,7 @@ import { createNotification } from '../services/notifications.js';
 import { generateSalaryReceiptPDF, ReceiptSnapshotData } from '../services/pdfReceipt.js';
 import { computeEmployeeFinancialDetail } from '../services/financeService.js';
 import { computeEmployeeLeaveBalance } from '../services/leaveService.js';
+import { publishPortalEvent } from '../services/realtime.js';
 import {
   decryptField,
   encryptField,
@@ -559,6 +560,10 @@ router.get('/employees/:id', async (req, res, next) => {
         dateOfBirth: emp.dateOfBirth ? formatDateISO(emp.dateOfBirth) : '',
         residentialAddress: emp.residentialAddress || '',
         profilePhotoUrl: emp.profilePhotoUrl || '',
+        aadhaarDocUrl: emp.aadhaarDocUrl || '',
+        aadhaarDocName: emp.aadhaarDocName || '',
+        panDocUrl: emp.panDocUrl || '',
+        panDocName: emp.panDocName || '',
         kycVerifiedAt: emp.kycVerifiedAt ? emp.kycVerifiedAt.toISOString() : null,
         aadhaarNumber: aadhaarPlain,
         panNumber: panPlain,
@@ -1051,6 +1056,13 @@ router.put('/employees/:id', async (req, res, next) => {
       });
     });
 
+    publishPortalEvent({
+      type: 'profile.updated',
+      employeeId: emp.id,
+      managerId: emp.reportingManagerId,
+      targetUserId: emp.userId,
+    });
+
     res.json({ message: 'Employee record updated successfully.' });
   } catch (err) {
     next(err);
@@ -1249,6 +1261,12 @@ router.post('/employees/:id/activate', async (req, res, next) => {
       });
     });
 
+    publishPortalEvent({
+      type: 'account.updated',
+      employeeId: emp.id,
+      targetUserId: emp.userId,
+    });
+
     res.json({ message: `Account activated for ${emp.fullName}.` });
   } catch (err) {
     next(err);
@@ -1287,6 +1305,12 @@ router.post('/employees/:id/deactivate', async (req, res, next) => {
         ipAddress: req.ip,
         tx,
       });
+    });
+
+    publishPortalEvent({
+      type: 'account.updated',
+      employeeId: emp.id,
+      targetUserId: emp.userId,
     });
 
     res.json({ message: `Account deactivated for ${emp.fullName}.` });
