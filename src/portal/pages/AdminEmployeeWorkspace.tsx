@@ -354,29 +354,54 @@ export function AdminEmployeeWorkspace() {
     }
   }, [employeeId]);
 
+  const getMonthStartEnd = (mKey: string) => {
+    const [y, m] = mKey.split('-').map(Number);
+    const lastDay = new Date(Date.UTC(y, m, 0)).getUTCDate();
+    return {
+      periodStart: `${mKey}-01`,
+      periodEnd: `${mKey}-${String(lastDay).padStart(2, '0')}`,
+    };
+  };
+
   const loadSalaryCalc = useCallback(async () => {
     if (!employeeId) return;
     setCalcLoading(true);
     try {
-      const params = new URLSearchParams({ employeeId });
-      if (calcMode === 'this_month') {
-        params.set('month', getCurrentMonthKolkata());
-      } else if (calcMode === 'prev_month') {
-        params.set('month', getPreviousMonthKey());
-      } else if (calcMode === 'month_wise') {
-        params.set('month', calcMonth);
-      } else {
-        params.set('from', calcFrom);
-        params.set('to', calcTo);
-      }
-      const data = await apiRequest(`/api/admin/payroll/calculate?${params.toString()}`);
-      setSalaryCalc(data);
-      if (data?.pendingPayableAmount !== undefined) {
-        setPayForm((prev) => ({
-          ...prev,
-          amount: Number(data.pendingPayableAmount) > 0 ? String(data.pendingPayableAmount) : '',
-        }));
-      }
+      const { periodStart, periodEnd } =
+        calcMode === 'this_month'
+          ? getMonthStartEnd(getCurrentMonthKolkata())
+          : calcMode === 'prev_month'
+            ? getMonthStartEnd(getPreviousMonthKey())
+            : calcMode === 'month_wise'
+              ? getMonthStartEnd(calcMonth)
+              : { periodStart: calcFrom, periodEnd: calcTo };
+
+      const data = await apiRequest<{ preview: any }>('/api/admin/payroll/calculate', {
+        method: 'POST',
+        body: JSON.stringify({
+          employeeId,
+          periodStart,
+          periodEnd,
+          commitRecord: false,
+        }),
+      });
+      const p = data.preview || {};
+      const normalized = {
+        periodStart,
+        periodEnd,
+        totalApprovedHours: p.totalApprovedHours ?? '0.00',
+        totalCalculatedSalary: p.totalEarnedSalary ?? '0.00',
+        alreadyPaidAmount: p.previouslyPaidSalary ?? '0.00',
+        pendingPayableAmount: p.finalPayableSalary ?? '0.00',
+      };
+      setSalaryCalc(normalized);
+      setPayForm((prev) => ({
+        ...prev,
+        amount:
+          Number(normalized.pendingPayableAmount) > 0
+            ? String(normalized.pendingPayableAmount)
+            : '',
+      }));
     } catch (err: any) {
       setBannerErr(err.message || 'Failed to calculate salary.');
     } finally {
@@ -586,7 +611,7 @@ export function AdminEmployeeWorkspace() {
     setBannerMsg('');
     try {
       if (decision === 'APPROVE') {
-        await apiRequest(`/api/admin/worklogs/${logId}/approve`, {
+        await apiRequest(`/api/admin/work-logs/${logId}/approve`, {
           method: 'POST',
           body: JSON.stringify({ remarks: 'Approved by Admin' }),
         });
@@ -594,7 +619,7 @@ export function AdminEmployeeWorkspace() {
       } else {
         const reason = window.prompt('Enter rejection reason for this work log:');
         if (!reason || reason.trim().length < 3) return;
-        await apiRequest(`/api/admin/worklogs/${logId}/reject`, {
+        await apiRequest(`/api/admin/work-logs/${logId}/reject`, {
           method: 'POST',
           body: JSON.stringify({ reason: reason.trim() }),
         });
@@ -613,18 +638,29 @@ export function AdminEmployeeWorkspace() {
     setBannerErr('');
     setBannerMsg('');
     try {
+      const payrollRes = await apiRequest<{ payroll: { id: string } }>(
+        '/api/admin/payroll/calculate',
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            employeeId,
+            periodStart: salaryCalc.periodStart,
+            periodEnd: salaryCalc.periodEnd,
+            commitRecord: true,
+          }),
+        }
+      );
+
       const idempotencyKey = `PAY_${employeeId}_${salaryCalc.periodStart}_${salaryCalc.periodEnd}_${Date.now()}`;
-      await apiRequest('/api/admin/payments', {
+      await apiRequest('/api/admin/payments/record', {
         method: 'POST',
         body: JSON.stringify({
-          employeeId,
-          periodStart: salaryCalc.periodStart,
-          periodEnd: salaryCalc.periodEnd,
-          amount: Number(payForm.amount),
+          payrollId: payrollRes.payroll.id,
           paymentDate: payForm.paymentDate,
           paymentMethod: payForm.paymentMethod,
           transactionReference: payForm.transactionReference,
-          notes: payForm.notes,
+          remarks: payForm.notes || 'Salary payout recorded via Employee Workspace',
+          externalConfirmed: true,
           idempotencyKey,
         }),
       });

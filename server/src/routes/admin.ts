@@ -1210,6 +1210,220 @@ router.post('/employees/:id/unlock', async (req, res, next) => {
   }
 });
 
+router.post('/employees/:id/activate', async (req, res, next) => {
+  try {
+    const emp = await prisma.employeeProfile.findUnique({
+      where: { id: req.params.id },
+      include: { user: { select: { id: true, email: true, accountStatus: true } } },
+    });
+    if (!emp) {
+      res.status(404).json({ error: 'Employee not found.' });
+      return;
+    }
+
+    await prisma.$transaction(async (tx) => {
+      await tx.user.update({
+        where: { id: emp.userId },
+        data: { accountStatus: AccountStatus.ACTIVE, deletedAt: null },
+      });
+
+      await recordAuditLog({
+        performedBy: req.auth!.userId,
+        action: 'ADMIN_ACTIVATED_EMPLOYEE',
+        entityType: 'USER',
+        entityId: emp.userId,
+        previousValue: { accountStatus: emp.user.accountStatus },
+        newValue: { accountStatus: AccountStatus.ACTIVE },
+        ipAddress: req.ip,
+        tx,
+      });
+
+      await createNotification({
+        userId: emp.userId,
+        notificationType: 'ACCOUNT_ACTIVATED',
+        title: 'Account Activated',
+        message: 'Your LCAPTECH employee account has been activated by an Administrator.',
+        linkPath: '/employee/dashboard',
+        emailTo: emp.user.email,
+        tx,
+      });
+    });
+
+    res.json({ message: `Account activated for ${emp.fullName}.` });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/employees/:id/deactivate', async (req, res, next) => {
+  try {
+    const emp = await prisma.employeeProfile.findUnique({
+      where: { id: req.params.id },
+      include: { user: { select: { id: true, email: true, accountStatus: true } } },
+    });
+    if (!emp) {
+      res.status(404).json({ error: 'Employee not found.' });
+      return;
+    }
+
+    await prisma.$transaction(async (tx) => {
+      await tx.user.update({
+        where: { id: emp.userId },
+        data: { accountStatus: AccountStatus.INACTIVE },
+      });
+
+      await tx.session.updateMany({
+        where: { userId: emp.userId, revokedAt: null },
+        data: { revokedAt: new Date() },
+      });
+
+      await recordAuditLog({
+        performedBy: req.auth!.userId,
+        action: 'ADMIN_DEACTIVATED_EMPLOYEE',
+        entityType: 'USER',
+        entityId: emp.userId,
+        previousValue: { accountStatus: emp.user.accountStatus },
+        newValue: { accountStatus: AccountStatus.INACTIVE },
+        ipAddress: req.ip,
+        tx,
+      });
+    });
+
+    res.json({ message: `Account deactivated for ${emp.fullName}.` });
+  } catch (err) {
+    next(err);
+  }
+});
+
+const verifyStatusSchema = z.object({
+  status: z.enum(['VERIFIED', 'REJECTED']),
+  remarks: z.string().trim().max(500).optional(),
+});
+
+router.post('/kyc/:employeeId/verify', async (req, res, next) => {
+  try {
+    const parsed = verifyStatusSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Verification status must be VERIFIED or REJECTED.' });
+      return;
+    }
+
+    const emp = await prisma.employeeProfile.findUnique({
+      where: { id: String(req.params.employeeId) },
+      include: { user: { select: { id: true, email: true } } },
+    });
+    if (!emp) {
+      res.status(404).json({ error: 'Employee not found.' });
+      return;
+    }
+
+    const nextStatus =
+      parsed.data.status === 'VERIFIED'
+        ? ProfileCompletionStatus.VERIFIED
+        : ProfileCompletionStatus.PENDING_VERIFICATION;
+
+    await prisma.$transaction(async (tx) => {
+      await tx.employeeProfile.update({
+        where: { id: emp.id },
+        data: {
+          profileCompletionStatus: nextStatus,
+          kycVerifiedAt: parsed.data.status === 'VERIFIED' ? new Date() : null,
+        },
+      });
+
+      await recordAuditLog({
+        performedBy: req.auth!.userId,
+        action: 'ADMIN_KYC_VERIFICATION',
+        entityType: 'EMPLOYEE_PROFILE',
+        entityId: emp.id,
+        newValue: { status: nextStatus, remarks: parsed.data.remarks || null },
+        ipAddress: req.ip,
+        tx,
+      });
+
+      await createNotification({
+        userId: emp.userId,
+        notificationType: 'KYC_VERIFICATION_UPDATE',
+        title: parsed.data.status === 'VERIFIED' ? 'KYC Verified' : 'KYC Verification Rejected',
+        message:
+          parsed.data.status === 'VERIFIED'
+            ? 'Your KYC documents have been verified by the Administrator.'
+            : `Your KYC verification was rejected.${parsed.data.remarks ? ` Remarks: ${parsed.data.remarks}` : ''}`,
+        linkPath: '/employee/dashboard?tab=profile',
+        emailTo: emp.user.email,
+        tx,
+      });
+    });
+
+    res.json({ message: `KYC marked as ${parsed.data.status}.`, status: nextStatus });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/bank/:employeeId/verify', async (req, res, next) => {
+  try {
+    const parsed = verifyStatusSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Verification status must be VERIFIED or REJECTED.' });
+      return;
+    }
+
+    const emp = await prisma.employeeProfile.findUnique({
+      where: { id: String(req.params.employeeId) },
+      include: {
+        user: { select: { id: true, email: true } },
+        bankDetails: true,
+      },
+    });
+    if (!emp) {
+      res.status(404).json({ error: 'Employee not found.' });
+      return;
+    }
+    if (!emp.bankDetails) {
+      res.status(404).json({ error: 'Employee has not submitted bank details yet.' });
+      return;
+    }
+
+    const nextStatus =
+      parsed.data.status === 'VERIFIED' ? VerificationStatus.VERIFIED : VerificationStatus.REJECTED;
+
+    await prisma.$transaction(async (tx) => {
+      await tx.employeeBankDetail.update({
+        where: { employeeId: emp.id },
+        data: { verificationStatus: nextStatus },
+      });
+
+      await recordAuditLog({
+        performedBy: req.auth!.userId,
+        action: 'ADMIN_BANK_VERIFICATION',
+        entityType: 'EMPLOYEE_BANK_DETAIL',
+        entityId: emp.bankDetails!.id,
+        newValue: { status: nextStatus, remarks: parsed.data.remarks || null },
+        ipAddress: req.ip,
+        tx,
+      });
+
+      await createNotification({
+        userId: emp.userId,
+        notificationType: 'BANK_VERIFICATION_UPDATE',
+        title: parsed.data.status === 'VERIFIED' ? 'Bank Details Verified' : 'Bank Details Rejected',
+        message:
+          parsed.data.status === 'VERIFIED'
+            ? 'Your bank account details have been verified by the Administrator.'
+            : `Your bank details verification was rejected.${parsed.data.remarks ? ` Remarks: ${parsed.data.remarks}` : ''}`,
+        linkPath: '/employee/dashboard?tab=profile',
+        emailTo: emp.user.email,
+        tx,
+      });
+    });
+
+    res.json({ message: `Bank details marked as ${parsed.data.status}.`, status: nextStatus });
+  } catch (err) {
+    next(err);
+  }
+});
+
 /**
  * MANAGERS CRUD & LIFECYCLE
  */

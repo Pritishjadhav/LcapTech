@@ -1338,6 +1338,64 @@ describe('LCAPTECH Employee Management & Payroll System (E2E API + DB)', () => {
     expect(delRes.status).toBe(200);
   });
 
+  it('supports Admin Employee Workspace endpoints: overview, KYC/bank verify, deactivate/activate, and unlock', async () => {
+    const ovMonth = await request(app)
+      .get(`/api/admin/employees/${empProfileId}/overview?period=month`)
+      .set('Cookie', adminCookie);
+    expect(ovMonth.status).toBe(200);
+    expect(ovMonth.body.hours).toBeDefined();
+    expect(ovMonth.body.financials).toBeDefined();
+    expect(ovMonth.body.leaves).toBeDefined();
+
+    const kycVerify = await request(app)
+      .post(`/api/admin/kyc/${empProfileId}/verify`)
+      .set('Cookie', adminCookie)
+      .send({ status: 'VERIFIED' });
+    expect(kycVerify.status).toBe(200);
+    expect(kycVerify.body.status).toBe('VERIFIED');
+
+    const bankVerify = await request(app)
+      .post(`/api/admin/bank/${empProfileId}/verify`)
+      .set('Cookie', adminCookie)
+      .send({ status: 'VERIFIED' });
+    expect(bankVerify.status).toBe(200);
+    expect(bankVerify.body.status).toBe('VERIFIED');
+
+    const deactEmp = await request(app)
+      .post(`/api/admin/employees/${empProfileId}/deactivate`)
+      .set('Cookie', adminCookie)
+      .send({});
+    expect(deactEmp.status).toBe(200);
+
+    const blockedEmp = await request(app).post('/api/auth/login').send({
+      email: empEmail,
+      password: empPass,
+      expectedRole: 'EMPLOYEE',
+    });
+    expect(blockedEmp.status).toBe(403);
+
+    const actEmp = await request(app)
+      .post(`/api/admin/employees/${empProfileId}/activate`)
+      .set('Cookie', adminCookie)
+      .send({});
+    expect(actEmp.status).toBe(200);
+
+    // Re-authenticate employee after deactivation revoked prior session
+    const reLoginEmp = await request(app).post('/api/auth/login').send({
+      email: empEmail,
+      password: empPass,
+      expectedRole: 'EMPLOYEE',
+    });
+    expect(reLoginEmp.status).toBe(200);
+    empCookie = extractSessionCookie(reLoginEmp);
+
+    const unlockEmp = await request(app)
+      .post(`/api/admin/employees/${empProfileId}/unlock`)
+      .set('Cookie', adminCookie)
+      .send({});
+    expect(unlockEmp.status).toBe(200);
+  });
+
   it('invalidates other sessions when password changes and enforces brute-force lockout', async () => {
     const otherLogin = await request(app).post('/api/auth/login').send({
       email: empEmail,
