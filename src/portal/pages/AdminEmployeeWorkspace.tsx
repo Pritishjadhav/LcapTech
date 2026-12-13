@@ -14,6 +14,8 @@ import {
   Copy,
   CreditCard,
   Download,
+  Eye,
+  EyeOff,
   FileCheck2,
   IndianRupee,
   KeyRound,
@@ -31,6 +33,7 @@ import {
   User,
   UserCheck,
   UserX,
+  X,
 } from 'lucide-react';
 import { apiRequest, getReceiptPdfUrl } from '../api/client';
 import { AdminLeaveConfigPanel } from '../components/AdminLeaveConfigPanel';
@@ -223,9 +226,13 @@ export function AdminEmployeeWorkspace() {
   const [pnlData, setPnlData] = useState<any>(null);
   const [pnlLoading, setPnlLoading] = useState(false);
 
-  // Account & Security
+  // Account & Security + Sensitive Field Reveal + Photo Preview
   const [tempPasswordModal, setTempPasswordModal] = useState<string | null>(null);
   const [securityBusy, setSecurityBusy] = useState(false);
+  const [revealedFields, setRevealedFields] = useState<Record<string, string | null>>({});
+  const [visibleFields, setVisibleFields] = useState<Record<string, boolean>>({});
+  const [revealingField, setRevealingField] = useState<string | null>(null);
+  const [photoPreviewOpen, setPhotoPreviewOpen] = useState(false);
 
   const handleCopy = async (value: string | null | undefined, key: string) => {
     if (!value) return;
@@ -247,9 +254,77 @@ export function AdminEmployeeWorkspace() {
     setPnlData(null);
     setSelectedReceipt(null);
     setTempPasswordModal(null);
+    setRevealedFields({});
+    setVisibleFields({});
+    setPhotoPreviewOpen(false);
     setBannerErr('');
     setBannerMsg('');
   }, [employeeId]);
+
+  const fetchDecryptedField = async (
+    field: 'aadhaar' | 'pan' | 'uan' | 'pf' | 'bankAccount'
+  ): Promise<string | null> => {
+    if (revealedFields[field] !== undefined) {
+      return revealedFields[field];
+    }
+    const existingPlain =
+      field === 'aadhaar'
+        ? employee?.aadhaarNumber
+        : field === 'pan'
+          ? employee?.panNumber
+          : field === 'uan'
+            ? employee?.uanNumber
+            : field === 'pf'
+              ? employee?.pfNumber
+              : employee?.bankDetails?.accountNumber;
+
+    if (existingPlain) {
+      setRevealedFields((prev) => ({ ...prev, [field]: existingPlain }));
+      return existingPlain;
+    }
+
+    if (!employeeId) return null;
+    setRevealingField(field);
+    try {
+      const res = await apiRequest<{ field: string; value: string | null }>(
+        `/api/admin/employees/${employeeId}/reveal-field`,
+        {
+          method: 'POST',
+          body: JSON.stringify({ field }),
+        }
+      );
+      setRevealedFields((prev) => ({ ...prev, [field]: res.value }));
+      return res.value;
+    } catch (err: any) {
+      setBannerErr(err.message || 'Unable to reveal sensitive information.');
+      return null;
+    } finally {
+      setRevealingField(null);
+    }
+  };
+
+  const toggleRevealField = async (
+    field: 'aadhaar' | 'pan' | 'uan' | 'pf' | 'bankAccount'
+  ) => {
+    if (visibleFields[field]) {
+      setVisibleFields((prev) => ({ ...prev, [field]: false }));
+      return;
+    }
+    const val = await fetchDecryptedField(field);
+    if (val !== null) {
+      setVisibleFields((prev) => ({ ...prev, [field]: true }));
+    }
+  };
+
+  const copySensitiveField = async (
+    field: 'aadhaar' | 'pan' | 'uan' | 'pf' | 'bankAccount',
+    copyKey: string
+  ) => {
+    const val = await fetchDecryptedField(field);
+    if (val) {
+      await handleCopy(val, copyKey);
+    }
+  };
 
   const loadEmployeeCore = useCallback(async () => {
     if (!employeeId) return;
@@ -1071,6 +1146,68 @@ export function AdminEmployeeWorkspace() {
                       </div>
                     </div>
 
+                    <div className="flex flex-wrap items-center gap-4 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-4">
+                      {employee.profilePhotoUrl ? (
+                        <button
+                          type="button"
+                          onClick={() => setPhotoPreviewOpen(true)}
+                          className="group relative h-20 w-20 shrink-0 overflow-hidden rounded-2xl border border-[#CBD5E1] bg-white shadow-2xs focus:outline-none focus:ring-2 focus:ring-[#1D4ED8]"
+                          title="Click to enlarge photograph"
+                        >
+                          <img
+                            src={employee.profilePhotoUrl}
+                            alt={employee.fullName}
+                            className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-105"
+                          />
+                        </button>
+                      ) : (
+                        <div className="flex h-20 w-20 shrink-0 items-center justify-center rounded-2xl border border-[#BFDBFE] bg-gradient-to-br from-[#DBEAFE] to-[#DCFCE7] text-[22px] font-bold text-[#1E3A8A]">
+                          {initials}
+                        </div>
+                      )}
+
+                      <div className="flex-1 min-w-[200px]">
+                        <p className="text-[13px] font-bold text-[#0F172A]">
+                          Employee Profile Photograph
+                        </p>
+                        <p className="mt-0.5 text-[12px] text-[#64748B]">
+                          {employee.profilePhotoUrl
+                            ? 'Click photograph to enlarge preview or download original resolution.'
+                            : 'No profile photograph uploaded by employee yet.'}
+                        </p>
+                        <div className="mt-2.5 flex flex-wrap items-center gap-2">
+                          {employee.profilePhotoUrl ? (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => setPhotoPreviewOpen(true)}
+                                className="inline-flex items-center gap-1.5 rounded-lg border border-[#E2E8F0] bg-white px-3 py-1.5 text-[12px] font-semibold text-[#334155] hover:bg-[#F1F5F9]"
+                              >
+                                <Eye className="h-3.5 w-3.5" />
+                                Enlarge Preview
+                              </button>
+                              <a
+                                href={`/api/admin/employees/${employeeId}/photo?download=true`}
+                                className="inline-flex items-center gap-1.5 rounded-lg bg-[#1D4ED8] px-3 py-1.5 text-[12px] font-semibold text-white hover:bg-[#1E40AF]"
+                              >
+                                <Download className="h-3.5 w-3.5" />
+                                Download Profile Photo
+                              </a>
+                            </>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled
+                              className="inline-flex cursor-not-allowed items-center gap-1.5 rounded-lg border border-[#E2E8F0] bg-[#F1F5F9] px-3 py-1.5 text-[12px] font-semibold text-[#94A3B8]"
+                            >
+                              <Download className="h-3.5 w-3.5" />
+                              Download Profile Photo
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+
                     <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                       {[
                         ['Full Name', employee.fullName || 'Not Provided'],
@@ -1113,18 +1250,6 @@ export function AdminEmployeeWorkspace() {
                         ['Department', employee.department || 'Not Provided'],
                         ['Designation', employee.designation || 'Not Provided'],
                         ['Date of Joining', employee.dateOfJoining || 'Not Provided'],
-                        [
-                          'UAN Number',
-                          employee.uanNotApplicable
-                            ? 'Not Applicable'
-                            : employee.uanNumber || employee.uanMasked || 'Not Provided',
-                        ],
-                        [
-                          'PF Number',
-                          employee.pfNotApplicable
-                            ? 'Not Applicable'
-                            : employee.pfNumber || employee.pfMasked || 'Not Provided',
-                        ],
                       ].map(([label, val]) => (
                         <div
                           key={String(label)}
@@ -1134,6 +1259,72 @@ export function AdminEmployeeWorkspace() {
                           <p className="mt-1 text-[13px] font-semibold text-[#0F172A]">{val}</p>
                         </div>
                       ))}
+
+                      {(
+                        [
+                          {
+                            field: 'uan' as const,
+                            label: 'UAN Number',
+                            notApplicable: Boolean(employee.uanNotApplicable),
+                            masked: employee.uanMasked,
+                            copyKey: 'emp-uan',
+                          },
+                          {
+                            field: 'pf' as const,
+                            label: 'PF Number',
+                            notApplicable: Boolean(employee.pfNotApplicable),
+                            masked: employee.pfMasked,
+                            copyKey: 'emp-pf',
+                          },
+                        ] as const
+                      ).map((item) => {
+                        const isVisible = Boolean(visibleFields[item.field]);
+                        const actualVal = revealedFields[item.field];
+                        const displayVal = item.notApplicable
+                          ? 'Not Applicable'
+                          : isVisible && actualVal
+                            ? actualVal
+                            : item.masked || 'Not Provided';
+                        const hasValue = !item.notApplicable && Boolean(item.masked || actualVal);
+
+                        return (
+                          <div
+                            key={item.field}
+                            className="flex items-center justify-between gap-2 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-4 py-3"
+                          >
+                            <div className="min-w-0">
+                              <p className="text-[11px] font-semibold text-[#64748B]">{item.label}</p>
+                              <p className="mt-1 truncate font-mono text-[13px] font-semibold text-[#0F172A]">
+                                {displayVal}
+                              </p>
+                            </div>
+                            {hasValue && (
+                              <div className="flex shrink-0 items-center gap-1">
+                                <button
+                                  type="button"
+                                  disabled={revealingField === item.field}
+                                  onClick={() => toggleRevealField(item.field)}
+                                  title={isVisible ? 'Hide' : 'Show full value'}
+                                  className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-[#E2E8F0] bg-white text-[#334155] hover:bg-[#EFF6FF] hover:text-[#1D4ED8]"
+                                >
+                                  {isVisible ? (
+                                    <EyeOff className="h-3.5 w-3.5" />
+                                  ) : (
+                                    <Eye className="h-3.5 w-3.5" />
+                                  )}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => copySensitiveField(item.field, item.copyKey)}
+                                  className="rounded-lg border border-[#E2E8F0] bg-white px-2 py-1 text-[11px] font-semibold text-[#334155] hover:bg-[#EFF6FF]"
+                                >
+                                  {copiedKey === item.copyKey ? 'Copied' : 'Copy'}
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
                     </div>
 
                     <div className="border-t border-[#F1F5F9] pt-4 flex flex-wrap items-end justify-between gap-4">
@@ -1195,43 +1386,87 @@ export function AdminEmployeeWorkspace() {
                     </div>
 
                     <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                      {[
-                        ['Aadhaar Number', employee.aadhaarNumber || employee.aadhaarMasked || 'Not Provided', 'aadhaar'],
-                        ['PAN Number', employee.panNumber || employee.panMasked || 'Not Provided', 'pan'],
+                      {(
                         [
-                          'UAN Number',
-                          employee.uanNotApplicable
-                            ? 'Not Applicable'
-                            : employee.uanNumber || employee.uanMasked || 'Not Provided',
-                          'uan',
-                        ],
-                        [
-                          'PF Number',
-                          employee.pfNotApplicable
-                            ? 'Not Applicable'
-                            : employee.pfNumber || employee.pfMasked || 'Not Provided',
-                          'pf',
-                        ],
-                      ].map(([label, val, key]) => (
-                        <div
-                          key={key}
-                          className="flex items-center justify-between rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-4"
-                        >
-                          <div>
-                            <p className="text-[11.5px] font-semibold text-[#64748B]">{label}</p>
-                            <p className="mt-1 font-mono text-[14px] font-bold text-[#0F172A]">{val}</p>
+                          {
+                            field: 'aadhaar' as const,
+                            label: 'Aadhaar Number',
+                            notApplicable: false,
+                            masked: employee.aadhaarMasked,
+                            copyKey: 'kyc-aadhaar',
+                          },
+                          {
+                            field: 'pan' as const,
+                            label: 'PAN Number',
+                            notApplicable: false,
+                            masked: employee.panMasked,
+                            copyKey: 'kyc-pan',
+                          },
+                          {
+                            field: 'uan' as const,
+                            label: 'UAN Number',
+                            notApplicable: Boolean(employee.uanNotApplicable),
+                            masked: employee.uanMasked,
+                            copyKey: 'kyc-uan',
+                          },
+                          {
+                            field: 'pf' as const,
+                            label: 'PF Number',
+                            notApplicable: Boolean(employee.pfNotApplicable),
+                            masked: employee.pfMasked,
+                            copyKey: 'kyc-pf',
+                          },
+                        ] as const
+                      ).map((item) => {
+                        const isVisible = Boolean(visibleFields[item.field]);
+                        const actualVal = revealedFields[item.field];
+                        const displayVal = item.notApplicable
+                          ? 'Not Applicable'
+                          : isVisible && actualVal
+                            ? actualVal
+                            : item.masked || 'Not Provided';
+                        const hasValue = !item.notApplicable && Boolean(item.masked || actualVal);
+
+                        return (
+                          <div
+                            key={item.field}
+                            className="flex items-center justify-between gap-2 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-4"
+                          >
+                            <div className="min-w-0">
+                              <p className="text-[11.5px] font-semibold text-[#64748B]">
+                                {item.label}
+                              </p>
+                              <p className="mt-1 truncate font-mono text-[14px] font-bold text-[#0F172A]">
+                                {displayVal}
+                              </p>
+                            </div>
+                            {hasValue && (
+                              <div className="flex shrink-0 items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  disabled={revealingField === item.field}
+                                  onClick={() => toggleRevealField(item.field)}
+                                  title={isVisible ? 'Hide' : 'Show full value'}
+                                  className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[#E2E8F0] bg-white text-[#334155] hover:bg-[#EFF6FF] hover:text-[#1D4ED8]"
+                                >
+                                  {isVisible ? (
+                                    <EyeOff className="h-4 w-4" />
+                                  ) : (
+                                    <Eye className="h-4 w-4" />
+                                  )}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => copySensitiveField(item.field, item.copyKey)}
+                                  className="rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1 text-[11.5px] font-semibold text-[#334155] hover:bg-[#EFF6FF]"
+                                >
+                                  {copiedKey === item.copyKey ? 'Copied' : 'Copy'}
+                                </button>
+                              </div>
+                            )}
                           </div>
-                          {val !== 'Not Provided' && val !== 'Not Applicable' && (
-                            <button
-                              type="button"
-                              onClick={() => handleCopy(String(val), key)}
-                              className="rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1 text-[11.5px] font-semibold text-[#334155]"
-                            >
-                              {copiedKey === key ? 'Copied' : 'Copy'}
-                            </button>
-                          )}
-                        </div>
-                      ))}
+                        );
+                      })}
                     </div>
 
                     <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
@@ -1287,15 +1522,55 @@ export function AdminEmployeeWorkspace() {
                     </div>
 
                     <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                      <div className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-4 py-3">
+                        <p className="text-[11px] font-semibold text-[#64748B]">Account Holder Name</p>
+                        <p className="mt-1 font-mono text-[13px] font-semibold text-[#0F172A]">
+                          {employee.bankDetails?.accountHolderName || 'Not Provided'}
+                        </p>
+                      </div>
+                      <div className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-4 py-3">
+                        <p className="text-[11px] font-semibold text-[#64748B]">Bank Name</p>
+                        <p className="mt-1 font-mono text-[13px] font-semibold text-[#0F172A]">
+                          {employee.bankDetails?.bankName || 'Not Provided'}
+                        </p>
+                      </div>
+
+                      <div className="flex items-center justify-between gap-2 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] px-4 py-3">
+                        <div className="min-w-0">
+                          <p className="text-[11px] font-semibold text-[#64748B]">Account Number</p>
+                          <p className="mt-1 truncate font-mono text-[13px] font-semibold text-[#0F172A]">
+                            {visibleFields.bankAccount && revealedFields.bankAccount
+                              ? revealedFields.bankAccount
+                              : employee.bankDetails?.accountMasked || 'Not Provided'}
+                          </p>
+                        </div>
+                        {employee.bankDetails?.accountMasked && (
+                          <div className="flex shrink-0 items-center gap-1.5">
+                            <button
+                              type="button"
+                              disabled={revealingField === 'bankAccount'}
+                              onClick={() => toggleRevealField('bankAccount')}
+                              title={visibleFields.bankAccount ? 'Hide' : 'Show full account number'}
+                              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[#E2E8F0] bg-white text-[#334155] hover:bg-[#EFF6FF] hover:text-[#1D4ED8]"
+                            >
+                              {visibleFields.bankAccount ? (
+                                <EyeOff className="h-4 w-4" />
+                              ) : (
+                                <Eye className="h-4 w-4" />
+                              )}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => copySensitiveField('bankAccount', 'bank-acc')}
+                              className="rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1 text-[11.5px] font-semibold text-[#334155] hover:bg-[#EFF6FF]"
+                            >
+                              {copiedKey === 'bank-acc' ? 'Copied' : 'Copy'}
+                            </button>
+                          </div>
+                        )}
+                      </div>
+
                       {[
-                        ['Account Holder Name', employee.bankDetails?.accountHolderName || 'Not Provided'],
-                        ['Bank Name', employee.bankDetails?.bankName || 'Not Provided'],
-                        [
-                          'Account Number',
-                          employee.bankDetails?.accountNumber ||
-                            employee.bankDetails?.accountMasked ||
-                            'Not Provided',
-                        ],
                         ['IFSC Code', employee.bankDetails?.ifscCode || 'Not Provided'],
                         ['Branch Name', employee.bankDetails?.branchName || 'Not Provided'],
                         ['Account Type', employee.bankDetails?.accountType || 'Not Provided'],
@@ -2233,6 +2508,55 @@ export function AdminEmployeeWorkspace() {
           role="admin"
           onClose={() => setSelectedReceipt(null)}
         />
+      )}
+
+      {/* Enlarged Profile Photo Preview Modal */}
+      {photoPreviewOpen && employee?.profilePhotoUrl && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+          <div
+            onClick={() => setPhotoPreviewOpen(false)}
+            className="fixed inset-0 bg-[#0F172A]/60 backdrop-blur-[2px]"
+          />
+          <div className="relative z-10 w-full max-w-lg rounded-2xl border border-[#E2E8F0] bg-white p-5 shadow-2xl">
+            <div className="mb-3 flex items-center justify-between">
+              <div>
+                <h3 className="text-[15px] font-bold text-[#0F172A]">{employee.fullName}</h3>
+                <p className="text-[12px] text-[#64748B]">{employee.employeeCode} · Profile Photo</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPhotoPreviewOpen(false)}
+                className="rounded-lg p-1.5 text-[#64748B] hover:bg-[#F1F5F9]"
+                aria-label="Close preview"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="overflow-hidden rounded-xl border border-[#E2E8F0] bg-[#F8FAFC]">
+              <img
+                src={employee.profilePhotoUrl}
+                alt={employee.fullName}
+                className="mx-auto max-h-[65vh] w-auto object-contain"
+              />
+            </div>
+            <div className="mt-4 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setPhotoPreviewOpen(false)}
+                className="rounded-xl border border-[#E2E8F0] px-4 py-2 text-[12.5px] font-semibold text-[#334155]"
+              >
+                Close
+              </button>
+              <a
+                href={`/api/admin/employees/${employeeId}/photo?download=true`}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-[#1D4ED8] px-4 py-2 text-[12.5px] font-semibold text-white hover:bg-[#1E40AF]"
+              >
+                <Download className="h-4 w-4" />
+                Download Profile Photo
+              </a>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

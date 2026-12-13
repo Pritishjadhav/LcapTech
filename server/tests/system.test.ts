@@ -1456,6 +1456,55 @@ describe('LCAPTECH Employee Management & Payroll System (E2E API + DB)', () => {
     expect(pendingRequests).toBe(0);
   });
 
+  it('allows Admin to reveal individual decrypted sensitive fields and download original profile photo while blocking Manager', async () => {
+    const fields = ['aadhaar', 'pan', 'uan', 'pf', 'bankAccount'] as const;
+    for (const field of fields) {
+      const adminReveal = await request(app)
+        .post(`/api/admin/employees/${empProfileId}/reveal-field`)
+        .set('Cookie', adminCookie)
+        .send({ field });
+      expect(adminReveal.status).toBe(200);
+      expect(adminReveal.body.field).toBe(field);
+      expect(typeof adminReveal.body.value).toBe('string');
+      expect(adminReveal.body.value.length).toBeGreaterThan(0);
+      expect(adminReveal.body.value).not.toContain('XXXX');
+
+      const mgrReveal = await request(app)
+        .post(`/api/admin/employees/${empProfileId}/reveal-field`)
+        .set('Cookie', mgrACookie)
+        .send({ field });
+      expect(mgrReveal.status).toBe(403);
+    }
+
+    // Employee uploads a valid 1x1 PNG profile photo
+    const pngBase64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+    const pngBuffer = Buffer.from(pngBase64, 'base64');
+    const photoUpload = await request(app)
+      .post('/api/employee/documents/upload')
+      .set('Cookie', empCookie)
+      .field('docType', 'photo')
+      .attach('file', pngBuffer, {
+        filename: 'profile.png',
+        contentType: 'image/png',
+      });
+    expect(photoUpload.status).toBe(200);
+    expect(photoUpload.body.url).toContain('data:image/png;base64,');
+
+    const adminPhotoRes = await request(app)
+      .get(`/api/admin/employees/${empProfileId}/photo?download=true`)
+      .set('Cookie', adminCookie);
+    expect(adminPhotoRes.status).toBe(200);
+    expect(adminPhotoRes.headers['content-type']).toContain('image/png');
+    expect(adminPhotoRes.headers['content-disposition']).toContain('_Profile.png');
+    expect(Buffer.isBuffer(adminPhotoRes.body)).toBe(true);
+    expect((adminPhotoRes.body as Buffer).equals(pngBuffer)).toBe(true);
+
+    const mgrPhotoRes = await request(app)
+      .get(`/api/admin/employees/${empProfileId}/photo?download=true`)
+      .set('Cookie', mgrACookie);
+    expect(mgrPhotoRes.status).toBe(403);
+  });
+
   it('invalidates other sessions when password changes and enforces brute-force lockout', async () => {
     const otherLogin = await request(app).post('/api/auth/login').send({
       email: empEmail,

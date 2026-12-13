@@ -761,6 +761,114 @@ router.post('/employees/:id/reveal-sensitive', async (req, res, next) => {
   }
 });
 
+router.post('/employees/:id/reveal-field', async (req, res, next) => {
+  try {
+    setNoStoreHeaders(res);
+    const field = String(req.body?.field || '').trim();
+    if (!['aadhaar', 'pan', 'uan', 'pf', 'bankAccount'].includes(field)) {
+      res.status(400).json({ error: 'Invalid sensitive field requested.' });
+      return;
+    }
+
+    const emp = await prisma.employeeProfile.findUnique({
+      where: { id: String(req.params.id) },
+      include: { bankDetails: true },
+    });
+    if (!emp) {
+      res.status(404).json({ error: 'Employee not found.' });
+      return;
+    }
+
+    let value: string | null = null;
+    if (field === 'aadhaar') {
+      value = emp.encryptedAadhaarNumber ? decryptField(emp.encryptedAadhaarNumber) : null;
+    } else if (field === 'pan') {
+      value = emp.encryptedPanNumber ? decryptField(emp.encryptedPanNumber) : null;
+    } else if (field === 'uan') {
+      value = emp.uanNotApplicable
+        ? 'Not Applicable'
+        : emp.encryptedUanNumber
+          ? decryptField(emp.encryptedUanNumber)
+          : null;
+    } else if (field === 'pf') {
+      value = emp.pfNotApplicable
+        ? 'Not Applicable'
+        : emp.encryptedPfNumber
+          ? decryptField(emp.encryptedPfNumber)
+          : null;
+    } else if (field === 'bankAccount') {
+      value = emp.bankDetails?.encryptedAccountNumber
+        ? decryptField(emp.bankDetails.encryptedAccountNumber)
+        : null;
+    }
+
+    await recordAuditLog({
+      performedBy: req.auth!.userId,
+      action: 'ADMIN_REVEALED_SENSITIVE_FIELD',
+      entityType: 'EMPLOYEE_PROFILE',
+      entityId: emp.id,
+      newValue: { field },
+      ipAddress: req.ip,
+    });
+
+    res.json({ field, value });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get('/employees/:id/photo', async (req, res, next) => {
+  try {
+    setNoStoreHeaders(res);
+    const emp = await prisma.employeeProfile.findUnique({
+      where: { id: String(req.params.id) },
+      select: { id: true, employeeCode: true, fullName: true, profilePhotoUrl: true },
+    });
+    if (!emp || !emp.profilePhotoUrl) {
+      res.status(404).json({ error: 'Employee profile photograph not found.' });
+      return;
+    }
+
+    const isDownload = req.query.download === 'true';
+    await recordAuditLog({
+      performedBy: req.auth!.userId,
+      action: isDownload ? 'ADMIN_DOWNLOADED_EMPLOYEE_PHOTO' : 'ADMIN_VIEWED_EMPLOYEE_PHOTO',
+      entityType: 'EMPLOYEE_PROFILE',
+      entityId: emp.id,
+      ipAddress: req.ip,
+    });
+
+    const dataMatch = /^data:(image\/(?:png|jpeg|jpg|webp));base64,(.+)$/i.exec(emp.profilePhotoUrl);
+    if (dataMatch) {
+      const mime = dataMatch[1].toLowerCase();
+      const ext = mime === 'image/jpeg' || mime === 'image/jpg' ? 'jpg' : mime.split('/')[1];
+      const buffer = Buffer.from(dataMatch[2], 'base64');
+      const safeName =
+        emp.fullName
+          .trim()
+          .replace(/[^a-zA-Z0-9]+/g, '_')
+          .replace(/^_+|_+$/g, '') || 'Employee';
+      const filename = `${safeName}_${emp.employeeCode}_Profile.${ext}`;
+
+      res.setHeader('Content-Type', mime);
+      if (isDownload) {
+        res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+      }
+      res.send(buffer);
+      return;
+    }
+
+    if (/^https?:\/\//i.test(emp.profilePhotoUrl)) {
+      res.redirect(emp.profilePhotoUrl);
+      return;
+    }
+
+    res.status(404).json({ error: 'Unsupported profile photograph format.' });
+  } catch (err) {
+    next(err);
+  }
+});
+
 router.put('/employees/:id', async (req, res, next) => {
   try {
     const emp = await prisma.employeeProfile.findUnique({
