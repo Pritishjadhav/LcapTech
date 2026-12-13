@@ -1,9 +1,9 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Link, Navigate, useNavigate, useSearchParams } from 'react-router-dom';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
-import { motion, useReducedMotion } from 'framer-motion';
+import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import {
   AlertCircle,
   ArrowLeft,
@@ -61,9 +61,8 @@ const forgotSchema = z.object({
 
 const resetSchema = z
   .object({
-    token: z.string().trim().min(10, 'Valid reset token is required.'),
     newPassword: passwordPolicy,
-    confirmPassword: z.string(),
+    confirmPassword: z.string().min(1, 'Please confirm your password.'),
   })
   .refine((v) => v.newPassword === v.confirmPassword, {
     message: 'Passwords do not match.',
@@ -354,7 +353,7 @@ export function EmployeeLoginPage() {
               <input type="checkbox" {...register('rememberMe')} className="lcap-auth-checkbox" />
               <span>Remember Me</span>
             </label>
-            <Link to="/forgot-password" className="lcap-auth-link">
+            <Link to="/forgot-password?portal=employee" className="lcap-auth-link">
               Forgot Password?
             </Link>
           </div>
@@ -593,7 +592,6 @@ function RoleLoginView({
   const shouldReduceMotion = useReducedMotion();
   const [showPassword, setShowPassword] = useState(false);
   const [requiresTwoFactor, setRequiresTwoFactor] = useState(false);
-  const [managerForgotNotice, setManagerForgotNotice] = useState(false);
   const [serverError, setServerError] = useState('');
 
   const {
@@ -727,38 +725,13 @@ function RoleLoginView({
               <input type="checkbox" {...register('rememberMe')} className="lcap-auth-checkbox" />
               <span>Remember Me</span>
             </label>
-            {role === 'MANAGER' ? (
-              <button
-                type="button"
-                onClick={() => setManagerForgotNotice((prev) => !prev)}
-                className="lcap-auth-link"
-                style={{ background: 'transparent', border: 'none', cursor: 'pointer', padding: 0 }}
-              >
-                Forgot Password?
-              </button>
-            ) : (
-              <Link to="/forgot-password" className="lcap-auth-link">
-                Forgot Password?
-              </Link>
-            )}
-          </div>
-
-          {role === 'MANAGER' && managerForgotNotice ? (
-            <div
-              role="status"
-              style={{
-                borderRadius: '10px',
-                border: '1px solid #BFDBFE',
-                backgroundColor: '#EFF6FF',
-                padding: '10px 12px',
-                fontSize: '12px',
-                color: '#1E40AF',
-                fontWeight: 500,
-              }}
+            <Link
+              to={`/forgot-password?portal=${role === 'ADMIN' ? 'admin' : 'manager'}`}
+              className="lcap-auth-link"
             >
-              Please contact your administrator.
-            </div>
-          ) : null}
+              Forgot Password?
+            </Link>
+          </div>
 
           <button type="submit" disabled={isSubmitting} className="lcap-auth-submit">
             {isSubmitting ? <Loader2 className="w-4 h-4 animate-spin" /> : null}
@@ -1197,165 +1170,652 @@ export function ManagerActivatePage() {
   );
 }
 
+type RecoveryPortalParam = 'employee' | 'manager' | 'admin';
+
+function resolveRecoveryPortal(raw: string | null): RecoveryPortalParam {
+  if (raw === 'manager' || raw === 'admin' || raw === 'employee') return raw;
+  return 'employee';
+}
+
+const PORTAL_META: Record<
+  RecoveryPortalParam,
+  { badge: string; loginPath: string; label: string }
+> = {
+  employee: {
+    badge: 'Employee Password Recovery',
+    loginPath: '/employee/login',
+    label: 'Employee Portal',
+  },
+  manager: {
+    badge: 'Manager Password Recovery',
+    loginPath: '/manager/login',
+    label: 'Manager Portal',
+  },
+  admin: {
+    badge: 'Admin Password Recovery',
+    loginPath: '/admin/login',
+    label: 'Admin Portal',
+  },
+};
+
+function formatCountdown(seconds: number): string {
+  const safe = Math.max(0, seconds);
+  const mins = Math.floor(safe / 60);
+  const secs = safe % 60;
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+}
+
 export function ForgotPasswordPage() {
-  const [done, setDone] = useState<{ message: string; devResetToken?: string } | null>(null);
-  const [error, setError] = useState('');
+  const [searchParams] = useSearchParams();
+  const navigate = useNavigate();
+  const shouldReduceMotion = useReducedMotion();
+  const portal = resolveRecoveryPortal(searchParams.get('portal'));
+  const portalMeta = PORTAL_META[portal];
+
+  const [step, setStep] = useState<'email' | 'otp' | 'reset' | 'done'>('email');
+  const [targetEmail, setTargetEmail] = useState('');
+  const [otpDigits, setOtpDigits] = useState<string[]>(['', '', '', '', '', '']);
+  const otpInputRefs = useRef<Array<HTMLInputElement | null>>([]);
+  const [resetToken, setResetToken] = useState('');
+
+  const [expirySeconds, setExpirySeconds] = useState(300);
+  const [cooldownSeconds, setCooldownSeconds] = useState(0);
+  const [verifyingOtp, setVerifyingOtp] = useState(false);
+  const [resendingOtp, setResendingOtp] = useState(false);
+
+  const [showNewPassword, setShowNewPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
+
+  const [successMsg, setSuccessMsg] = useState('');
+  const [errorMsg, setErrorMsg] = useState('');
+
   const {
-    register,
-    handleSubmit,
-    formState: { errors, isSubmitting },
+    register: registerEmail,
+    handleSubmit: handleEmailSubmit,
+    formState: { errors: emailErrors, isSubmitting: requestingOtp },
   } = useForm<z.infer<typeof forgotSchema>>({
     resolver: zodResolver(forgotSchema),
+    defaultValues: { email: '' },
   });
 
-  const onSubmit = async (values: z.infer<typeof forgotSchema>) => {
-    setError('');
+  const {
+    register: registerReset,
+    handleSubmit: handleResetSubmit,
+    watch: watchReset,
+    reset: resetPasswordForm,
+    formState: { errors: resetErrors, isSubmitting: resettingPassword },
+  } = useForm<z.infer<typeof resetSchema>>({
+    resolver: zodResolver(resetSchema),
+    defaultValues: { newPassword: '', confirmPassword: '' },
+  });
+
+  const watchedNewPassword = watchReset('newPassword') || '';
+
+  // 5-minute OTP expiry & 60s resend cooldown timers
+  useEffect(() => {
+    if (step !== 'otp') return;
+    const timer = window.setInterval(() => {
+      setExpirySeconds((s) => (s > 0 ? s - 1 : 0));
+      setCooldownSeconds((s) => (s > 0 ? s - 1 : 0));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [step]);
+
+  // Auto-redirect to originating Sign In page after successful password reset
+  useEffect(() => {
+    if (step !== 'done') return;
+    const timer = window.setTimeout(() => {
+      navigate(portalMeta.loginPath, { replace: true });
+    }, 2500);
+    return () => window.clearTimeout(timer);
+  }, [step, navigate, portalMeta.loginPath]);
+
+  const onRequestOtp = async (values: z.infer<typeof forgotSchema>) => {
+    if (requestingOtp) return;
+    setErrorMsg('');
+    setSuccessMsg('');
+    const normalized = values.email.trim().toLowerCase();
     try {
-      const res = await apiRequest<{ message: string; devResetToken?: string }>(
-        '/api/auth/forgot-password',
-        { method: 'POST', body: values }
-      );
-      setDone(res);
+      const res = await apiRequest<{
+        message: string;
+        cooldownSeconds?: number;
+        expiryMinutes?: number;
+      }>('/api/auth/forgot-password/request-otp', {
+        method: 'POST',
+        body: { email: normalized, portal },
+      });
+      setTargetEmail(normalized);
+      setOtpDigits(['', '', '', '', '', '']);
+      setExpirySeconds((res.expiryMinutes || 5) * 60);
+      setCooldownSeconds(res.cooldownSeconds || 60);
+      setSuccessMsg(res.message);
+      setStep('otp');
+      window.setTimeout(() => otpInputRefs.current[0]?.focus(), 120);
     } catch (err: any) {
-      setError(err.message || 'Unable to process request.');
+      setErrorMsg(err.message || 'Unable to send verification code. Please try again.');
     }
   };
 
+  const handleResendOtp = async () => {
+    if (resendingOtp || cooldownSeconds > 0 || !targetEmail) return;
+    setErrorMsg('');
+    setSuccessMsg('');
+    setResendingOtp(true);
+    try {
+      const res = await apiRequest<{
+        message: string;
+        cooldownSeconds?: number;
+        expiryMinutes?: number;
+      }>('/api/auth/forgot-password/resend-otp', {
+        method: 'POST',
+        body: { email: targetEmail, portal },
+      });
+      setOtpDigits(['', '', '', '', '', '']);
+      setExpirySeconds((res.expiryMinutes || 5) * 60);
+      setCooldownSeconds(res.cooldownSeconds || 60);
+      setSuccessMsg(res.message);
+      otpInputRefs.current[0]?.focus();
+    } catch (err: any) {
+      if (typeof err?.data?.retryAfterSeconds === 'number') {
+        setCooldownSeconds(err.data.retryAfterSeconds);
+      }
+      setErrorMsg(err.message || 'Unable to resend verification code.');
+    } finally {
+      setResendingOtp(false);
+    }
+  };
+
+  const handleOtpDigitChange = (index: number, rawVal: string) => {
+    const cleaned = rawVal.replace(/\D/g, '');
+    if (!cleaned) {
+      setOtpDigits((prev) => {
+        const next = [...prev];
+        next[index] = '';
+        return next;
+      });
+      return;
+    }
+    if (cleaned.length > 1) {
+      const pasted = cleaned.slice(0, 6).split('');
+      setOtpDigits((prev) => {
+        const next = [...prev];
+        for (let i = 0; i < 6; i++) {
+          next[i] = pasted[i] || '';
+        }
+        return next;
+      });
+      const focusIdx = Math.min(5, pasted.length - 1);
+      otpInputRefs.current[focusIdx]?.focus();
+      return;
+    }
+    setOtpDigits((prev) => {
+      const next = [...prev];
+      next[index] = cleaned;
+      return next;
+    });
+    if (index < 5) {
+      otpInputRefs.current[index + 1]?.focus();
+    }
+  };
+
+  const handleOtpKeyDown = (index: number, e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'Backspace') {
+      if (otpDigits[index]) {
+        setOtpDigits((prev) => {
+          const next = [...prev];
+          next[index] = '';
+          return next;
+        });
+      } else if (index > 0) {
+        setOtpDigits((prev) => {
+          const next = [...prev];
+          next[index - 1] = '';
+          return next;
+        });
+        otpInputRefs.current[index - 1]?.focus();
+      }
+    } else if (e.key === 'ArrowLeft' && index > 0) {
+      otpInputRefs.current[index - 1]?.focus();
+    } else if (e.key === 'ArrowRight' && index < 5) {
+      otpInputRefs.current[index + 1]?.focus();
+    }
+  };
+
+  const handleOtpPaste = (e: React.ClipboardEvent<HTMLInputElement>) => {
+    e.preventDefault();
+    const text = e.clipboardData.getData('text').replace(/\D/g, '').slice(0, 6);
+    if (!text) return;
+    const next = ['', '', '', '', '', ''];
+    for (let i = 0; i < text.length; i++) {
+      next[i] = text[i];
+    }
+    setOtpDigits(next);
+    otpInputRefs.current[Math.min(5, text.length - 1)]?.focus();
+  };
+
+  const handleVerifyOtpSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (verifyingOtp) return;
+    const code = otpDigits.join('');
+    if (!/^\d{6}$/.test(code)) {
+      setErrorMsg('Please enter the complete 6-digit verification code.');
+      return;
+    }
+    if (expirySeconds <= 0) {
+      setErrorMsg('Verification code has expired. Please request a new code.');
+      return;
+    }
+
+    setErrorMsg('');
+    setSuccessMsg('');
+    setVerifyingOtp(true);
+    try {
+      const res = await apiRequest<{ message: string; resetToken: string }>(
+        '/api/auth/forgot-password/verify-otp',
+        {
+          method: 'POST',
+          body: { email: targetEmail, portal, otp: code },
+        }
+      );
+      setResetToken(res.resetToken);
+      setSuccessMsg(res.message || 'OTP verified successfully.');
+      resetPasswordForm();
+      window.setTimeout(() => {
+        setStep('reset');
+        setSuccessMsg('');
+      }, 650);
+    } catch (err: any) {
+      setErrorMsg(err.message || 'Invalid verification code.');
+    } finally {
+      setVerifyingOtp(false);
+    }
+  };
+
+  const onResetPasswordSubmit = async (values: z.infer<typeof resetSchema>) => {
+    if (resettingPassword || !resetToken) return;
+    setErrorMsg('');
+    setSuccessMsg('');
+    try {
+      const res = await apiRequest<{ message: string }>('/api/auth/forgot-password/reset', {
+        method: 'POST',
+        body: {
+          resetToken,
+          portal,
+          newPassword: values.newPassword,
+          confirmPassword: values.confirmPassword,
+        },
+      });
+      setResetToken('');
+      setSuccessMsg(res.message || 'Password reset successfully.');
+      setStep('done');
+    } catch (err: any) {
+      setErrorMsg(err.message || 'Unable to reset password. Please try again.');
+    }
+  };
+
+  const stepHeader =
+    step === 'email'
+      ? {
+          title: 'Forgot Password',
+          subtitle: `Enter your registered ${portalMeta.label} email address to receive a 6-digit verification code.`,
+        }
+      : step === 'otp'
+        ? {
+            title: 'Verify Your Email',
+            subtitle: `Enter the 6-digit verification code sent to ${targetEmail}.`,
+          }
+        : step === 'reset'
+          ? {
+              title: 'Create New Password',
+              subtitle: 'Choose a strong password to secure your LCAPTECH account.',
+            }
+          : {
+              title: 'Password Updated',
+              subtitle: `Redirecting you to ${portalMeta.label} Sign In...`,
+            };
+
   return (
     <UtilityAuthShell
-      badge="Password Recovery"
-      title="Forgot Password"
-      subtitle="Enter your registered email address to receive a single-use password reset link."
+      badge={portalMeta.badge}
+      title={stepHeader.title}
+      subtitle={stepHeader.subtitle}
     >
-      {done ? (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-          <div className="lcap-auth-alert lcap-auth-alert--success">{done.message}</div>
-          {done.devResetToken ? (
+      <AnimatePresence mode="wait">
+        {errorMsg ? (
+          <motion.div
+            key={`err-${errorMsg}`}
+            initial={shouldReduceMotion ? false : { opacity: 0, y: -6 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={shouldReduceMotion ? undefined : { opacity: 0, y: -6 }}
+            transition={{ duration: 0.2 }}
+            role="alert"
+            className="lcap-auth-alert lcap-auth-alert--error"
+          >
+            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+            <span>{errorMsg}</span>
+          </motion.div>
+        ) : null}
+
+        {successMsg ? (
+          <motion.div
+            key={`ok-${successMsg}`}
+            initial={shouldReduceMotion ? false : { opacity: 0, y: -6 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={shouldReduceMotion ? undefined : { opacity: 0, y: -6 }}
+            transition={{ duration: 0.2 }}
+            role="status"
+            className="lcap-auth-alert lcap-auth-alert--success"
+          >
+            <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
+            <span>{successMsg}</span>
+          </motion.div>
+        ) : null}
+      </AnimatePresence>
+
+      <AnimatePresence mode="wait">
+        {step === 'email' ? (
+          <motion.form
+            key="step-email"
+            initial={shouldReduceMotion ? false : { opacity: 0, x: 10 }}
+            animate={{ opacity: 1, x: 0 }}
+            exit={shouldReduceMotion ? undefined : { opacity: 0, x: -10 }}
+            transition={{ duration: 0.22 }}
+            onSubmit={handleEmailSubmit(onRequestOtp)}
+            className="lcap-auth-form"
+            noValidate
+          >
+            <AuthInput
+              id="forgot-email"
+              label="Registered Email Address"
+              type="email"
+              placeholder="name@company.com"
+              autoComplete="email"
+              icon={Mail}
+              error={emailErrors.email?.message}
+              registration={registerEmail('email')}
+            />
+
+            <button type="submit" disabled={requestingOtp} className="lcap-auth-submit">
+              {requestingOtp ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <KeyRound className="w-4 h-4" />
+              )}
+              <span>{requestingOtp ? 'Sending OTP...' : 'Get OTP'}</span>
+            </button>
+
             <Link
-              to={`/reset-password?token=${encodeURIComponent(done.devResetToken)}`}
+              to={portalMeta.loginPath}
+              className="lcap-auth-link"
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: '6px',
+                marginTop: '4px',
+              }}
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              <span>Back to Sign In</span>
+            </Link>
+          </motion.form>
+        ) : step === 'otp' ? (
+          <motion.form
+            key="step-otp"
+            initial={shouldReduceMotion ? false : { opacity: 0, x: 10 }}
+            animate={{ opacity: 1, x: 0 }}
+            exit={shouldReduceMotion ? undefined : { opacity: 0, x: -10 }}
+            transition={{ duration: 0.22 }}
+            onSubmit={handleVerifyOtpSubmit}
+            className="lcap-auth-form"
+            noValidate
+          >
+            <div className="lcap-auth-field">
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  marginBottom: '8px',
+                }}
+              >
+                <label className="lcap-auth-label" style={{ marginBottom: 0 }}>
+                  6-Digit Verification Code
+                </label>
+                <span
+                  style={{
+                    fontSize: '12px',
+                    fontWeight: 600,
+                    color: expirySeconds <= 60 ? '#DC2626' : '#2458DB',
+                  }}
+                >
+                  {expirySeconds > 0 ? `Expires in ${formatCountdown(expirySeconds)}` : 'Code expired'}
+                </span>
+              </div>
+
+              <div className="lcap-otp-grid">
+                {otpDigits.map((digit, idx) => (
+                  <input
+                    key={idx}
+                    ref={(el) => {
+                      otpInputRefs.current[idx] = el;
+                    }}
+                    type="text"
+                    inputMode="numeric"
+                    pattern="[0-9]*"
+                    maxLength={idx === 0 ? 6 : 1}
+                    autoComplete={idx === 0 ? 'one-time-code' : 'off'}
+                    aria-label={`OTP digit ${idx + 1}`}
+                    value={digit}
+                    onChange={(e) => handleOtpDigitChange(idx, e.target.value)}
+                    onKeyDown={(e) => handleOtpKeyDown(idx, e)}
+                    onPaste={handleOtpPaste}
+                    className={`lcap-otp-box ${digit ? 'lcap-otp-box--filled' : ''} ${
+                      errorMsg ? 'lcap-otp-box--error' : ''
+                    }`}
+                  />
+                ))}
+              </div>
+            </div>
+
+            <button
+              type="submit"
+              disabled={verifyingOtp || otpDigits.join('').length !== 6 || expirySeconds <= 0}
               className="lcap-auth-submit"
             >
-              <span>Open Reset Password Page</span>
+              {verifyingOtp ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <ShieldCheck className="w-4 h-4" />
+              )}
+              <span>{verifyingOtp ? 'Verifying...' : 'Verify OTP'}</span>
+            </button>
+
+            <div
+              style={{
+                display: 'flex',
+                flexWrap: 'wrap',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: '10px',
+                paddingTop: '4px',
+              }}
+            >
+              <button
+                type="button"
+                onClick={handleResendOtp}
+                disabled={resendingOtp || cooldownSeconds > 0}
+                className="lcap-auth-link"
+                style={{
+                  background: 'transparent',
+                  border: 'none',
+                  padding: 0,
+                  cursor: cooldownSeconds > 0 ? 'not-allowed' : 'pointer',
+                  opacity: cooldownSeconds > 0 ? 0.6 : 1,
+                }}
+              >
+                {resendingOtp
+                  ? 'Resending...'
+                  : cooldownSeconds > 0
+                    ? `Resend OTP in ${cooldownSeconds}s`
+                    : 'Resend OTP'}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setErrorMsg('');
+                  setSuccessMsg('');
+                  setStep('email');
+                }}
+                className="lcap-auth-link"
+                style={{
+                  background: 'transparent',
+                  border: 'none',
+                  padding: 0,
+                  color: '#64748B',
+                  cursor: 'pointer',
+                }}
+              >
+                Change Email Address
+              </button>
+            </div>
+
+            <Link
+              to={portalMeta.loginPath}
+              className="lcap-auth-link"
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: '6px',
+                marginTop: '4px',
+              }}
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              <span>Back to Sign In</span>
+            </Link>
+          </motion.form>
+        ) : step === 'reset' ? (
+          <motion.form
+            key="step-reset"
+            initial={shouldReduceMotion ? false : { opacity: 0, x: 10 }}
+            animate={{ opacity: 1, x: 0 }}
+            exit={shouldReduceMotion ? undefined : { opacity: 0, x: -10 }}
+            transition={{ duration: 0.22 }}
+            onSubmit={handleResetSubmit(onResetPasswordSubmit)}
+            className="lcap-auth-form"
+            noValidate
+          >
+            <AuthInput
+              id="reset-new-password"
+              label="New Password"
+              type={showNewPassword ? 'text' : 'password'}
+              placeholder="Enter a strong password"
+              autoComplete="new-password"
+              icon={Lock}
+              error={resetErrors.newPassword?.message}
+              registration={registerReset('newPassword')}
+              trailingAction={
+                <button
+                  type="button"
+                  onClick={() => setShowNewPassword((p) => !p)}
+                  aria-label={showNewPassword ? 'Hide password' : 'Show password'}
+                  className="lcap-auth-input-toggle"
+                >
+                  {showNewPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
+              }
+            />
+            <PasswordStrengthMeter value={watchedNewPassword} />
+
+            <AuthInput
+              id="reset-confirm-password"
+              label="Confirm Password"
+              type={showConfirmPassword ? 'text' : 'password'}
+              placeholder="Re-enter your new password"
+              autoComplete="new-password"
+              icon={Lock}
+              error={resetErrors.confirmPassword?.message}
+              registration={registerReset('confirmPassword')}
+              trailingAction={
+                <button
+                  type="button"
+                  onClick={() => setShowConfirmPassword((p) => !p)}
+                  aria-label={showConfirmPassword ? 'Hide password' : 'Show password'}
+                  className="lcap-auth-input-toggle"
+                >
+                  {showConfirmPassword ? (
+                    <EyeOff className="w-4 h-4" />
+                  ) : (
+                    <Eye className="w-4 h-4" />
+                  )}
+                </button>
+              }
+            />
+
+            <button type="submit" disabled={resettingPassword} className="lcap-auth-submit">
+              {resettingPassword ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <CheckCircle2 className="w-4 h-4" />
+              )}
+              <span>{resettingPassword ? 'Resetting Password...' : 'Reset Password'}</span>
+            </button>
+          </motion.form>
+        ) : (
+          <motion.div
+            key="step-done"
+            initial={shouldReduceMotion ? false : { opacity: 0, scale: 0.96 }}
+            animate={{ opacity: 1, scale: 1 }}
+            transition={{ duration: 0.25 }}
+            style={{
+              display: 'flex',
+              flexDirection: 'column',
+              alignItems: 'center',
+              textAlign: 'center',
+              gap: '14px',
+              padding: '8px 0',
+            }}
+          >
+            <motion.div
+              initial={shouldReduceMotion ? false : { scale: 0.5, opacity: 0 }}
+              animate={{ scale: 1, opacity: 1 }}
+              transition={{ type: 'spring', stiffness: 260, damping: 18 }}
+              style={{
+                width: '56px',
+                height: '56px',
+                borderRadius: '9999px',
+                backgroundColor: '#ECFDF5',
+                border: '1px solid #A7F3D0',
+                color: '#059669',
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+              }}
+            >
+              <CheckCircle2 className="w-7 h-7" />
+            </motion.div>
+            <p style={{ margin: 0, fontSize: '15px', fontWeight: 700, color: '#0F172A' }}>
+              Password reset successfully.
+            </p>
+            <p style={{ margin: 0, fontSize: '13px', color: '#64748B', lineHeight: 1.5 }}>
+              All previous sessions have been signed out. Redirecting you to {portalMeta.label} Sign
+              In...
+            </p>
+            <Link to={portalMeta.loginPath} className="lcap-auth-submit">
+              <span>Sign In Now</span>
               <ArrowRight className="w-4 h-4" />
             </Link>
-          ) : null}
-          <Link to="/employee/login" className="lcap-auth-link" style={{ textAlign: 'center' }}>
-            Return to Sign In
-          </Link>
-        </div>
-      ) : (
-        <form onSubmit={handleSubmit(onSubmit)} className="lcap-auth-form">
-          {error ? (
-            <div className="lcap-auth-alert lcap-auth-alert--error">{error}</div>
-          ) : null}
-          <AuthInput
-            id="forgot-email"
-            label="Email Address"
-            type="email"
-            placeholder="you@example.com"
-            autoComplete="email"
-            icon={Mail}
-            error={errors.email?.message}
-            registration={register('email')}
-          />
-          <button type="submit" disabled={isSubmitting} className="lcap-auth-submit">
-            <KeyRound className="w-4 h-4" />
-            <span>{isSubmitting ? 'Sending...' : 'Send Reset Instructions'}</span>
-          </button>
-        </form>
-      )}
+          </motion.div>
+        )}
+      </AnimatePresence>
     </UtilityAuthShell>
   );
 }
 
 export function ResetPasswordPage() {
   const [searchParams] = useSearchParams();
-  const [done, setDone] = useState('');
-  const [error, setError] = useState('');
-  const {
-    register,
-    handleSubmit,
-    watch,
-    formState: { errors, isSubmitting },
-  } = useForm<z.infer<typeof resetSchema>>({
-    resolver: zodResolver(resetSchema),
-    defaultValues: { token: searchParams.get('token') || '', newPassword: '', confirmPassword: '' },
-  });
-
-  const watched = watch('newPassword') || '';
-
-  const onSubmit = async (values: z.infer<typeof resetSchema>) => {
-    setError('');
-    try {
-      const res = await apiRequest<{ message: string }>('/api/auth/reset-password', {
-        method: 'POST',
-        body: { token: values.token, newPassword: values.newPassword },
-      });
-      setDone(res.message);
-    } catch (err: any) {
-      setError(err.message || 'Password reset failed.');
-    }
-  };
-
-  return (
-    <UtilityAuthShell
-      badge="Password Reset"
-      title="Set New Password"
-      subtitle="Update your account password to restore portal access."
-    >
-      {done ? (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-          <div className="lcap-auth-alert lcap-auth-alert--success">
-            <CheckCircle2 className="w-5 h-5 shrink-0" />
-            <span>{done}</span>
-          </div>
-          <Link to="/employee/login" className="lcap-auth-submit">
-            <span>Sign In Now</span>
-            <ArrowRight className="w-4 h-4" />
-          </Link>
-        </div>
-      ) : (
-        <form onSubmit={handleSubmit(onSubmit)} className="lcap-auth-form">
-          {error ? (
-            <div className="lcap-auth-alert lcap-auth-alert--error">{error}</div>
-          ) : null}
-          <div className="lcap-auth-field">
-            <label className="lcap-auth-label">Reset Token</label>
-            <input
-              type="text"
-              {...register('token')}
-              className="lcap-auth-input lcap-auth-input--plain"
-            />
-            {errors.token ? <p className="lcap-auth-field-error">{errors.token.message}</p> : null}
-          </div>
-          <div className="lcap-auth-field">
-            <label className="lcap-auth-label">New Password</label>
-            <input
-              type="password"
-              {...register('newPassword')}
-              className="lcap-auth-input lcap-auth-input--plain"
-            />
-            <PasswordStrengthMeter value={watched} />
-            {errors.newPassword ? (
-              <p className="lcap-auth-field-error">{errors.newPassword.message}</p>
-            ) : null}
-          </div>
-          <div className="lcap-auth-field">
-            <label className="lcap-auth-label">Confirm Password</label>
-            <input
-              type="password"
-              {...register('confirmPassword')}
-              className="lcap-auth-input lcap-auth-input--plain"
-            />
-            {errors.confirmPassword ? (
-              <p className="lcap-auth-field-error">{errors.confirmPassword.message}</p>
-            ) : null}
-          </div>
-          <button type="submit" disabled={isSubmitting} className="lcap-auth-submit">
-            {isSubmitting ? 'Resetting...' : 'Reset Password'}
-          </button>
-        </form>
-      )}
-    </UtilityAuthShell>
-  );
+  const portal = resolveRecoveryPortal(searchParams.get('portal'));
+  return <Navigate to={`/forgot-password?portal=${portal}`} replace />;
 }

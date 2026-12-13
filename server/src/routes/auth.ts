@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import bcrypt from 'bcryptjs';
 import { AccountStatus, Role } from '@prisma/client';
+import { z } from 'zod';
 import { env } from '../config/env.js';
 import { prisma } from '../config/prisma.js';
 import {
@@ -14,6 +15,12 @@ import {
 import { recordAuditLog } from '../services/audit.js';
 import { sendMail } from '../services/mailer.js';
 import { createNotification } from '../services/notifications.js';
+import {
+  completePasswordResetWithToken,
+  RecoveryServiceError,
+  requestOrResendPasswordResetOtp,
+  verifyPasswordResetOtp,
+} from '../services/passwordRecovery.js';
 import {
   generateRandomToken,
   generateTotpSecret,
@@ -500,6 +507,140 @@ router.post('/logout', async (req, res, next) => {
     clearSessionCookie(res);
     res.json({ message: 'Signed out successfully.' });
   } catch (err) {
+    next(err);
+  }
+});
+
+const otpRequestSchema = z.object({
+  email: z.string().trim().email('Please enter a valid email address.'),
+  portal: z.enum(['employee', 'manager', 'admin']),
+});
+
+const otpVerifySchema = z.object({
+  email: z.string().trim().email('Please enter a valid email address.'),
+  portal: z.enum(['employee', 'manager', 'admin']),
+  otp: z
+    .string()
+    .trim()
+    .regex(/^\d{6}$/, 'Please enter the 6-digit numeric verification code.'),
+});
+
+const otpResetSchema = z
+  .object({
+    resetToken: z.string().trim().min(32, 'Invalid password reset session.'),
+    portal: z.enum(['employee', 'manager', 'admin']),
+    newPassword: passwordPolicySchema,
+    confirmPassword: z.string().min(1, 'Please confirm your new password.'),
+  })
+  .refine((v) => v.newPassword === v.confirmPassword, {
+    message: 'Passwords do not match.',
+    path: ['confirmPassword'],
+  });
+
+/**
+ * POST /api/auth/forgot-password/request-otp
+ */
+router.post('/forgot-password/request-otp', authRateLimiter, async (req, res, next) => {
+  try {
+    const parsed = otpRequestSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid email or portal.' });
+      return;
+    }
+
+    const result = await requestOrResendPasswordResetOtp({
+      email: parsed.data.email,
+      portal: parsed.data.portal,
+      ipAddress: req.ip,
+      isResend: false,
+    });
+    res.json(result);
+  } catch (err) {
+    if (err instanceof RecoveryServiceError) {
+      res.status(err.statusCode).json({ error: err.message, ...(err.extra || {}) });
+      return;
+    }
+    next(err);
+  }
+});
+
+/**
+ * POST /api/auth/forgot-password/resend-otp
+ */
+router.post('/forgot-password/resend-otp', authRateLimiter, async (req, res, next) => {
+  try {
+    const parsed = otpRequestSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid email or portal.' });
+      return;
+    }
+
+    const result = await requestOrResendPasswordResetOtp({
+      email: parsed.data.email,
+      portal: parsed.data.portal,
+      ipAddress: req.ip,
+      isResend: true,
+    });
+    res.json(result);
+  } catch (err) {
+    if (err instanceof RecoveryServiceError) {
+      res.status(err.statusCode).json({ error: err.message, ...(err.extra || {}) });
+      return;
+    }
+    next(err);
+  }
+});
+
+/**
+ * POST /api/auth/forgot-password/verify-otp
+ */
+router.post('/forgot-password/verify-otp', authRateLimiter, async (req, res, next) => {
+  try {
+    const parsed = otpVerifySchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid OTP input.' });
+      return;
+    }
+
+    const result = await verifyPasswordResetOtp({
+      email: parsed.data.email,
+      portal: parsed.data.portal,
+      otp: parsed.data.otp,
+      ipAddress: req.ip,
+    });
+    res.json(result);
+  } catch (err) {
+    if (err instanceof RecoveryServiceError) {
+      res.status(err.statusCode).json({ error: err.message, ...(err.extra || {}) });
+      return;
+    }
+    next(err);
+  }
+});
+
+/**
+ * POST /api/auth/forgot-password/reset
+ */
+router.post('/forgot-password/reset', authRateLimiter, async (req, res, next) => {
+  try {
+    const parsed = otpResetSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid password reset input.' });
+      return;
+    }
+
+    const result = await completePasswordResetWithToken({
+      resetToken: parsed.data.resetToken,
+      portal: parsed.data.portal,
+      newPassword: parsed.data.newPassword,
+      ipAddress: req.ip,
+    });
+    res.json(result);
+  } catch (err) {
+    if (err instanceof RecoveryServiceError) {
+      res.status(err.statusCode).json({ error: err.message, ...(err.extra || {}) });
+      return;
+    }
     next(err);
   }
 });

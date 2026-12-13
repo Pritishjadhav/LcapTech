@@ -4,6 +4,7 @@ import request from 'supertest';
 import { createApp } from '../src/index.js';
 import { prisma } from '../src/config/prisma.js';
 import { env } from '../src/config/env.js';
+import { setTestEmailTransport } from '../src/services/mailer.js';
 import { signSessionJwt } from '../src/middleware/auth.js';
 import { generateRandomToken, hashToken } from '../src/utils/crypto.js';
 import { getTodayKolkataISO, parseDateISO } from '../src/utils/dates.js';
@@ -1701,6 +1702,338 @@ describe('LCAPTECH Employee Management & Payroll System (E2E API + DB)', () => {
 
       const blockedProtected = await request(app).get(protectedEndpoint).set('Cookie', roleCookie);
       expect(blockedProtected.status).toBe(401);
+    }
+  });
+
+  it('supports end-to-end Email OTP password recovery across Employee, Manager, and Admin portals with security guards', async () => {
+    const sentEmails: Array<{ to: string; subject: string; text: string; html?: string }> = [];
+    const extractOtp = (text: string): string => {
+      const m = text.match(/\b(\d{6})\b/);
+      if (!m) throw new Error(`OTP not found in email text: ${text}`);
+      return m[1];
+    };
+
+    const prevEnabled = env.passwordResetEnabled;
+    const prevSecret = env.otpHmacSecret;
+
+    try {
+      // 1. Missing configuration -> 503 unavailable (never false success)
+      env.passwordResetEnabled = false;
+      const unconfiguredRes = await request(app)
+        .post('/api/auth/forgot-password/request-otp')
+        .send({ email: empEmail, portal: 'employee' });
+      expect(unconfiguredRes.status).toBe(503);
+      expect(unconfiguredRes.body.error).toBe(
+        'Password recovery is temporarily unavailable. Please contact support.'
+      );
+
+      // Enable test email transport + secret
+      env.passwordResetEnabled = true;
+      env.otpHmacSecret = 'test_otp_hmac_secret_with_at_least_32_characters_long';
+
+      // 2. Email provider failure -> 503 (never false success)
+      setTestEmailTransport(async () => ({ delivered: false }));
+      const providerFailRes = await request(app)
+        .post('/api/auth/forgot-password/request-otp')
+        .send({ email: empEmail, portal: 'employee' });
+      expect(providerFailRes.status).toBe(503);
+
+      // Switch to recording mock email transport
+      setTestEmailTransport(async (payload) => {
+        sentEmails.push(payload);
+        return { delivered: true, id: `mock-${sentEmails.length}` };
+      });
+
+      // 3. Invalid email & unregistered email (anti-enumeration)
+      const invalidEmailRes = await request(app)
+        .post('/api/auth/forgot-password/request-otp')
+        .send({ email: 'not-an-email', portal: 'employee' });
+      expect(invalidEmailRes.status).toBe(400);
+
+      const unknownEmailRes = await request(app)
+        .post('/api/auth/forgot-password/request-otp')
+        .send({ email: `nobody.${runTag}@example.com`, portal: 'employee' });
+      expect(unknownEmailRes.status).toBe(200);
+      expect(unknownEmailRes.body.message).toBe(
+        'If an eligible account exists, a verification code will be sent to your email address.'
+      );
+      expect(sentEmails.length).toBe(0);
+
+      // Cross-portal isolation: Manager email requested on Employee portal sends no email
+      const crossPortalReq = await request(app)
+        .post('/api/auth/forgot-password/request-otp')
+        .send({ email: mgrAEmail, portal: 'employee' });
+      expect(crossPortalReq.status).toBe(200);
+      expect(sentEmails.length).toBe(0);
+
+      // 4. Employee password recovery: request -> wrong OTPs -> max attempts -> resend -> expired -> verify -> reset
+      // Clear brute-force lockout from previous test and create an active session to verify revocation after reset
+      await prisma.user.update({
+        where: { email: empEmail },
+        data: { failedLoginAttempts: 0, lockedUntil: null },
+      });
+      const empPreLogin = await request(app).post('/api/auth/login').send({
+        email: empEmail,
+        password: empNewPass,
+        expectedRole: 'EMPLOYEE',
+      });
+      expect(empPreLogin.status).toBe(200);
+      const empSessionBeforeReset = extractSessionCookie(empPreLogin);
+
+      const empReq = await request(app)
+        .post('/api/auth/forgot-password/request-otp')
+        .send({ email: empEmail, portal: 'employee' });
+      expect(empReq.status).toBe(200);
+      expect(sentEmails.length).toBe(1);
+      expect(sentEmails[0].html).toContain('Password Reset Verification');
+      const firstOtp = extractOtp(sentEmails[0].text);
+
+      // Immediate resend blocked by 60s cooldown
+      const cooldownRes = await request(app)
+        .post('/api/auth/forgot-password/resend-otp')
+        .send({ email: empEmail, portal: 'employee' });
+      expect(cooldownRes.status).toBe(429);
+
+      // Wrong OTPs up to max 5 attempts
+      const wrongOtp = firstOtp === '123456' ? '654321' : '123456';
+      for (let i = 1; i <= 4; i++) {
+        const badVerify = await request(app)
+          .post('/api/auth/forgot-password/verify-otp')
+          .send({ email: empEmail, portal: 'employee', otp: wrongOtp });
+        expect(badVerify.status).toBe(400);
+      }
+      const fifthBadVerify = await request(app)
+        .post('/api/auth/forgot-password/verify-otp')
+        .send({ email: empEmail, portal: 'employee', otp: wrongOtp });
+      expect(fifthBadVerify.status).toBe(429);
+
+      // Backdate lastSentAt so resend works, then test expired OTP
+      await prisma.passwordResetChallenge.updateMany({
+        where: { email: empEmail, role: 'EMPLOYEE' },
+        data: { lastSentAt: new Date(Date.now() - 65_000) },
+      });
+
+      const resendRes = await request(app)
+        .post('/api/auth/forgot-password/resend-otp')
+        .send({ email: empEmail, portal: 'employee' });
+      expect(resendRes.status).toBe(200);
+      expect(sentEmails.length).toBe(2);
+      const secondOtp = extractOtp(sentEmails[1].text);
+
+      // Force expiry on secondOtp and verify rejection
+      await prisma.passwordResetChallenge.updateMany({
+        where: { email: empEmail, role: 'EMPLOYEE', invalidatedAt: null },
+        data: { expiresAt: new Date(Date.now() - 1000), lastSentAt: new Date(Date.now() - 65_000) },
+      });
+      const expiredVerify = await request(app)
+        .post('/api/auth/forgot-password/verify-otp')
+        .send({ email: empEmail, portal: 'employee', otp: secondOtp });
+      expect(expiredVerify.status).toBe(400);
+
+      // Resend a fresh valid OTP
+      const resendValid = await request(app)
+        .post('/api/auth/forgot-password/resend-otp')
+        .send({ email: empEmail, portal: 'employee' });
+      expect(resendValid.status).toBe(200);
+      expect(sentEmails.length).toBe(3);
+      const validEmpOtp = extractOtp(sentEmails[2].text);
+
+      // Verify valid OTP
+      const verifyOk = await request(app)
+        .post('/api/auth/forgot-password/verify-otp')
+        .send({ email: empEmail, portal: 'employee', otp: validEmpOtp });
+      expect(verifyOk.status).toBe(200);
+      expect(verifyOk.body.message).toBe('OTP verified successfully.');
+      const empResetToken = verifyOk.body.resetToken;
+      expect(typeof empResetToken).toBe('string');
+
+      // OTP replay blocked
+      const replayOtp = await request(app)
+        .post('/api/auth/forgot-password/verify-otp')
+        .send({ email: empEmail, portal: 'employee', otp: validEmpOtp });
+      expect(replayOtp.status).toBe(400);
+
+      // Weak password & mismatch rejected
+      const weakReset = await request(app)
+        .post('/api/auth/forgot-password/reset')
+        .send({
+          resetToken: empResetToken,
+          portal: 'employee',
+          newPassword: 'weak',
+          confirmPassword: 'weak',
+        });
+      expect(weakReset.status).toBe(400);
+
+      const mismatchReset = await request(app)
+        .post('/api/auth/forgot-password/reset')
+        .send({
+          resetToken: empResetToken,
+          portal: 'employee',
+          newPassword: 'EmpRecovered@2026',
+          confirmPassword: 'Different@2026',
+        });
+      expect(mismatchReset.status).toBe(400);
+
+      // Direct unauthorized reset token rejected
+      const badTokenReset = await request(app)
+        .post('/api/auth/forgot-password/reset')
+        .send({
+          resetToken: 'a'.repeat(64),
+          portal: 'employee',
+          newPassword: 'EmpRecovered@2026',
+          confirmPassword: 'EmpRecovered@2026',
+        });
+      expect(badTokenReset.status).toBe(400);
+
+      // Cross-role reset blocked
+      const crossRoleReset = await request(app)
+        .post('/api/auth/forgot-password/reset')
+        .send({
+          resetToken: empResetToken,
+          portal: 'admin',
+          newPassword: 'EmpRecovered@2026',
+          confirmPassword: 'EmpRecovered@2026',
+        });
+      expect(crossRoleReset.status).toBe(400);
+
+      // Successful reset
+      const empRecoveredPass = 'EmpRecovered@2026';
+      const resetOk = await request(app)
+        .post('/api/auth/forgot-password/reset')
+        .send({
+          resetToken: empResetToken,
+          portal: 'employee',
+          newPassword: empRecoveredPass,
+          confirmPassword: empRecoveredPass,
+        });
+      expect(resetOk.status).toBe(200);
+      expect(resetOk.body.message).toBe('Password reset successfully.');
+      // Confirmation email sent
+      expect(sentEmails.length).toBe(4);
+      expect(sentEmails[3].subject).toContain('Password Changed Successfully');
+
+      // Reset token reuse blocked
+      const reuseTokenRes = await request(app)
+        .post('/api/auth/forgot-password/reset')
+        .send({
+          resetToken: empResetToken,
+          portal: 'employee',
+          newPassword: 'AnotherStrong@2026',
+          confirmPassword: 'AnotherStrong@2026',
+        });
+      expect(reuseTokenRes.status).toBe(400);
+
+      // Previous session revoked
+      const revokedMe = await request(app).get('/api/auth/me').set('Cookie', empSessionBeforeReset);
+      expect(revokedMe.status).toBe(401);
+
+      // Old password rejected, new password works
+      const oldPassLogin = await request(app).post('/api/auth/login').send({
+        email: empEmail,
+        password: empNewPass,
+        expectedRole: 'EMPLOYEE',
+      });
+      expect(oldPassLogin.status).toBe(401);
+
+      const newPassLogin = await request(app).post('/api/auth/login').send({
+        email: empEmail,
+        password: empRecoveredPass,
+        expectedRole: 'EMPLOYEE',
+      });
+      expect(newPassLogin.status).toBe(200);
+
+      // 5. Manager password recovery end-to-end
+      const mgrReq = await request(app)
+        .post('/api/auth/forgot-password/request-otp')
+        .send({ email: mgrAEmail, portal: 'manager' });
+      expect(mgrReq.status).toBe(200);
+      expect(sentEmails.length).toBe(5);
+      const mgrOtp = extractOtp(sentEmails[4].text);
+
+      const mgrVerify = await request(app)
+        .post('/api/auth/forgot-password/verify-otp')
+        .send({ email: mgrAEmail, portal: 'manager', otp: mgrOtp });
+      expect(mgrVerify.status).toBe(200);
+
+      const mgrRecoveredPass = 'MgrRecovered@2026';
+      const mgrReset = await request(app)
+        .post('/api/auth/forgot-password/reset')
+        .send({
+          resetToken: mgrVerify.body.resetToken,
+          portal: 'manager',
+          newPassword: mgrRecoveredPass,
+          confirmPassword: mgrRecoveredPass,
+        });
+      expect(mgrReset.status).toBe(200);
+
+      const mgrNewLogin = await request(app).post('/api/auth/login').send({
+        email: mgrAEmail,
+        password: mgrRecoveredPass,
+        expectedRole: 'MANAGER',
+      });
+      expect(mgrNewLogin.status).toBe(200);
+
+      // 6. Admin password recovery end-to-end (using dedicated test admin created for this test)
+      const otpAdminEmail = `vitest.otpadmin.${runTag}@example.com`;
+      const bcryptMod = await import('bcryptjs');
+      const initialAdminHash = await bcryptMod.default.hash('AdminInit@2026', 10);
+      const otpAdminUser = await prisma.user.create({
+        data: {
+          email: otpAdminEmail,
+          passwordHash: initialAdminHash,
+          role: 'ADMIN',
+          accountStatus: 'ACTIVE',
+          emailVerifiedAt: new Date(),
+          adminProfile: {
+            create: {
+              adminCode: `LCAP-ADM-T${runTag.slice(-4)}`,
+              fullName: 'OTP Test Admin',
+              designation: 'Operations Admin',
+              isSuperAdmin: false,
+            },
+          },
+        },
+      });
+
+      const adminReq = await request(app)
+        .post('/api/auth/forgot-password/request-otp')
+        .send({ email: otpAdminEmail, portal: 'admin' });
+      expect(adminReq.status).toBe(200);
+      const adminOtpEmailPayload = sentEmails.find(
+        (m) => m.to === otpAdminEmail && m.subject.includes('Verification Code')
+      );
+      expect(adminOtpEmailPayload).toBeTruthy();
+      const adminOtp = extractOtp(adminOtpEmailPayload!.text);
+
+      const adminVerify = await request(app)
+        .post('/api/auth/forgot-password/verify-otp')
+        .send({ email: otpAdminEmail, portal: 'admin', otp: adminOtp });
+      expect(adminVerify.status).toBe(200);
+
+      const adminRecoveredPass = 'AdminRecovered@2026';
+      const adminReset = await request(app)
+        .post('/api/auth/forgot-password/reset')
+        .send({
+          resetToken: adminVerify.body.resetToken,
+          portal: 'admin',
+          newPassword: adminRecoveredPass,
+          confirmPassword: adminRecoveredPass,
+        });
+      expect(adminReset.status).toBe(200);
+
+      const adminNewLogin = await request(app).post('/api/auth/login').send({
+        email: otpAdminEmail,
+        password: adminRecoveredPass,
+        expectedRole: 'ADMIN',
+      });
+      expect(adminNewLogin.status).toBe(200);
+
+      await prisma.adminProfile.deleteMany({ where: { userId: otpAdminUser.id } });
+      await prisma.user.delete({ where: { id: otpAdminUser.id } });
+    } finally {
+      setTestEmailTransport(null);
+      env.passwordResetEnabled = prevEnabled;
+      env.otpHmacSecret = prevSecret;
     }
   });
 });

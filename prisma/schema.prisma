@@ -130,6 +130,7 @@ model User {
   adminProfile            AdminProfile?
   sessions                Session[]
   passwordResetTokens     PasswordResetToken[]
+  passwordResetChallenges PasswordResetChallenge[]
   emailVerificationTokens EmailVerificationToken[]
   managerInviteTokens     ManagerInviteToken[]
   notifications           Notification[]
@@ -502,6 +503,31 @@ model PasswordResetToken {
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@map("password_reset_tokens")
+}
+
+model PasswordResetChallenge {
+  id                  String    @id @default(cuid())
+  userId              String    @map("user_id")
+  role                Role
+  email               String
+  otpDigest           String    @map("otp_digest")
+  expiresAt           DateTime  @map("expires_at")
+  attemptCount        Int       @default(0) @map("attempt_count")
+  resendCount         Int       @default(0) @map("resend_count")
+  lastSentAt          DateTime  @default(now()) @map("last_sent_at")
+  verifiedAt          DateTime? @map("verified_at")
+  resetTokenDigest    String?   @unique @map("reset_token_digest")
+  resetTokenExpiresAt DateTime? @map("reset_token_expires_at")
+  usedAt              DateTime? @map("used_at")
+  invalidatedAt       DateTime? @map("invalidated_at")
+  requestedIp         String?   @map("requested_ip")
+  createdAt           DateTime  @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, role, usedAt, invalidatedAt])
+  @@index([email, role, createdAt])
+  @@map("password_reset_challenges")
 }
 
 model EmailVerificationToken {
