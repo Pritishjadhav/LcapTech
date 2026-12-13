@@ -15,6 +15,7 @@ export interface AuthUser {
   role: UserRole;
   accountStatus: AccountStatus;
   fullName: string;
+  isSuperAdmin?: boolean;
   mustChangePassword?: boolean;
   profileCompletionPercent?: number;
   twoFactorEnabled?: boolean;

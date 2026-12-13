@@ -1,0 +1,227 @@
+@keyframes lcapPersonWalkPath {
+  0% {
+    transform: translate3d(0px, 0px, 0);
+    opacity: 1;
+  }
+  11% {
+    transform: translate3d(5px, -0.6px, 0);
+    opacity: 1;
+  }
+  22% {
+    transform: translate3d(10px, 0px, 0);
+    opacity: 1;
+  }
+  33% {
+    transform: translate3d(15px, -0.6px, 0);
+    opacity: 1;
+  }
+  45% {
+    transform: translate3d(20px, 0px, 0);
+    opacity: 1;
+  }
+  57% {
+    transform: translate3d(24.5px, -0.5px, 0);
+    opacity: 0.95;
+  }
+  68% {
+    transform: translate3d(28px, 0px, 0);
+    opacity: 0;
+  }
+  84% {
+    transform: translate3d(0px, 0px, 0);
+    opacity: 0;
+  }
+  94%,
+  100% {
+    transform: translate3d(0px, 0px, 0);
+    opacity: 1;
+  }
+}
+
+@keyframes lcapLegFront {
+  0%,
+  84%,
+  100% {
+    transform: rotate(0deg);
+  }
+  11% {
+    transform: rotate(24deg);
+  }
+  22% {
+    transform: rotate(-22deg);
+  }
+  33% {
+    transform: rotate(24deg);
+  }
+  45% {
+    transform: rotate(-22deg);
+  }
+  57% {
+    transform: rotate(20deg);
+  }
+  68% {
+    transform: rotate(-14deg);
+  }
+}
+
+@keyframes lcapLegBack {
+  0%,
+  84%,
+  100% {
+    transform: rotate(0deg);
+  }
+  11% {
+    transform: rotate(-24deg);
+  }
+  22% {
+    transform: rotate(22deg);
+  }
+  33% {
+    transform: rotate(-24deg);
+  }
+  45% {
+    transform: rotate(22deg);
+  }
+  57% {
+    transform: rotate(-20deg);
+  }
+  68% {
+    transform: rotate(14deg);
+  }
+}
+
+@keyframes lcapArmFront {
+  0%,
+  84%,
+  100% {
+    transform: rotate(0deg);
+  }
+  11% {
+    transform: rotate(-20deg);
+  }
+  22% {
+    transform: rotate(20deg);
+  }
+  33% {
+    transform: rotate(-20deg);
+  }
+  45% {
+    transform: rotate(20deg);
+  }
+  57% {
+    transform: rotate(-16deg);
+  }
+  68% {
+    transform: rotate(10deg);
+  }
+}
+
+@keyframes lcapArmBack {
+  0%,
+  84%,
+  100% {
+    transform: rotate(0deg);
+  }
+  11% {
+    transform: rotate(20deg);
+  }
+  22% {
+    transform: rotate(-20deg);
+  }
+  33% {
+    transform: rotate(20deg);
+  }
+  45% {
+    transform: rotate(-20deg);
+  }
+  57% {
+    transform: rotate(16deg);
+  }
+  68% {
+    transform: rotate(-10deg);
+  }
+}
+
+@keyframes lcapDoorSwing {
+  0%,
+  22% {
+    transform: scaleX(1) skewY(0deg);
+  }
+  45%,
+  68% {
+    transform: scaleX(0.26) skewY(-10deg);
+  }
+  84%,
+  100% {
+    transform: scaleX(1) skewY(0deg);
+  }
+}
+
+@keyframes lcapDoorGlow {
+  0%,
+  22% {
+    opacity: 0;
+  }
+  42%,
+  68% {
+    opacity: 1;
+  }
+  84%,
+  100% {
+    opacity: 0;
+  }
+}
+
+.lcap-signout-person {
+  animation: lcapPersonWalkPath 4s cubic-bezier(0.37, 0, 0.63, 1) infinite;
+}
+
+.lcap-leg-front {
+  transform-box: view-box;
+  transform-origin: 6px 15.8px;
+  animation: lcapLegFront 4s ease-in-out infinite;
+}
+
+.lcap-leg-back {
+  transform-box: view-box;
+  transform-origin: 6px 15.8px;
+  animation: lcapLegBack 4s ease-in-out infinite;
+}
+
+.lcap-arm-front {
+  transform-box: view-box;
+  transform-origin: 6px 11.2px;
+  animation: lcapArmFront 4s ease-in-out infinite;
+}
+
+.lcap-arm-back {
+  transform-box: view-box;
+  transform-origin: 6px 11.2px;
+  animation: lcapArmBack 4s ease-in-out infinite;
+}
+
+.lcap-door-leaf {
+  transform-box: view-box;
+  transform-origin: 38.5px 13px;
+  animation: lcapDoorSwing 4s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+.lcap-door-glow {
+  animation: lcapDoorGlow 4s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lcap-signout-person,
+  .lcap-leg-front,
+  .lcap-leg-back,
+  .lcap-arm-front,
+  .lcap-arm-back,
+  .lcap-door-leaf,
+  .lcap-door-glow {
+    animation: none !important;
+  }
+
+  .lcap-door-glow {
+    opacity: 0.45;
+  }
+}

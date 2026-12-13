@@ -45,17 +45,18 @@ async function seedAdmin() {
       });
     }
 
-    // Demote/prevent any duplicate non-authorized ADMIN accounts cleanly
-    const duplicates = await prisma.user.findMany({
-      where: { role: Role.ADMIN, id: { not: existingByEmail.id } },
-      select: { id: true },
+    // Ensure primary Super Admin profile exists without touching additional authorized admins
+    await prisma.adminProfile.upsert({
+      where: { userId: existingByEmail.id },
+      update: { isSuperAdmin: true },
+      create: {
+        userId: existingByEmail.id,
+        adminCode: 'ADM-0001',
+        fullName: 'System Administrator',
+        designation: 'Super Administrator',
+        isSuperAdmin: true,
+      },
     });
-    if (duplicates.length > 0) {
-      await prisma.user.updateMany({
-        where: { id: { in: duplicates.map((d) => d.id) } },
-        data: { accountStatus: AccountStatus.ARCHIVED, deletedAt: new Date() },
-      });
-    }
 
     console.log(`[seed] Authorised Super Admin already configured: ${adminEmail}`);
   } else {

@@ -185,10 +185,7 @@ export function EmployeeLeavePanel({ todayISO, onLeaveChanged }: EmployeeLeavePa
         <div>
           <h2 className="font-heading text-lg font-bold text-[#0F172A]">Leave Management</h2>
           <p className="text-xs text-[#64748B]">
-            Period: {bal?.period?.from || '—'} to {bal?.period?.to || '—'} · Reporting Manager:{' '}
-            <strong className="text-[#0F172A]">
-              {emp?.reportingManager?.fullName || 'Not Assigned'}
-            </strong>
+            Period: {bal?.period?.from || '—'} to {bal?.period?.to || '—'} · Direct Admin Approval
           </p>
         </div>
 
@@ -307,7 +304,7 @@ export function EmployeeLeavePanel({ todayISO, onLeaveChanged }: EmployeeLeavePa
             {bal?.pendingLeaveRequestsCount ?? 0}
           </p>
           <p className="mt-0.5 text-[11px] text-[#B45309]">
-            {bal?.pendingLeaveDays ?? 0} day(s) awaiting manager approval
+            {bal?.pendingLeaveDays ?? 0} day(s) awaiting admin approval
           </p>
         </div>
       </div>
@@ -323,8 +320,7 @@ export function EmployeeLeavePanel({ todayISO, onLeaveChanged }: EmployeeLeavePa
             <div>
               <h3 className="font-heading text-sm font-bold text-[#0F172A]">Apply for Leave</h3>
               <p className="text-[11px] text-[#64748B]">
-                {emp?.fullName || 'Employee'} ({emp?.employeeCode || '—'}) · Manager:{' '}
-                {emp?.reportingManager?.fullName || 'Unassigned'}
+                {emp?.fullName || 'Employee'} ({emp?.employeeCode || '—'}) · Submitted directly to Admin
               </p>
             </div>
             <span className="rounded-full bg-[#EFF6FF] border border-[#BFDBFE] px-2.5 py-1 text-[11px] font-semibold text-[#1D4ED8]">
@@ -419,7 +415,7 @@ export function EmployeeLeavePanel({ todayISO, onLeaveChanged }: EmployeeLeavePa
             className="inline-flex items-center gap-2 rounded-xl bg-[#1D4ED8] hover:bg-[#1E40AF] px-4 py-2.5 font-bold text-white disabled:opacity-50"
           >
             {submitting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
-            <span>{submitting ? 'Submitting…' : 'Submit to Manager'}</span>
+            <span>{submitting ? 'Submitting…' : 'Submit to Admin'}</span>
           </button>
         </form>
 
@@ -452,7 +448,7 @@ export function EmployeeLeavePanel({ todayISO, onLeaveChanged }: EmployeeLeavePa
               const tone =
                 cell.status === 'APPROVED'
                   ? 'bg-emerald-50 border-emerald-200 text-emerald-800 font-bold'
-                  : cell.status === 'PENDING_MANAGER_APPROVAL'
+                  : cell.status === 'PENDING_ADMIN_APPROVAL' || cell.status === 'PENDING_MANAGER_APPROVAL'
                     ? 'bg-amber-50 border-amber-200 text-amber-800 font-bold'
                     : cell.status === 'REJECTED'
                       ? 'bg-red-50 border-red-200 text-red-700'
@@ -549,7 +545,8 @@ export function EmployeeLeavePanel({ todayISO, onLeaveChanged }: EmployeeLeavePa
                       </span>
                     </td>
                     <td className="py-2.5 px-3 text-right">
-                      {r.status === 'PENDING_MANAGER_APPROVAL' && (
+                      {(r.status === 'PENDING_ADMIN_APPROVAL' ||
+                        r.status === 'PENDING_MANAGER_APPROVAL') && (
                         <button
                           type="button"
                           onClick={() => handleCancelLeave(r.id)}

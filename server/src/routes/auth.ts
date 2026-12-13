@@ -318,6 +318,9 @@ router.post('/login', authRateLimiter, async (req, res, next) => {
     const user = await prisma.user.findUnique({
       where: { email },
       include: {
+        adminProfile: {
+          select: { id: true, adminCode: true, fullName: true, designation: true, isSuperAdmin: true },
+        },
         employeeProfile: {
           select: { id: true, fullName: true, profileCompletionPercent: true },
         },
@@ -330,8 +333,12 @@ router.post('/login', authRateLimiter, async (req, res, next) => {
       return;
     }
 
-    // Strict Admin email guard — fail closed unless ADMIN_EMAIL is configured and matches
-    if (user.role === Role.ADMIN && (!env.adminEmail || user.email !== env.adminEmail)) {
+    // Strict Admin authorization guard — fail closed if account lacks active ADMIN status or profile
+    if (
+      user.role === Role.ADMIN &&
+      !(env.adminEmail && user.email === env.adminEmail) &&
+      !user.adminProfile
+    ) {
       res.status(403).json({ error: 'This administrator account is not authorised.' });
       return;
     }
@@ -449,7 +456,12 @@ router.post('/login', authRateLimiter, async (req, res, next) => {
 
     setSessionCookie(res, session.jwtToken, rememberMe);
 
+    const isSuperAdmin =
+      user.role === Role.ADMIN &&
+      Boolean((env.adminEmail && user.email === env.adminEmail) || user.adminProfile?.isSuperAdmin);
+
     const fullName =
+      user.adminProfile?.fullName ||
       user.employeeProfile?.fullName ||
       user.managerProfile?.fullName ||
       (user.role === Role.ADMIN ? 'System Administrator' : user.email);
@@ -461,6 +473,8 @@ router.post('/login', authRateLimiter, async (req, res, next) => {
         role: user.role,
         accountStatus: user.accountStatus,
         fullName,
+        isSuperAdmin,
+        adminProfile: user.adminProfile ?? null,
         mustChangePassword: user.mustChangePassword,
         profileCompletionPercent: user.employeeProfile?.profileCompletionPercent ?? 100,
         twoFactorEnabled: user.twoFactorEnabled,

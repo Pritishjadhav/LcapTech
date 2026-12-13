@@ -982,7 +982,7 @@ describe('LCAPTECH Employee Management & Payroll System (E2E API + DB)', () => {
     expect(pdfRes.headers['content-type']).toContain('application/pdf');
   });
 
-  it('runs end-to-end Leave Management: Admin config, Employee apply/overlap/balance guard, Manager approve/reject, and notifications', async () => {
+  it('runs end-to-end Leave Management: Admin config, Employee apply/overlap/balance guard, Manager isolation, Admin approve/reject/adjust, and notifications', async () => {
     // Pick a future weekday (Monday-Saturday) in current month or next month
     const today = getTodayKolkataISO();
     const [ty, tm, td] = today.split('-').map(Number);
@@ -1016,7 +1016,7 @@ describe('LCAPTECH Employee Management & Payroll System (E2E API + DB)', () => {
     expect(sumBefore.body.balance.paid.totalAllocated).toBe(4);
     expect(sumBefore.body.balance.paid.available).toBe(4);
 
-    // 3. Employee applies for Half-Day Paid leave (0.5 day)
+    // 3. Employee applies for Half-Day Paid leave (0.5 day) directly to Admin
     const halfApply = await request(app)
       .post('/api/leaves/employee/apply')
       .set('Cookie', empCookie)
@@ -1029,6 +1029,7 @@ describe('LCAPTECH Employee Management & Payroll System (E2E API + DB)', () => {
       });
     expect(halfApply.status).toBe(201);
     expect(halfApply.body.request.totalDays).toBe(0.5);
+    expect(halfApply.body.request.status).toBe('PENDING_ADMIN_APPROVAL');
     const halfReqId = halfApply.body.request.id;
 
     // 4. Overlapping request must be rejected (409)
@@ -1056,28 +1057,48 @@ describe('LCAPTECH Employee Management & Payroll System (E2E API + DB)', () => {
         reason: 'Family function leave',
       });
     expect(fullApply.status).toBe(201);
+    expect(fullApply.body.request.status).toBe('PENDING_ADMIN_APPROVAL');
     const fullReqId = fullApply.body.request.id;
 
-    // 6. Manager views assigned leave requests & approves half-day, rejects full-day
-    const mgrList = await request(app)
-      .get('/api/leaves/manager/requests?status=PENDING_MANAGER_APPROVAL')
+    // 6. Manager has NO access to leave approval routes (404 / 403)
+    const mgrLegacyList = await request(app)
+      .get('/api/leaves/manager/requests')
       .set('Cookie', mgrACookie);
-    expect(mgrList.status).toBe(200);
-    expect(mgrList.body.requests.length).toBeGreaterThanOrEqual(2);
+    expect(mgrLegacyList.status).toBe(404);
+
+    const mgrAdminList = await request(app)
+      .get('/api/leaves/admin/requests')
+      .set('Cookie', mgrACookie);
+    expect(mgrAdminList.status).toBe(403);
+
+    const mgrAdminApprove = await request(app)
+      .post(`/api/leaves/admin/${halfReqId}/approve`)
+      .set('Cookie', mgrACookie)
+      .send({ remarks: 'Should fail' });
+    expect(mgrAdminApprove.status).toBe(403);
+
+    // 7. Admin views pending requests, approves half-day, rejects full-day
+    const adminPendingList = await request(app)
+      .get(`/api/leaves/admin/requests?status=PENDING_ADMIN_APPROVAL&employeeId=${empProfileId}`)
+      .set('Cookie', adminCookie);
+    expect(adminPendingList.status).toBe(200);
+    expect(adminPendingList.body.requests.length).toBeGreaterThanOrEqual(2);
 
     const approveRes = await request(app)
-      .post(`/api/leaves/manager/${halfReqId}/approve`)
-      .set('Cookie', mgrACookie)
-      .send({ remarks: 'Approved half day' });
+      .post(`/api/leaves/admin/${halfReqId}/approve`)
+      .set('Cookie', adminCookie)
+      .send({ remarks: 'Approved half day by Admin' });
     expect(approveRes.status).toBe(200);
+    expect(approveRes.body.request.status).toBe('APPROVED');
 
     const rejectRes = await request(app)
-      .post(`/api/leaves/manager/${fullReqId}/reject`)
-      .set('Cookie', mgrACookie)
+      .post(`/api/leaves/admin/${fullReqId}/reject`)
+      .set('Cookie', adminCookie)
       .send({ reason: 'Project release deadline' });
     expect(rejectRes.status).toBe(200);
+    expect(rejectRes.body.request.status).toBe('REJECTED');
 
-    // 7. Verify balance updated accurately (4 - 0.5 = 3.5; rejected 1d NOT deducted)
+    // 8. Verify balance updated accurately (4 - 0.5 = 3.5; rejected 1d NOT deducted)
     const sumAfter = await request(app)
       .get(`/api/leaves/employee/summary?month=${date1ISO.slice(0, 7)}`)
       .set('Cookie', empCookie);
@@ -1085,7 +1106,25 @@ describe('LCAPTECH Employee Management & Payroll System (E2E API + DB)', () => {
     expect(sumAfter.body.balance.paid.approvedTaken).toBe(0.5);
     expect(sumAfter.body.balance.paid.available).toBe(3.5);
 
-    // 8. Admin company-wide view reflects both requests
+    // 9. Admin adjusts employee leave balance (+1 additional leave) with audit log
+    const adjustRes = await request(app)
+      .post(`/api/leaves/admin/adjust-balance/${empProfileId}`)
+      .set('Cookie', adminCookie)
+      .send({
+        leaveType: 'PAID',
+        deltaDays: 1,
+        remarks: 'Special bonus leave',
+        monthKey: date1ISO.slice(0, 7),
+      });
+    expect(adjustRes.status).toBe(200);
+
+    const sumAdjusted = await request(app)
+      .get(`/api/leaves/employee/summary?month=${date1ISO.slice(0, 7)}`)
+      .set('Cookie', empCookie);
+    expect(sumAdjusted.status).toBe(200);
+    expect(sumAdjusted.body.balance.paid.available).toBe(4.5);
+
+    // 10. Admin company-wide view reflects both requests
     const adminLeaves = await request(app)
       .get(`/api/leaves/admin/requests?month=${date1ISO.slice(0, 7)}&employeeId=${empProfileId}`)
       .set('Cookie', adminCookie);
@@ -1179,6 +1218,124 @@ describe('LCAPTECH Employee Management & Payroll System (E2E API + DB)', () => {
       .set('Cookie', adminCookie);
     expect(pdfRes.status).toBe(200);
     expect(pdfRes.headers['content-type']).toContain('application/pdf');
+  });
+
+  it('supports Super Admin creating additional admins, enforces first-login password change, and protects Super Admin', async () => {
+    const newAdminEmail = `ops.admin.${Date.now()}@lcaptech.com`;
+
+    // 1. Primary Super Admin creates a new administrator
+    const createRes = await request(app)
+      .post('/api/admin/admins')
+      .set('Cookie', adminCookie)
+      .send({
+        fullName: 'Operations Admin',
+        email: newAdminEmail,
+        phoneNumber: '+91 9876543210',
+        designation: 'Operations Administrator',
+        accountStatus: 'ACTIVE',
+      });
+    expect(createRes.status).toBe(201);
+    expect(createRes.body.admin.email).toBe(newAdminEmail);
+    expect(createRes.body.admin.isSuperAdmin).toBe(false);
+    expect(createRes.body.credentials.temporaryPassword).toBe(newAdminEmail);
+    const createdAdminId = createRes.body.admin.id;
+
+    // 2. Duplicate email registration must be rejected (409)
+    const dupRes = await request(app)
+      .post('/api/admin/admins')
+      .set('Cookie', adminCookie)
+      .send({
+        fullName: 'Duplicate Admin',
+        email: newAdminEmail,
+        phoneNumber: '+91 9876543211',
+        designation: 'HR Admin',
+        accountStatus: 'ACTIVE',
+      });
+    expect(dupRes.status).toBe(409);
+
+    // 3. New Admin signs in with initial email password & is blocked from confidential data until password change
+    const loginRes = await request(app).post('/api/auth/login').send({
+      email: newAdminEmail,
+      password: newAdminEmail,
+      expectedRole: 'ADMIN',
+    });
+    expect(loginRes.status).toBe(200);
+    expect(loginRes.body.user.mustChangePassword).toBe(true);
+    expect(loginRes.body.user.isSuperAdmin).toBe(false);
+    const newAdminCookie = extractSessionCookie(loginRes);
+
+    const blockedRes = await request(app)
+      .get('/api/admin/overview')
+      .set('Cookie', newAdminCookie);
+    expect(blockedRes.status).toBe(403);
+    expect(blockedRes.body.requiresPasswordChange).toBe(true);
+
+    // 4. New Admin sets a secure password and accesses standard admin modules
+    const newPass = 'SecureAdmin#2026!';
+    const cpRes = await request(app)
+      .post('/api/auth/change-password')
+      .set('Cookie', newAdminCookie)
+      .send({
+        currentPassword: newAdminEmail,
+        newPassword: newPass,
+        confirmNewPassword: newPass,
+      });
+    expect(cpRes.status).toBe(200);
+
+    const overviewRes = await request(app)
+      .get('/api/admin/overview')
+      .set('Cookie', newAdminCookie);
+    expect(overviewRes.status).toBe(200);
+
+    // 5. Secondary Admin is blocked from Super Admin operations (403)
+    const forbidCreate = await request(app)
+      .post('/api/admin/admins')
+      .set('Cookie', newAdminCookie)
+      .send({
+        fullName: 'Unauthorized Admin',
+        email: `unauth.${Date.now()}@lcaptech.com`,
+        phoneNumber: '+91 9876543212',
+        designation: 'Admin',
+        accountStatus: 'ACTIVE',
+      });
+    expect(forbidCreate.status).toBe(403);
+
+    const listRes = await request(app).get('/api/admin/admins').set('Cookie', adminCookie);
+    expect(listRes.status).toBe(200);
+    const superAdminRow = listRes.body.admins.find((a: any) => a.isSuperAdmin === true);
+    expect(superAdminRow).toBeTruthy();
+
+    // Primary Super Admin cannot be deactivated or deleted even by Super Admin
+    const protectDeactivate = await request(app)
+      .patch(`/api/admin/admins/${superAdminRow.id}`)
+      .set('Cookie', adminCookie)
+      .send({ accountStatus: 'INACTIVE' });
+    expect(protectDeactivate.status).toBe(403);
+
+    const protectDelete = await request(app)
+      .delete(`/api/admin/admins/${superAdminRow.id}`)
+      .set('Cookie', adminCookie);
+    expect(protectDelete.status).toBe(403);
+
+    // 6. Super Admin can reset password, deactivate, and delete the secondary Admin
+    const resetRes = await request(app)
+      .post(`/api/admin/admins/${createdAdminId}/reset-password`)
+      .set('Cookie', adminCookie)
+      .send({});
+    expect(resetRes.status).toBe(200);
+    expect(resetRes.body.credentials.temporaryPassword).toBe(newAdminEmail);
+
+    const deactRes = await request(app)
+      .patch(`/api/admin/admins/${createdAdminId}`)
+      .set('Cookie', adminCookie)
+      .send({ accountStatus: 'INACTIVE' });
+    expect(deactRes.status).toBe(200);
+    expect(deactRes.body.admin.accountStatus).toBe('INACTIVE');
+
+    const delRes = await request(app)
+      .delete(`/api/admin/admins/${createdAdminId}`)
+      .set('Cookie', adminCookie);
+    expect(delRes.status).toBe(200);
   });
 
   it('invalidates other sessions when password changes and enforces brute-force lockout', async () => {

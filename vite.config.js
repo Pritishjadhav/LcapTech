@@ -22,6 +22,7 @@ export default defineConfig({
           vendor: ['react', 'react-dom', 'react-router-dom'],
           motion: ['framer-motion', 'lucide-react'],
           charts: ['recharts'],
+          xlsx: ['xlsx'],
         },
       },
     },

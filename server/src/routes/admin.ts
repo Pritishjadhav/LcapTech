@@ -4,6 +4,7 @@ import { Router } from 'express';
 import bcrypt from 'bcryptjs';
 import multer from 'multer';
 import PDFDocument from 'pdfkit';
+import { z } from 'zod';
 import {
   AccountStatus,
   ChangeApprovalStatus,
@@ -19,11 +20,13 @@ import {
 } from '@prisma/client';
 import { env } from '../config/env.js';
 import { prisma } from '../config/prisma.js';
-import { requireAuth, requirePasswordChanged, requireRole } from '../middleware/auth.js';
+import { requireAuth, requirePasswordChanged, requireRole, requireSuperAdmin } from '../middleware/auth.js';
 import { recordAuditLog } from '../services/audit.js';
 import { sendMail } from '../services/mailer.js';
 import { createNotification } from '../services/notifications.js';
 import { generateSalaryReceiptPDF, ReceiptSnapshotData } from '../services/pdfReceipt.js';
+import { computeEmployeeFinancialDetail } from '../services/financeService.js';
+import { computeEmployeeLeaveBalance } from '../services/leaveService.js';
 import {
   decryptField,
   encryptField,
@@ -98,6 +101,18 @@ function findApplicableRateForDate(
 router.get('/overview', async (req, res, next) => {
   try {
     const report = await buildAdminReportsData(req.query as Record<string, unknown>);
+    const pendingLeaveRequests = await prisma.leaveRequest.count({
+      where: {
+        status: {
+          in: [
+            LeaveRequestStatus.PENDING_ADMIN_APPROVAL,
+            LeaveRequestStatus.PENDING_MANAGER_APPROVAL,
+          ],
+        },
+        employee: { user: { deletedAt: null } },
+      },
+    });
+
     res.json({
       period: report.period,
       metrics: {
@@ -128,6 +143,7 @@ router.get('/overview', async (req, res, next) => {
         monthlyPayrollAmount: report.salaryAnalytics.totalSalaryPaid,
         pendingSalaryPayments: report.salaryAnalytics.pendingPaymentsCount,
         completedSalaryPayments: report.salaryAnalytics.completedPaymentsCount,
+        pendingLeaveRequests,
       },
       charts: {
         monthlyTrend: report.charts.monthlyTrend.slice(-6).map((m) => ({
@@ -188,7 +204,16 @@ router.get('/employees', async (req, res, next) => {
           : {}),
       },
       include: {
-        user: { select: { id: true, email: true, accountStatus: true, emailVerifiedAt: true } },
+        user: {
+          select: {
+            id: true,
+            email: true,
+            accountStatus: true,
+            emailVerifiedAt: true,
+            failedLoginAttempts: true,
+            lockedUntil: true,
+          },
+        },
         reportingManager: { select: { id: true, fullName: true, managerCode: true } },
         bankDetails: { select: { bankName: true, accountLast4: true, verificationStatus: true } },
         salaryRates: { orderBy: { effectiveFrom: 'desc' }, take: 1 },
@@ -418,7 +443,16 @@ router.get('/employees/:id', async (req, res, next) => {
     const emp = await prisma.employeeProfile.findUnique({
       where: { id: req.params.id },
       include: {
-        user: { select: { id: true, email: true, accountStatus: true, emailVerifiedAt: true } },
+        user: {
+          select: {
+            id: true,
+            email: true,
+            accountStatus: true,
+            emailVerifiedAt: true,
+            failedLoginAttempts: true,
+            lockedUntil: true,
+          },
+        },
         reportingManager: true,
         bankDetails: true,
         salaryRates: { orderBy: { effectiveFrom: 'desc' } },
@@ -581,6 +615,83 @@ router.get('/employees/:id', async (req, res, next) => {
       },
     });
   } catch (err) {
+    next(err);
+  }
+});
+
+router.get('/employees/:id/overview', async (req, res, next) => {
+  try {
+    const employeeId = String(req.params.id);
+    const period = typeof req.query.period === 'string' ? req.query.period : 'month';
+    const month = typeof req.query.month === 'string' ? req.query.month : undefined;
+    const from = typeof req.query.from === 'string' ? req.query.from : undefined;
+    const to = typeof req.query.to === 'string' ? req.query.to : undefined;
+
+    const range = resolveDateRange({
+      period: from && to ? undefined : month ? undefined : period,
+      from,
+      to,
+      month,
+    });
+
+    const [finance, leaveBalance, periodLogs] = await Promise.all([
+      computeEmployeeFinancialDetail(employeeId, { period, month, from, to }),
+      computeEmployeeLeaveBalance(employeeId, { start: range.start, end: range.end }),
+      prisma.workLog.findMany({
+        where: {
+          employeeId,
+          workDate: { gte: range.start, lte: range.end },
+          approvalStatus: { not: WorkLogApprovalStatus.DRAFT },
+        },
+        select: { hoursWorked: true, approvalStatus: true },
+      }),
+    ]);
+
+    const totalWorkingHours = sumDecimals(periodLogs.map((l) => l.hoursWorked));
+    const pendingApprovalHours = sumDecimals(
+      periodLogs
+        .filter(
+          (l) =>
+            l.approvalStatus === WorkLogApprovalStatus.PENDING_MANAGER_APPROVAL ||
+            l.approvalStatus === WorkLogApprovalStatus.MANAGER_APPROVED ||
+            l.approvalStatus === WorkLogApprovalStatus.PENDING_ADMIN_APPROVAL
+        )
+        .map((l) => l.hoursWorked)
+    );
+
+    res.json({
+      period: finance.period,
+      hours: {
+        totalWorkingHours: Number(totalWorkingHours.toFixed(2)),
+        adminApprovedHours: finance.summary.totalApprovedHours,
+        pendingApprovalHours: Number(pendingApprovalHours.toFixed(2)),
+      },
+      rates: {
+        hourlySalaryRate: finance.currentSalaryRate,
+        clientBillingRate: finance.currentBillingRate,
+        profitPerHour: finance.profitPerHour,
+      },
+      financials: finance.summary,
+      leaves: {
+        availablePaid: leaveBalance.paid.available,
+        usedPaid: leaveBalance.paid.approvedTaken,
+        allocatedPaid: leaveBalance.paid.totalAllocated,
+        availableUnpaid: leaveBalance.unpaid.available,
+        usedUnpaid: leaveBalance.unpaid.approvedTaken,
+        pendingDays: leaveBalance.paid.pending + leaveBalance.unpaid.pending,
+        totalAvailable: Number(
+          (leaveBalance.paid.available + leaveBalance.unpaid.available).toFixed(2)
+        ),
+        totalUsed: Number(
+          (leaveBalance.paid.approvedTaken + leaveBalance.unpaid.approvedTaken).toFixed(2)
+        ),
+      },
+    });
+  } catch (err: any) {
+    if (err?.statusCode) {
+      res.status(err.statusCode).json({ error: err.message });
+      return;
+    }
     next(err);
   }
 });
@@ -1060,6 +1171,40 @@ router.post('/employees/:id/reset-password', async (req, res, next) => {
       message: 'Temporary password set and active sessions revoked.',
       temporaryPassword: tempPassword,
     });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/employees/:id/unlock', async (req, res, next) => {
+  try {
+    const emp = await prisma.employeeProfile.findUnique({
+      where: { id: req.params.id },
+      include: { user: { select: { id: true, email: true } } },
+    });
+    if (!emp) {
+      res.status(404).json({ error: 'Employee not found.' });
+      return;
+    }
+
+    await prisma.$transaction(async (tx) => {
+      await tx.user.update({
+        where: { id: emp.userId },
+        data: { failedLoginAttempts: 0, lockedUntil: null },
+      });
+
+      await recordAuditLog({
+        performedBy: req.auth!.userId,
+        action: 'EMPLOYEE_ACCOUNT_UNLOCKED',
+        entityType: 'USER',
+        entityId: emp.userId,
+        newValue: { email: emp.user.email },
+        ipAddress: req.ip,
+        tx,
+      });
+    });
+
+    res.json({ message: `Account unlocked for ${emp.fullName}.` });
   } catch (err) {
     next(err);
   }
@@ -4331,6 +4476,371 @@ router.put('/settings', async (req, res, next) => {
       });
     });
     res.json({ message: 'Settings updated.' });
+  } catch (err) {
+    next(err);
+  }
+});
+
+/* ============================================================================
+ * SUPER ADMIN — ADMINISTRATOR ACCOUNT MANAGEMENT
+ * ========================================================================== */
+
+const createAdminSchema = z.object({
+  fullName: z.string().trim().min(2, 'Full name must be at least 2 characters.').max(120),
+  email: z.string().trim().email('Please enter a valid email address.').toLowerCase(),
+  phoneNumber: z.string().trim().min(7, 'Please enter a valid phone number.').max(25),
+  designation: z.string().trim().min(2, 'Designation is required.').max(100),
+  accountStatus: z.enum(['ACTIVE', 'INACTIVE']).default('ACTIVE'),
+});
+
+const updateAdminSchema = z.object({
+  fullName: z.string().trim().min(2).max(120).optional(),
+  phoneNumber: z.string().trim().min(7).max(25).optional(),
+  designation: z.string().trim().min(2).max(100).optional(),
+  accountStatus: z.enum(['ACTIVE', 'INACTIVE']).optional(),
+});
+
+function isPrimarySuperAdminUser(user: { email: string; adminProfile?: { isSuperAdmin: boolean } | null }): boolean {
+  return Boolean((env.adminEmail && user.email === env.adminEmail) || user.adminProfile?.isSuperAdmin);
+}
+
+router.get('/admins', async (_req, res, next) => {
+  try {
+    const admins = await prisma.user.findMany({
+      where: { role: Role.ADMIN, deletedAt: null },
+      include: { adminProfile: true },
+      orderBy: { createdAt: 'asc' },
+    });
+
+    const formatted = admins
+      .map((u) => {
+        const superAdmin = isPrimarySuperAdminUser(u);
+        return {
+          id: u.id,
+          email: u.email,
+          accountStatus: u.accountStatus,
+          mustChangePassword: u.mustChangePassword,
+          createdAt: u.createdAt,
+          isSuperAdmin: superAdmin,
+          adminCode: u.adminProfile?.adminCode || (superAdmin ? 'ADM-0001' : 'ADM-ADMIN'),
+          fullName: u.adminProfile?.fullName || (superAdmin ? 'System Administrator' : u.email),
+          phoneNumber: u.adminProfile?.phoneNumber || null,
+          designation:
+            u.adminProfile?.designation || (superAdmin ? 'Super Administrator' : 'Administrator'),
+        };
+      })
+      .sort((a, b) => Number(b.isSuperAdmin) - Number(a.isSuperAdmin));
+
+    res.json({ admins: formatted });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/admins', requireSuperAdmin, async (req, res, next) => {
+  try {
+    const parsed = createAdminSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid administrator details.' });
+      return;
+    }
+
+    const { fullName, email, phoneNumber, designation, accountStatus } = parsed.data;
+
+    const existing = await prisma.user.findUnique({ where: { email } });
+    if (existing) {
+      res.status(409).json({ error: 'An account with this email address already exists.' });
+      return;
+    }
+
+    const initialPassword = env.isProduction ? generateTemporaryPassword() : email;
+    const passwordHash = await bcrypt.hash(initialPassword, 12);
+    const totalAdmins = await prisma.adminProfile.count();
+    const adminCode = `ADM-${String(totalAdmins + 2).padStart(4, '0')}`;
+
+    const created = await prisma.$transaction(async (tx) => {
+      const user = await tx.user.create({
+        data: {
+          email,
+          passwordHash,
+          role: Role.ADMIN,
+          accountStatus: accountStatus as AccountStatus,
+          emailVerifiedAt: new Date(),
+          mustChangePassword: true,
+        },
+      });
+
+      const profile = await tx.adminProfile.create({
+        data: {
+          userId: user.id,
+          adminCode,
+          fullName,
+          phoneNumber,
+          designation,
+          isSuperAdmin: false,
+          createdById: req.auth!.userId,
+        },
+      });
+
+      await recordAuditLog({
+        performedBy: req.auth!.userId,
+        action: 'ADMIN_ACCOUNT_CREATED',
+        entityType: 'USER',
+        entityId: user.id,
+        newValue: { email, fullName, designation, accountStatus, adminCode },
+        ipAddress: req.ip,
+        tx,
+      });
+
+      return { user, profile };
+    });
+
+    if (env.isProduction) {
+      try {
+        await sendMail({
+          to: email,
+          subject: 'LCAPTECH Admin Portal — Account Credentials',
+          html: `<p>Hello ${fullName},</p><p>An administrator account has been created for you on the LCAPTECH Portal.</p><p><strong>Login URL:</strong> ${env.appUrl}/admin/login<br/><strong>Email:</strong> ${email}<br/><strong>Temporary Password:</strong> <code>${initialPassword}</code></p><p>You will be required to set a new secure password upon first sign-in.</p>`,
+          text: `Hello ${fullName}, your LCAPTECH Admin account is ready at ${env.appUrl}/admin/login. Email: ${email}, Temporary Password: ${initialPassword}. You will be required to change your password on first login.`,
+        });
+      } catch {
+        // Mail delivery is best-effort; credentials are returned once to the Super Admin
+      }
+    }
+
+    res.status(201).json({
+      message: 'Administrator account created successfully.',
+      admin: {
+        id: created.user.id,
+        email: created.user.email,
+        accountStatus: created.user.accountStatus,
+        mustChangePassword: created.user.mustChangePassword,
+        createdAt: created.user.createdAt,
+        isSuperAdmin: false,
+        adminCode: created.profile.adminCode,
+        fullName: created.profile.fullName,
+        phoneNumber: created.profile.phoneNumber,
+        designation: created.profile.designation,
+      },
+      credentials: {
+        email: created.user.email,
+        temporaryPassword: initialPassword,
+        isDevelopmentEmailPassword: !env.isProduction,
+      },
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.patch('/admins/:id', requireSuperAdmin, async (req, res, next) => {
+  try {
+    const targetId = String(req.params.id);
+    const parsed = updateAdminSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid update payload.' });
+      return;
+    }
+
+    const target = await prisma.user.findUnique({
+      where: { id: targetId },
+      include: { adminProfile: true },
+    });
+
+    if (!target || target.deletedAt !== null || target.role !== Role.ADMIN) {
+      res.status(404).json({ error: 'Administrator account not found.' });
+      return;
+    }
+
+    if (isPrimarySuperAdminUser(target) && parsed.data.accountStatus === 'INACTIVE') {
+      res.status(403).json({ error: 'The primary Super Administrator account cannot be deactivated.' });
+      return;
+    }
+
+    const updated = await prisma.$transaction(async (tx) => {
+      if (parsed.data.accountStatus) {
+        await tx.user.update({
+          where: { id: target.id },
+          data: { accountStatus: parsed.data.accountStatus as AccountStatus },
+        });
+        if (parsed.data.accountStatus === 'INACTIVE') {
+          await tx.session.updateMany({
+            where: { userId: target.id, revokedAt: null },
+            data: { revokedAt: new Date() },
+          });
+        }
+      }
+
+      if (target.adminProfile) {
+        await tx.adminProfile.update({
+          where: { userId: target.id },
+          data: {
+            fullName: parsed.data.fullName ?? target.adminProfile.fullName,
+            phoneNumber: parsed.data.phoneNumber ?? target.adminProfile.phoneNumber,
+            designation: parsed.data.designation ?? target.adminProfile.designation,
+          },
+        });
+      }
+
+      await recordAuditLog({
+        performedBy: req.auth!.userId,
+        action: 'ADMIN_ACCOUNT_UPDATED',
+        entityType: 'USER',
+        entityId: target.id,
+        newValue: parsed.data,
+        ipAddress: req.ip,
+        tx,
+      });
+
+      return tx.user.findUniqueOrThrow({
+        where: { id: target.id },
+        include: { adminProfile: true },
+      });
+    });
+
+    res.json({
+      message: 'Administrator account updated.',
+      admin: {
+        id: updated.id,
+        email: updated.email,
+        accountStatus: updated.accountStatus,
+        mustChangePassword: updated.mustChangePassword,
+        createdAt: updated.createdAt,
+        isSuperAdmin: isPrimarySuperAdminUser(updated),
+        adminCode: updated.adminProfile?.adminCode || 'ADM-0001',
+        fullName: updated.adminProfile?.fullName || updated.email,
+        phoneNumber: updated.adminProfile?.phoneNumber || null,
+        designation: updated.adminProfile?.designation || 'Administrator',
+      },
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/admins/:id/reset-password', requireSuperAdmin, async (req, res, next) => {
+  try {
+    const targetId = String(req.params.id);
+    const target = await prisma.user.findUnique({
+      where: { id: targetId },
+      include: { adminProfile: true },
+    });
+
+    if (!target || target.deletedAt !== null || target.role !== Role.ADMIN) {
+      res.status(404).json({ error: 'Administrator account not found.' });
+      return;
+    }
+
+    if (isPrimarySuperAdminUser(target)) {
+      res.status(403).json({
+        error: 'The primary Super Administrator password cannot be reset via Admin Management.',
+      });
+      return;
+    }
+
+    const nextPassword = env.isProduction ? generateTemporaryPassword() : target.email;
+    const passwordHash = await bcrypt.hash(nextPassword, 12);
+
+    await prisma.$transaction(async (tx) => {
+      await tx.user.update({
+        where: { id: target.id },
+        data: {
+          passwordHash,
+          mustChangePassword: true,
+          failedLoginAttempts: 0,
+          lockedUntil: null,
+        },
+      });
+      await tx.session.updateMany({
+        where: { userId: target.id, revokedAt: null },
+        data: { revokedAt: new Date() },
+      });
+      await recordAuditLog({
+        performedBy: req.auth!.userId,
+        action: 'ADMIN_PASSWORD_RESET',
+        entityType: 'USER',
+        entityId: target.id,
+        newValue: { mustChangePassword: true },
+        ipAddress: req.ip,
+        tx,
+      });
+    });
+
+    if (env.isProduction) {
+      try {
+        await sendMail({
+          to: target.email,
+          subject: 'LCAPTECH Admin Portal — Password Reset',
+          html: `<p>Your LCAPTECH Administrator password has been reset by the Super Administrator.</p><p><strong>Temporary Password:</strong> <code>${nextPassword}</code></p><p>Please sign in at ${env.appUrl}/admin/login and set a new secure password.</p>`,
+          text: `Your LCAPTECH Administrator password has been reset. Temporary Password: ${nextPassword}. Sign in at ${env.appUrl}/admin/login.`,
+        });
+      } catch {
+        // Best-effort email
+      }
+    }
+
+    res.json({
+      message: 'Administrator password reset successfully.',
+      credentials: {
+        email: target.email,
+        temporaryPassword: nextPassword,
+        isDevelopmentEmailPassword: !env.isProduction,
+      },
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.delete('/admins/:id', requireSuperAdmin, async (req, res, next) => {
+  try {
+    const targetId = String(req.params.id);
+    const target = await prisma.user.findUnique({
+      where: { id: targetId },
+      include: { adminProfile: true },
+    });
+
+    if (!target || target.deletedAt !== null || target.role !== Role.ADMIN) {
+      res.status(404).json({ error: 'Administrator account not found.' });
+      return;
+    }
+
+    if (isPrimarySuperAdminUser(target)) {
+      res.status(403).json({
+        error: 'The primary Super Administrator account is protected and cannot be deleted.',
+      });
+      return;
+    }
+
+    if (targetId === req.auth!.userId) {
+      res.status(400).json({ error: 'You cannot delete your own administrator account.' });
+      return;
+    }
+
+    await prisma.$transaction(async (tx) => {
+      await tx.user.update({
+        where: { id: target.id },
+        data: {
+          accountStatus: AccountStatus.ARCHIVED,
+          deletedAt: new Date(),
+        },
+      });
+      await tx.session.updateMany({
+        where: { userId: target.id, revokedAt: null },
+        data: { revokedAt: new Date() },
+      });
+      await recordAuditLog({
+        performedBy: req.auth!.userId,
+        action: 'ADMIN_ACCOUNT_DELETED',
+        entityType: 'USER',
+        entityId: target.id,
+        previousValue: { email: target.email },
+        ipAddress: req.ip,
+        tx,
+      });
+    });
+
+    res.json({ message: 'Administrator account deleted successfully.' });
   } catch (err) {
     next(err);
   }

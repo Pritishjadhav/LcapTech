@@ -7,6 +7,7 @@ import { useAuth } from '../context/AuthContext';
 import { LogoutConfirmModal } from './LogoutConfirmModal';
 import { ProfileMenu } from './ProfileMenu';
 import { SignOutButton } from './SignOutButton';
+import { Footer } from '../../components/Footer';
 import { dashboardPathForRole } from './RouteGuards';
 
 export interface SidebarNavItem {
@@ -374,19 +375,23 @@ export function DashboardLayout({
           ref={mainScrollRef}
           className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden"
         >
-          <div
-            className={`p-4 sm:p-6 lg:p-8 w-full mx-auto transition-[max-width] duration-300 ease-in-out ${
-              desktopOpen ? 'max-w-7xl' : 'max-w-full'
-            }`}
-          >
-            <motion.div
-              key={activeTab}
-              initial={shouldReduceMotion ? false : { opacity: 0, y: 6 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+          <div className="min-h-full flex flex-col">
+            <div
+              className={`flex-1 p-4 sm:p-6 lg:p-8 w-full mx-auto transition-[max-width] duration-300 ease-in-out ${
+                desktopOpen ? 'max-w-7xl' : 'max-w-full'
+              }`}
             >
-              {children}
-            </motion.div>
+              <motion.div
+                key={activeTab}
+                initial={shouldReduceMotion ? false : { opacity: 0, y: 6 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+              >
+                {children}
+              </motion.div>
+            </div>
+
+            <Footer showFloatingCall={false} />
           </div>
         </main>
       </div>

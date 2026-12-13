@@ -272,7 +272,10 @@ export async function computeEmployeeLeaveBalance(
     if (r.status === LeaveRequestStatus.APPROVED) {
       if (r.leaveType === LeaveType.PAID) paidApproved += days;
       else unpaidApproved += days;
-    } else if (r.status === LeaveRequestStatus.PENDING_MANAGER_APPROVAL) {
+    } else if (
+      r.status === LeaveRequestStatus.PENDING_ADMIN_APPROVAL ||
+      r.status === LeaveRequestStatus.PENDING_MANAGER_APPROVAL
+    ) {
       pendingCount += 1;
       if (r.leaveType === LeaveType.PAID) paidPending += days;
       else unpaidPending += days;
@@ -361,7 +364,8 @@ export async function validateLeaveBalanceForBreakdown(
         });
         if (
           existing &&
-          existing.status === LeaveRequestStatus.PENDING_MANAGER_APPROVAL &&
+          (existing.status === LeaveRequestStatus.PENDING_ADMIN_APPROVAL ||
+            existing.status === LeaveRequestStatus.PENDING_MANAGER_APPROVAL) &&
           existing.leaveType === LeaveType.PAID &&
           options.includePendingInCheck
         ) {
@@ -431,11 +435,11 @@ export async function notifyActiveAdmins(
   }
 }
 
-export async function approveLeaveRequestAtomic(params: {
+export async function approveLeaveRequestByAdmin(params: {
   leaveRequestId: string;
-  managerProfileId: string;
-  managerUserId: string;
+  adminUserId: string;
   remarks?: string;
+  allowOverride?: boolean;
   ipAddress?: string;
 }) {
   return prisma.$transaction(async (tx) => {
@@ -443,19 +447,16 @@ export async function approveLeaveRequestAtomic(params: {
       where: { id: params.leaveRequestId },
       include: {
         employee: { include: { user: { select: { id: true, email: true } } } },
-        reportingManager: { select: { id: true, fullName: true } },
       },
     });
 
     if (!reqRecord) {
       throw Object.assign(new Error('Leave request not found.'), { statusCode: 404 });
     }
-    if (reqRecord.reportingManagerId !== params.managerProfileId) {
-      throw Object.assign(new Error('You can only review leave requests assigned to you.'), {
-        statusCode: 403,
-      });
-    }
-    if (reqRecord.status !== LeaveRequestStatus.PENDING_MANAGER_APPROVAL) {
+    if (
+      reqRecord.status !== LeaveRequestStatus.PENDING_ADMIN_APPROVAL &&
+      reqRecord.status !== LeaveRequestStatus.PENDING_MANAGER_APPROVAL
+    ) {
       throw Object.assign(new Error('This leave request has already been processed.'), {
         statusCode: 409,
       });
@@ -466,21 +467,23 @@ export async function approveLeaveRequestAtomic(params: {
         [formatDateISO(reqRecord.fromDate).slice(0, 7)]: Number(reqRecord.totalDays),
       };
 
-    await validateLeaveBalanceForBreakdown(
-      reqRecord.employeeId,
-      reqRecord.leaveType,
-      breakdown,
-      { includePendingInCheck: false },
-      tx
-    );
+    if (!params.allowOverride) {
+      await validateLeaveBalanceForBreakdown(
+        reqRecord.employeeId,
+        reqRecord.leaveType,
+        breakdown,
+        { includePendingInCheck: false },
+        tx
+      );
+    }
 
     const updated = await tx.leaveRequest.update({
       where: { id: reqRecord.id },
       data: {
         status: LeaveRequestStatus.APPROVED,
-        managerDecisionAt: new Date(),
-        managerDecisionBy: params.managerUserId,
-        managerRemarks: params.remarks || null,
+        adminDecisionAt: new Date(),
+        adminDecisionBy: params.adminUserId,
+        adminRemarks: params.remarks || null,
       },
     });
 
@@ -505,8 +508,8 @@ export async function approveLeaveRequestAtomic(params: {
           transactionType: LeaveTransactionType.DEDUCTION,
           days: new Prisma.Decimal(days.toFixed(2)),
           balanceAfter: new Prisma.Decimal(balAfter.toFixed(2)),
-          remarks: `Approved ${reqRecord.leaveType} leave (${formatDateISO(reqRecord.fromDate)} to ${formatDateISO(reqRecord.toDate)})`,
-          performedBy: params.managerUserId,
+          remarks: `Admin approved ${reqRecord.leaveType} leave (${formatDateISO(reqRecord.fromDate)} to ${formatDateISO(reqRecord.toDate)})`,
+          performedBy: params.adminUserId,
         },
       });
     }
@@ -515,10 +518,10 @@ export async function approveLeaveRequestAtomic(params: {
       data: {
         leaveRequestId: reqRecord.id,
         action: 'APPROVED',
-        previousStatus: LeaveRequestStatus.PENDING_MANAGER_APPROVAL,
+        previousStatus: reqRecord.status,
         newStatus: LeaveRequestStatus.APPROVED,
-        performedBy: params.managerUserId,
-        remarks: params.remarks || 'Approved by Reporting Manager',
+        performedBy: params.adminUserId,
+        remarks: params.remarks || 'Approved by Admin',
       },
     });
 
@@ -527,31 +530,24 @@ export async function approveLeaveRequestAtomic(params: {
       userId: reqRecord.employee.user.id,
       notificationType: 'LEAVE_APPROVED',
       title: 'Leave Request Approved',
-      message: `Your ${reqRecord.leaveType} leave request for ${rangeLabel} (${Number(reqRecord.totalDays)} day(s)) was approved by ${reqRecord.reportingManager?.fullName || 'your Manager'}.`,
+      message: `Your ${reqRecord.leaveType} leave request for ${rangeLabel} (${Number(reqRecord.totalDays)} day(s)) was approved by Admin.${params.remarks ? ` Remarks: ${params.remarks}` : ''}`,
       relatedRecordId: reqRecord.id,
       linkPath: '/employee/dashboard?tab=leaves',
       emailTo: reqRecord.employee.user.email,
       tx,
     });
 
-    await notifyActiveAdmins(
-      {
-        notificationType: 'LEAVE_APPROVED',
-        title: 'Employee Leave Approved by Manager',
-        message: `${reqRecord.reportingManager?.fullName || 'Manager'} approved ${reqRecord.employee.fullName} (${reqRecord.employee.employeeCode})'s ${reqRecord.leaveType} leave (${rangeLabel}, ${Number(reqRecord.totalDays)} day(s)).`,
-        relatedRecordId: reqRecord.id,
-        linkPath: '/admin/dashboard?tab=leaves',
-      },
-      tx
-    );
-
     await recordAuditLog({
-      performedBy: params.managerUserId,
-      action: 'LEAVE_APPROVED',
+      performedBy: params.adminUserId,
+      action: 'LEAVE_APPROVED_BY_ADMIN',
       entityType: 'LEAVE_REQUEST',
       entityId: reqRecord.id,
-      previousValue: { status: LeaveRequestStatus.PENDING_MANAGER_APPROVAL },
-      newValue: { status: LeaveRequestStatus.APPROVED, totalDays: Number(reqRecord.totalDays) },
+      previousValue: { status: reqRecord.status },
+      newValue: {
+        status: LeaveRequestStatus.APPROVED,
+        totalDays: Number(reqRecord.totalDays),
+        allowOverride: Boolean(params.allowOverride),
+      },
       ipAddress: params.ipAddress,
       tx,
     });
@@ -560,10 +556,9 @@ export async function approveLeaveRequestAtomic(params: {
   });
 }
 
-export async function rejectLeaveRequestAtomic(params: {
+export async function rejectLeaveRequestByAdmin(params: {
   leaveRequestId: string;
-  managerProfileId: string;
-  managerUserId: string;
+  adminUserId: string;
   reason: string;
   ipAddress?: string;
 }) {
@@ -576,19 +571,16 @@ export async function rejectLeaveRequestAtomic(params: {
       where: { id: params.leaveRequestId },
       include: {
         employee: { include: { user: { select: { id: true, email: true } } } },
-        reportingManager: { select: { id: true, fullName: true } },
       },
     });
 
     if (!reqRecord) {
       throw Object.assign(new Error('Leave request not found.'), { statusCode: 404 });
     }
-    if (reqRecord.reportingManagerId !== params.managerProfileId) {
-      throw Object.assign(new Error('You can only review leave requests assigned to you.'), {
-        statusCode: 403,
-      });
-    }
-    if (reqRecord.status !== LeaveRequestStatus.PENDING_MANAGER_APPROVAL) {
+    if (
+      reqRecord.status !== LeaveRequestStatus.PENDING_ADMIN_APPROVAL &&
+      reqRecord.status !== LeaveRequestStatus.PENDING_MANAGER_APPROVAL
+    ) {
       throw Object.assign(new Error('This leave request has already been processed.'), {
         statusCode: 409,
       });
@@ -598,8 +590,8 @@ export async function rejectLeaveRequestAtomic(params: {
       where: { id: reqRecord.id },
       data: {
         status: LeaveRequestStatus.REJECTED,
-        managerDecisionAt: new Date(),
-        managerDecisionBy: params.managerUserId,
+        adminDecisionAt: new Date(),
+        adminDecisionBy: params.adminUserId,
         rejectionReason: params.reason.trim(),
       },
     });
@@ -608,9 +600,9 @@ export async function rejectLeaveRequestAtomic(params: {
       data: {
         leaveRequestId: reqRecord.id,
         action: 'REJECTED',
-        previousStatus: LeaveRequestStatus.PENDING_MANAGER_APPROVAL,
+        previousStatus: reqRecord.status,
         newStatus: LeaveRequestStatus.REJECTED,
-        performedBy: params.managerUserId,
+        performedBy: params.adminUserId,
         remarks: params.reason.trim(),
       },
     });
@@ -620,36 +612,146 @@ export async function rejectLeaveRequestAtomic(params: {
       userId: reqRecord.employee.user.id,
       notificationType: 'LEAVE_REJECTED',
       title: 'Leave Request Rejected',
-      message: `Your ${reqRecord.leaveType} leave request for ${rangeLabel} was rejected by ${reqRecord.reportingManager?.fullName || 'your Manager'}. Reason: ${params.reason.trim()}`,
+      message: `Your ${reqRecord.leaveType} leave request for ${rangeLabel} was rejected by Admin. Reason: ${params.reason.trim()}`,
       relatedRecordId: reqRecord.id,
       linkPath: '/employee/dashboard?tab=leaves',
       emailTo: reqRecord.employee.user.email,
       tx,
     });
 
-    await notifyActiveAdmins(
-      {
-        notificationType: 'LEAVE_REJECTED',
-        title: 'Employee Leave Rejected by Manager',
-        message: `${reqRecord.reportingManager?.fullName || 'Manager'} rejected ${reqRecord.employee.fullName} (${reqRecord.employee.employeeCode})'s ${reqRecord.leaveType} leave (${rangeLabel}). Reason: ${params.reason.trim()}`,
-        relatedRecordId: reqRecord.id,
-        linkPath: '/admin/dashboard?tab=leaves',
-      },
-      tx
-    );
-
     await recordAuditLog({
-      performedBy: params.managerUserId,
-      action: 'LEAVE_REJECTED',
+      performedBy: params.adminUserId,
+      action: 'LEAVE_REJECTED_BY_ADMIN',
       entityType: 'LEAVE_REQUEST',
       entityId: reqRecord.id,
-      previousValue: { status: LeaveRequestStatus.PENDING_MANAGER_APPROVAL },
+      previousValue: { status: reqRecord.status },
       newValue: { status: LeaveRequestStatus.REJECTED, reason: params.reason.trim() },
       ipAddress: params.ipAddress,
       tx,
     });
 
     return updated;
+  });
+}
+
+export async function adjustEmployeeLeaveBalanceByAdmin(params: {
+  employeeId: string;
+  monthKey: string;
+  leaveType: LeaveType;
+  deltaDays: number;
+  remarks: string;
+  adminUserId: string;
+  ipAddress?: string;
+}) {
+  const [y, m] = params.monthKey.split('-').map(Number);
+  const bounds = getMonthBoundsKolkata(y, m);
+
+  return prisma.$transaction(async (tx) => {
+    const emp = await tx.employeeProfile.findUnique({
+      where: { id: params.employeeId },
+      include: {
+        user: { select: { id: true, email: true } },
+        leaveConfig: true,
+      },
+    });
+    if (!emp) {
+      throw Object.assign(new Error('Employee not found.'), { statusCode: 404 });
+    }
+
+    const existingAlloc = await tx.monthlyLeaveAllocation.findFirst({
+      where: { employeeId: emp.id, monthKey: params.monthKey },
+    });
+
+    const basePaid = existingAlloc
+      ? Number(existingAlloc.paidAllowance)
+      : Number(emp.leaveConfig?.monthlyPaidAllowance ?? 0);
+    const baseUnpaid = existingAlloc
+      ? Number(existingAlloc.unpaidAllowance)
+      : Number(emp.leaveConfig?.monthlyUnpaidAllowance ?? 0);
+    const baseAdditional = existingAlloc
+      ? Number(existingAlloc.additionalLeaves)
+      : Number(emp.leaveConfig?.additionalLeaves ?? 0);
+
+    const newPaid =
+      params.leaveType === LeaveType.PAID
+        ? Math.max(0, Number((basePaid + params.deltaDays).toFixed(2)))
+        : basePaid;
+    const newUnpaid =
+      params.leaveType === LeaveType.UNPAID
+        ? Math.max(0, Number((baseUnpaid + params.deltaDays).toFixed(2)))
+        : baseUnpaid;
+
+    if (existingAlloc) {
+      await tx.monthlyLeaveAllocation.update({
+        where: { id: existingAlloc.id },
+        data: {
+          paidAllowance: new Prisma.Decimal(newPaid.toFixed(2)),
+          unpaidAllowance: new Prisma.Decimal(newUnpaid.toFixed(2)),
+          remarks: params.remarks,
+          configuredBy: params.adminUserId,
+        },
+      });
+    } else {
+      await tx.monthlyLeaveAllocation.create({
+        data: {
+          employeeId: emp.id,
+          monthKey: params.monthKey,
+          effectiveFrom: bounds.start,
+          effectiveTo: bounds.end,
+          paidAllowance: new Prisma.Decimal(newPaid.toFixed(2)),
+          unpaidAllowance: new Prisma.Decimal(newUnpaid.toFixed(2)),
+          additionalLeaves: new Prisma.Decimal(baseAdditional.toFixed(2)),
+          carryForwardLeaves: new Prisma.Decimal(0),
+          remarks: params.remarks,
+          configuredBy: params.adminUserId,
+        },
+      });
+    }
+
+    const after = await computeEmployeeLeaveBalance(emp.id, bounds, tx);
+    const balAfter =
+      params.leaveType === LeaveType.PAID ? after.paid.available : after.unpaid.available;
+
+    await tx.leaveBalanceTransaction.create({
+      data: {
+        employeeId: emp.id,
+        monthKey: params.monthKey,
+        leaveType: params.leaveType,
+        transactionType: LeaveTransactionType.ADJUSTMENT,
+        days: new Prisma.Decimal(params.deltaDays.toFixed(2)),
+        balanceAfter: new Prisma.Decimal(balAfter.toFixed(2)),
+        remarks: params.remarks,
+        performedBy: params.adminUserId,
+      },
+    });
+
+    await createNotification({
+      userId: emp.user.id,
+      notificationType: 'LEAVE_ALLOWANCE_UPDATED',
+      title: 'Leave Balance Adjusted by Admin',
+      message: `Admin adjusted your ${params.leaveType} leave balance for ${params.monthKey} by ${params.deltaDays > 0 ? `+${params.deltaDays}` : params.deltaDays} day(s). Reason: ${params.remarks}`,
+      linkPath: '/employee/dashboard?tab=leaves',
+      emailTo: emp.user.email,
+      tx,
+    });
+
+    await recordAuditLog({
+      performedBy: params.adminUserId,
+      action: 'LEAVE_BALANCE_ADJUSTED',
+      entityType: 'EMPLOYEE_PROFILE',
+      entityId: emp.id,
+      newValue: {
+        monthKey: params.monthKey,
+        leaveType: params.leaveType,
+        deltaDays: params.deltaDays,
+        balanceAfter: balAfter,
+        remarks: params.remarks,
+      },
+      ipAddress: params.ipAddress,
+      tx,
+    });
+
+    return after;
   });
 }
 

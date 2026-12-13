@@ -16,6 +16,8 @@ export interface AuthContext {
   accountStatus: AccountStatus;
   mustChangePassword: boolean;
   fullName: string;
+  isSuperAdmin: boolean;
+  adminProfileId?: string;
   employeeProfileId?: string;
   managerProfileId?: string;
   sensitiveAccessVerifiedAt?: Date;
@@ -88,10 +90,14 @@ export function csrfOriginCheck(req: Request, res: Response, next: NextFunction)
 
   const origin = req.headers.origin;
   const referer = req.headers.referer;
-  const allowedOrigins = new Set([env.appUrl, env.apiUrl, 'http://localhost:5173', 'http://localhost:4000']);
+  const allowedOrigins = new Set<string>(
+    [env.appUrl, env.apiUrl, ...env.corsOrigins].filter(Boolean)
+  );
 
-  if (process.env.NODE_ENV === 'development') {
+  if (!env.isProduction) {
+    allowedOrigins.add('http://localhost:5173');
     allowedOrigins.add('http://localhost:5174');
+    allowedOrigins.add('http://localhost:4000');
   }
 
   if (origin && !allowedOrigins.has(origin)) {
@@ -141,6 +147,7 @@ export async function requireAuth(
       include: {
         user: {
           include: {
+            adminProfile: { select: { id: true, fullName: true, isSuperAdmin: true } },
             employeeProfile: { select: { id: true, fullName: true } },
             managerProfile: { select: { id: true, fullName: true } },
           },
@@ -162,15 +169,6 @@ export async function requireAuth(
     }
 
     if (
-      session.user.role === Role.ADMIN &&
-      (!env.adminEmail || session.user.email !== env.adminEmail)
-    ) {
-      clearSessionCookie(res);
-      res.status(403).json({ error: 'Forbidden: Unauthorized administrator account.' });
-      return;
-    }
-
-    if (
       session.user.accountStatus === AccountStatus.SUSPENDED ||
       session.user.accountStatus === AccountStatus.ARCHIVED ||
       session.user.accountStatus === AccountStatus.INACTIVE ||
@@ -181,7 +179,15 @@ export async function requireAuth(
       return;
     }
 
+    const isSuperAdmin =
+      session.user.role === Role.ADMIN &&
+      Boolean(
+        (env.adminEmail && session.user.email === env.adminEmail) ||
+          session.user.adminProfile?.isSuperAdmin
+      );
+
     const fullName =
+      session.user.adminProfile?.fullName ||
       session.user.employeeProfile?.fullName ||
       session.user.managerProfile?.fullName ||
       (session.user.role === Role.ADMIN ? 'System Administrator' : session.user.email);
@@ -195,6 +201,8 @@ export async function requireAuth(
       accountStatus: session.user.accountStatus,
       mustChangePassword: session.user.mustChangePassword,
       fullName,
+      isSuperAdmin,
+      adminProfileId: session.user.adminProfile?.id,
       employeeProfileId: session.user.employeeProfile?.id,
       managerProfileId: session.user.managerProfile?.id,
     };
@@ -215,15 +223,22 @@ export function requireRole(...allowedRoles: Role[]) {
       res.status(403).json({ error: 'Forbidden: Insufficient role permissions.' });
       return;
     }
-    if (
-      req.auth.role === Role.ADMIN &&
-      (!env.adminEmail || req.auth.email !== env.adminEmail)
-    ) {
-      res.status(403).json({ error: 'Forbidden: Unauthorized administrator email.' });
-      return;
-    }
     next();
   };
+}
+
+export function requireSuperAdmin(req: Request, res: Response, next: NextFunction): void {
+  if (!req.auth) {
+    res.status(401).json({ error: 'Authentication required.' });
+    return;
+  }
+  if (req.auth.role !== Role.ADMIN || !req.auth.isSuperAdmin) {
+    res.status(403).json({
+      error: 'Forbidden: Only the primary Super Administrator can manage administrator accounts.',
+    });
+    return;
+  }
+  next();
 }
 
 export function requireActiveAccount(req: Request, res: Response, next: NextFunction): void {

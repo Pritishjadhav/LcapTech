@@ -5,6 +5,7 @@ import cookieParser from 'cookie-parser';
 import cors from 'cors';
 import helmet from 'helmet';
 import { env } from './config/env.js';
+import { prisma } from './config/prisma.js';
 import { apiRateLimiter, csrfOriginCheck } from './middleware/auth.js';
 import adminRoutes from './routes/admin.js';
 import authRoutes from './routes/auth.js';
@@ -23,9 +24,15 @@ export function createApp() {
       crossOriginResourcePolicy: { policy: 'same-origin' },
     })
   );
+  const allowedCorsOrigins = [
+    env.appUrl,
+    ...env.corsOrigins,
+    ...(!env.isProduction ? ['http://localhost:5173', 'http://localhost:5174'] : []),
+  ].filter(Boolean);
+
   app.use(
     cors({
-      origin: [env.appUrl, 'http://localhost:5173', 'http://localhost:5174'],
+      origin: allowedCorsOrigins,
       credentials: true,
     })
   );
@@ -34,8 +41,13 @@ export function createApp() {
   app.use(cookieParser());
   app.use('/api', apiRateLimiter, csrfOriginCheck);
 
-  app.get('/api/health', (_req, res) => {
-    res.json({ status: 'ok', timezone: 'Asia/Kolkata' });
+  app.get('/api/health', async (_req, res) => {
+    try {
+      await prisma.$queryRaw`SELECT 1`;
+      res.json({ status: 'ok', database: 'connected', timezone: 'Asia/Kolkata' });
+    } catch {
+      res.status(503).json({ status: 'error', database: 'disconnected', timezone: 'Asia/Kolkata' });
+    }
   });
 
   app.use('/api/auth', authRoutes);
@@ -87,8 +99,20 @@ export function createApp() {
 
 if (process.env.NODE_ENV !== 'test') {
   const app = createApp();
-  app.listen(env.port, '0.0.0.0', () => {
+  const server = app.listen(env.port, '0.0.0.0', () => {
     console.log(`[server] LCAPTECH API server listening on http://0.0.0.0:${env.port}`);
   });
+
+  const shutdown = async (signal: string) => {
+    console.log(`[server] Received ${signal}. Shutting down gracefully...`);
+    server.close(async () => {
+      await prisma.$disconnect();
+      process.exit(0);
+    });
+    setTimeout(() => process.exit(1), 10000).unref();
+  };
+
+  process.on('SIGTERM', () => void shutdown('SIGTERM'));
+  process.on('SIGINT', () => void shutdown('SIGINT'));
 }
 

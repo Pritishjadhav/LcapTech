@@ -88,6 +88,7 @@ enum LeaveDurationType {
 }
 
 enum LeaveRequestStatus {
+  PENDING_ADMIN_APPROVAL
   PENDING_MANAGER_APPROVAL
   APPROVED
   REJECTED
@@ -126,6 +127,7 @@ model User {
 
   employeeProfile         EmployeeProfile?
   managerProfile          ManagerProfile?
+  adminProfile            AdminProfile?
   sessions                Session[]
   passwordResetTokens     PasswordResetToken[]
   emailVerificationTokens EmailVerificationToken[]
@@ -207,6 +209,23 @@ model ManagerProfile {
   leaveRequests     LeaveRequest[]
 
   @@map("manager_profiles")
+}
+
+model AdminProfile {
+  id           String   @id @default(cuid())
+  userId       String   @unique @map("user_id")
+  adminCode    String   @unique @map("admin_code")
+  fullName     String   @map("full_name")
+  phoneNumber  String?  @map("phone_number")
+  designation  String   @default("Administrator")
+  isSuperAdmin Boolean  @default(false) @map("is_super_admin")
+  createdById  String?  @map("created_by_id")
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Restrict)
+
+  @@map("admin_profiles")
 }
 
 model EmployeeBankDetail {
@@ -569,8 +588,11 @@ model LeaveRequest {
   totalDays          Decimal            @db.Decimal(5, 2) @map("total_days")
   monthlyBreakdown   Json?              @map("monthly_breakdown")
   reason             String
-  status             LeaveRequestStatus @default(PENDING_MANAGER_APPROVAL)
+  status             LeaveRequestStatus @default(PENDING_ADMIN_APPROVAL)
   appliedAt          DateTime           @default(now()) @map("applied_at")
+  adminDecisionAt    DateTime?          @map("admin_decision_at")
+  adminDecisionBy    String?            @map("admin_decision_by")
+  adminRemarks       String?            @map("admin_remarks")
   managerDecisionAt  DateTime?          @map("manager_decision_at")
   managerDecisionBy  String?            @map("manager_decision_by")
   managerRemarks     String?            @map("manager_remarks")

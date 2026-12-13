@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
+import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import {
   AlertCircle,
   Bell,
@@ -30,6 +31,11 @@ import { NotificationsPanel } from '../components/NotificationsPanel';
 import { ReceiptViewerModal } from '../components/ReceiptViewerModal';
 import { SignaturePearlOverview } from '../components/SignaturePearlOverview';
 import { EmployeeLeavePanel } from '../components/EmployeeLeavePanel';
+import {
+  WorkCalendar,
+  type CalendarApprovedLeave,
+  type CalendarWorkLog,
+} from '../components/WorkCalendar';
 import { exportRowsToCsv, exportRowsToExcel } from '../utils/exportReports';
 import type { WorkLogItem } from '../types';
 
@@ -151,7 +157,13 @@ export function EmployeeDashboard() {
   const [savingProfile, setSavingProfile] = useState(false);
 
   // Work logs state
+  const shouldReduceMotion = useReducedMotion();
   const [workLogs, setWorkLogs] = useState<WorkLogItem[]>([]);
+  const [calendarMonth, setCalendarMonth] = useState(getCurrentMonthKolkata());
+  const [calendarLogs, setCalendarLogs] = useState<CalendarWorkLog[]>([]);
+  const [calendarLeaves, setCalendarLeaves] = useState<CalendarApprovedLeave[]>([]);
+  const [historyViewMode, setHistoryViewMode] = useState<'calendar' | 'list'>('calendar');
+  const [selectedHistoryDate, setSelectedHistoryDate] = useState<string | null>(getTodayKolkataDate());
   const [loadingLogs, setLoadingLogs] = useState(false);
   const [filterPeriod, setFilterPeriod] = useState<
     'all' | 'month' | 'today' | 'yesterday' | 'week' | 'prev_month' | 'custom'
@@ -345,12 +357,32 @@ export function EmployeeDashboard() {
     loadProfile();
   }, [loadOverview, loadProfile]);
 
+  const loadCalendarMonth = useCallback(async (mKey: string) => {
+    try {
+      const res = await apiRequest<{
+        workLogs: CalendarWorkLog[];
+        approvedLeaves: CalendarApprovedLeave[];
+      }>(`/api/employee/work-logs?month=${mKey}`);
+      setCalendarLogs(res.workLogs || []);
+      setCalendarLeaves(res.approvedLeaves || []);
+    } catch {
+      setCalendarLogs([]);
+      setCalendarLeaves([]);
+    }
+  }, []);
+
   useEffect(() => {
     if (user?.accountStatus === 'ACTIVE') {
       loadWorkLogs();
       loadPayments();
     }
   }, [user?.accountStatus, loadWorkLogs, loadPayments]);
+
+  useEffect(() => {
+    if (user?.accountStatus === 'ACTIVE') {
+      loadCalendarMonth(calendarMonth);
+    }
+  }, [user?.accountStatus, calendarMonth, loadCalendarMonth]);
 
   // Real-time portal synchronization across roles (20s polling + tab focus refresh)
   useEffect(() => {
@@ -359,6 +391,7 @@ export function EmployeeDashboard() {
       refreshUser();
       if (user?.accountStatus === 'ACTIVE') {
         loadWorkLogs();
+        loadCalendarMonth(calendarMonth);
         loadPayments();
       }
     };
@@ -466,13 +499,19 @@ export function EmployeeDashboard() {
             : 'Work log saved as Draft.'
         );
       }
+      const targetMonth = logDate.slice(0, 7);
       setEditingLogId(null);
       setLogDate(todayISO);
       setLogHours('');
       setLogProject('');
       setLogDescription('');
       setLogRemarks('');
-      await Promise.all([loadWorkLogs(), loadOverview()]);
+      await Promise.all([
+        loadWorkLogs(),
+        loadCalendarMonth(targetMonth),
+        targetMonth !== calendarMonth ? loadCalendarMonth(calendarMonth) : Promise.resolve(),
+        loadOverview(),
+      ]);
     } catch (err: any) {
       setLogErr(err.message || 'Unable to save work log.');
     } finally {
@@ -486,7 +525,7 @@ export function EmployeeDashboard() {
     try {
       await apiRequest(`/api/employee/work-logs/${id}/submit`, { method: 'POST' });
       setLogMsg('Work log submitted to Reporting Manager.');
-      await Promise.all([loadWorkLogs(), loadOverview()]);
+      await Promise.all([loadWorkLogs(), loadCalendarMonth(calendarMonth), loadOverview()]);
     } catch (err: any) {
       setLogErr(err.message || 'Submission failed.');
     }
@@ -508,6 +547,44 @@ export function EmployeeDashboard() {
     } catch (err: any) {
       setLogErr(err.message || 'Unable to send correction request.');
     }
+  };
+
+  const handleSelectCalendarDateForLog = (dateISO: string) => {
+    setLogErr('');
+    setLogMsg('');
+    if (dateISO > todayISO) {
+      setLogErr('Future dates are not allowed.');
+      return;
+    }
+    if (profileData?.dateOfJoining && dateISO < profileData.dateOfJoining) {
+      setLogErr(`Dates before your joining date (${profileData.dateOfJoining}) are not eligible.`);
+      return;
+    }
+    const existing = calendarLogs.find((l) => l.workDate === dateISO);
+    if (existing) {
+      const isLocked =
+        existing.approvalStatus === 'MANAGER_APPROVED' ||
+        existing.approvalStatus === 'PENDING_ADMIN_APPROVAL' ||
+        existing.approvalStatus === 'ADMIN_APPROVED' ||
+        existing.paymentStatus !== 'UNPAID';
+      if (!isLocked) {
+        startEditLog(existing as any);
+        return;
+      }
+      setEditingLogId(null);
+      setLogDate(dateISO);
+      setLogHours('');
+      setLogProject('');
+      setLogDescription('');
+      setLogRemarks('');
+      return;
+    }
+    setEditingLogId(null);
+    setLogDate(dateISO);
+    setLogHours('');
+    setLogProject('');
+    setLogDescription('');
+    setLogRemarks('');
   };
 
   const startEditLog = (log: WorkLogItem) => {
@@ -1138,6 +1215,47 @@ export function EmployeeDashboard() {
           {/* DAILY WORK LOGS */}
           {activeTab === 'worklogs' && (
         <div className="space-y-6">
+          <WorkCalendar
+            monthKey={calendarMonth}
+            selectedDate={logDate}
+            todayISO={todayISO}
+            minDate={profileData?.dateOfJoining}
+            workLogs={calendarLogs}
+            approvedLeaves={calendarLeaves}
+            disableIneligibleDates={true}
+            onMonthChange={setCalendarMonth}
+            onSelectDate={handleSelectCalendarDateForLog}
+          />
+
+          {(() => {
+            const existingOnSelected = calendarLogs.find((l) => l.workDate === logDate);
+            if (!existingOnSelected) return null;
+            const isLocked =
+              existingOnSelected.approvalStatus === 'MANAGER_APPROVED' ||
+              existingOnSelected.approvalStatus === 'PENDING_ADMIN_APPROVAL' ||
+              existingOnSelected.approvalStatus === 'ADMIN_APPROVED' ||
+              existingOnSelected.paymentStatus !== 'UNPAID';
+            return (
+              <div className="rounded-2xl border border-[#BFDBFE] bg-[#EFF6FF]/70 px-5 py-3.5 text-xs flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <span className="font-bold text-[#0F172A]">
+                    Existing entry on {existingOnSelected.workDate}:{' '}
+                    {Number(existingOnSelected.hoursWorked)}h
+                  </span>
+                  {existingOnSelected.projectName && (
+                    <span className="ml-2 text-[#475569]">({existingOnSelected.projectName})</span>
+                  )}
+                  <p className="mt-0.5 text-[#475569]">
+                    {isLocked
+                      ? 'This entry is already approved/locked and cannot be duplicated.'
+                      : 'Loaded into the form below for editing.'}
+                  </p>
+                </div>
+                <StatusBadge status={existingOnSelected.approvalStatus} />
+              </div>
+            );
+          })()}
+
           <div className="rounded-2xl border border-[#E2E8F0] bg-white p-6">
             <div className="flex items-center justify-between mb-4">
               <div>
@@ -1434,7 +1552,37 @@ export function EmployeeDashboard() {
       {/* WORK HISTORY */}
       {activeTab === 'history' && (
         <div className="space-y-5">
-          <div className="rounded-2xl border border-[#E2E8F0] bg-white p-5 flex flex-wrap items-end justify-between gap-4">
+          <div className="rounded-2xl border border-[#E2E8F0] bg-white p-4 sm:p-5 flex flex-wrap items-end justify-between gap-4">
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="inline-flex rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-1">
+                <button
+                  type="button"
+                  onClick={() => setHistoryViewMode('calendar')}
+                  className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
+                    historyViewMode === 'calendar'
+                      ? 'bg-white text-[#1D4ED8] shadow-2xs'
+                      : 'text-[#64748B] hover:text-[#0F172A]'
+                  }`}
+                >
+                  <Calendar className="w-3.5 h-3.5" />
+                  Calendar View
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setHistoryViewMode('list')}
+                  className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
+                    historyViewMode === 'list'
+                      ? 'bg-white text-[#1D4ED8] shadow-2xs'
+                      : 'text-[#64748B] hover:text-[#0F172A]'
+                  }`}
+                >
+                  <History className="w-3.5 h-3.5" />
+                  List View
+                </button>
+              </div>
+            </div>
+
+            {historyViewMode === 'list' && (
             <div className="flex flex-wrap items-end gap-3">
               <div>
                 <label className="block text-[11px] font-semibold text-[#64748B] mb-1">Period</label>
@@ -1507,6 +1655,7 @@ export function EmployeeDashboard() {
                 </>
               )}
             </div>
+            )}
 
             <div className="flex items-center gap-2">
               <button
@@ -1551,6 +1700,225 @@ export function EmployeeDashboard() {
             </div>
           </div>
 
+          {historyViewMode === 'calendar' ? (
+            <div className="space-y-5">
+              <WorkCalendar
+                monthKey={calendarMonth}
+                selectedDate={selectedHistoryDate}
+                todayISO={todayISO}
+                minDate={profileData?.dateOfJoining}
+                workLogs={calendarLogs}
+                approvedLeaves={calendarLeaves}
+                disableIneligibleDates={false}
+                onMonthChange={setCalendarMonth}
+                onSelectDate={(d) => setSelectedHistoryDate(d)}
+              />
+
+              <AnimatePresence mode="wait">
+                {selectedHistoryDate && (
+                  <motion.div
+                    key={selectedHistoryDate}
+                    initial={shouldReduceMotion ? false : { opacity: 0, y: 8 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={shouldReduceMotion ? undefined : { opacity: 0, y: -6 }}
+                    transition={{
+                      duration: shouldReduceMotion ? 0 : 0.2,
+                      ease: [0.22, 1, 0.36, 1],
+                    }}
+                    className="rounded-2xl border border-[#E2E8F0] bg-white p-5 sm:p-6 shadow-2xs space-y-4"
+                  >
+                    {(() => {
+                      const dayLogs = calendarLogs.filter(
+                        (w) => w.workDate === selectedHistoryDate
+                      );
+                      const dayLeaves = calendarLeaves.filter(
+                        (lv) =>
+                          selectedHistoryDate >= lv.fromDate && selectedHistoryDate <= lv.toDate
+                      );
+                      const combinedHours = dayLogs.reduce(
+                        (acc, w) => acc + Number(w.hoursWorked || 0),
+                        0
+                      );
+                      const [yy, mm, dd] = selectedHistoryDate.split('-').map(Number);
+                      const formattedDate = new Intl.DateTimeFormat('en-IN', {
+                        weekday: 'long',
+                        day: 'numeric',
+                        month: 'long',
+                        year: 'numeric',
+                        timeZone: 'UTC',
+                      }).format(new Date(Date.UTC(yy, mm - 1, dd)));
+
+                      return (
+                        <>
+                          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#F1F5F9] pb-3.5">
+                            <div>
+                              <h3 className="text-[15px] font-bold text-[#0F172A]">
+                                {formattedDate}
+                              </h3>
+                              <p className="text-xs text-[#64748B]">
+                                {profileData?.fullName || user?.fullName} ({profileData?.employeeCode || '—'})
+                              </p>
+                            </div>
+                            <div className="flex items-center gap-2">
+                              {dayLogs.length > 0 && (
+                                <span className="rounded-full bg-[#EFF6FF] border border-[#BFDBFE] px-3 py-1 text-xs font-bold text-[#1D4ED8]">
+                                  Combined Hours: {Number(combinedHours.toFixed(2))} hrs
+                                </span>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => setSelectedHistoryDate(null)}
+                                className="rounded-lg border border-[#E2E8F0] px-2.5 py-1 text-xs font-semibold text-[#64748B] hover:text-[#0F172A]"
+                              >
+                                Close
+                              </button>
+                            </div>
+                          </div>
+
+                          {dayLeaves.length > 0 && (
+                            <div className="rounded-xl border border-teal-200 bg-teal-50/80 px-4 py-3 text-xs text-teal-900">
+                              <span className="font-bold">Approved Leave:</span>{' '}
+                              {dayLeaves
+                                .map(
+                                  (lv) =>
+                                    `${lv.leaveType} (${lv.durationType.replace(/_/g, ' ')}) — ${lv.reason || 'Approved'}`
+                                )
+                                .join(' | ')}
+                            </div>
+                          )}
+
+                          {dayLogs.length === 0 ? (
+                            <div className="rounded-xl border border-[#F1F5F9] bg-[#F8FAFC] py-8 text-center">
+                              <p className="text-xs font-medium text-[#64748B]">
+                                No work recorded for this date.
+                              </p>
+                            </div>
+                          ) : (
+                            <div className="space-y-4">
+                              {dayLogs.map((w) => {
+                                const mgrStage =
+                                  w.approvalStatus === 'DRAFT'
+                                    ? 'DRAFT'
+                                    : w.approvalStatus === 'PENDING_MANAGER_APPROVAL'
+                                      ? 'PENDING_MANAGER_APPROVAL'
+                                      : w.approvalStatus === 'RETURNED_FOR_CORRECTION'
+                                        ? 'RETURNED_FOR_CORRECTION'
+                                        : w.approvalStatus === 'MANAGER_REJECTED'
+                                          ? 'MANAGER_REJECTED'
+                                          : 'MANAGER_APPROVED';
+                                const adminStage =
+                                  w.approvalStatus === 'ADMIN_APPROVED'
+                                    ? 'ADMIN_APPROVED'
+                                    : w.approvalStatus === 'ADMIN_REJECTED'
+                                      ? 'ADMIN_REJECTED'
+                                      : w.approvalStatus === 'MANAGER_APPROVED' ||
+                                          w.approvalStatus === 'PENDING_ADMIN_APPROVAL'
+                                        ? 'PENDING_ADMIN_APPROVAL'
+                                        : 'WAITING_MANAGER';
+
+                                return (
+                                  <div
+                                    key={w.id}
+                                    className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC]/60 p-4 space-y-3 text-xs"
+                                  >
+                                    <div className="flex flex-wrap items-center justify-between gap-2">
+                                      <div>
+                                        <p className="text-sm font-bold text-[#0F172A]">
+                                          {w.projectName || 'General Project Work'}
+                                        </p>
+                                        <p className="text-[11px] text-[#64748B]">
+                                          Submitted:{' '}
+                                          {w.submittedAt
+                                            ? new Date(w.submittedAt).toLocaleString()
+                                            : w.createdAt
+                                              ? new Date(w.createdAt).toLocaleString()
+                                              : 'Draft'}
+                                        </p>
+                                      </div>
+                                      <span className="rounded-lg bg-white border border-[#E2E8F0] px-2.5 py-1 font-bold text-[#1D4ED8]">
+                                        {Number(w.hoursWorked)} hrs
+                                      </span>
+                                    </div>
+
+                                    <div>
+                                      <p className="text-[11px] font-semibold text-[#64748B]">
+                                        Work Description
+                                      </p>
+                                      <p className="mt-0.5 text-[#0F172A] whitespace-pre-wrap">
+                                        {w.workDescription}
+                                      </p>
+                                    </div>
+
+                                    {w.remarks && (
+                                      <div>
+                                        <p className="text-[11px] font-semibold text-[#64748B]">
+                                          Additional Remarks
+                                        </p>
+                                        <p className="mt-0.5 text-[#334155]">{w.remarks}</p>
+                                      </div>
+                                    )}
+
+                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-[#E2E8F0]">
+                                      <div>
+                                        <p className="text-[11px] font-semibold text-[#64748B] mb-1">
+                                          Manager Approval
+                                        </p>
+                                        <StatusBadge status={mgrStage} />
+                                        {w.managerDecisionAt && (
+                                          <p className="mt-1 text-[11px] text-[#64748B]">
+                                            {new Date(w.managerDecisionAt).toLocaleString()}
+                                          </p>
+                                        )}
+                                        {w.managerRemarks && (
+                                          <p className="mt-0.5 text-[11px] text-[#334155]">
+                                            Remarks: {w.managerRemarks}
+                                          </p>
+                                        )}
+                                      </div>
+                                      <div>
+                                        <p className="text-[11px] font-semibold text-[#64748B] mb-1">
+                                          Admin Approval
+                                        </p>
+                                        {adminStage === 'WAITING_MANAGER' ? (
+                                          <span className="text-[11px] text-[#94A3B8]">
+                                            Awaiting Manager
+                                          </span>
+                                        ) : (
+                                          <StatusBadge status={adminStage} />
+                                        )}
+                                        {w.adminDecisionAt && (
+                                          <p className="mt-1 text-[11px] text-[#64748B]">
+                                            {new Date(w.adminDecisionAt).toLocaleString()}
+                                          </p>
+                                        )}
+                                        {w.adminRemarks && (
+                                          <p className="mt-0.5 text-[11px] text-[#334155]">
+                                            Remarks: {w.adminRemarks}
+                                          </p>
+                                        )}
+                                      </div>
+                                    </div>
+
+                                    {w.rejectionReason && (
+                                      <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-[11px] text-red-700">
+                                        <span className="font-bold">Rejection Reason:</span>{' '}
+                                        {w.rejectionReason}
+                                      </div>
+                                    )}
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </>
+                      );
+                    })()}
+                  </motion.div>
+                )}
+              </AnimatePresence>
+            </div>
+          ) : (
+            <>
           <div className="rounded-2xl border border-[#BFDBFE] bg-[#EFF6FF]/70 px-5 py-3 flex flex-wrap items-center justify-between gap-2 text-xs">
             <span className="font-semibold text-[#0F172A]">
               Showing {workLogs.length} work {workLogs.length === 1 ? 'entry' : 'entries'} for
@@ -1671,6 +2039,8 @@ export function EmployeeDashboard() {
               </div>
             )}
           </div>
+            </>
+          )}
         </div>
       )}
 

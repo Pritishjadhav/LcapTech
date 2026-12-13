@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { Suspense, lazy } from 'react';
 import { MotionConfig } from 'framer-motion';
 import { Route, Routes } from 'react-router-dom';
 import { BackToTop } from './components/BackToTop';
@@ -17,6 +17,7 @@ import { TechStrip } from './components/TechStrip';
 import { WhyUs } from './components/WhyUs';
 import { AuthProvider } from './portal/context/AuthContext';
 import {
+  FullPageSessionLoader,
   ProtectedRoute,
   PublicRoute,
   RoleBasedRoute,
@@ -33,9 +34,21 @@ import {
   ResetPasswordPage,
   VerifyEmailPage,
 } from './portal/pages/AuthPages';
-import { EmployeeDashboard } from './portal/pages/EmployeeDashboard';
-import { ManagerDashboard } from './portal/pages/ManagerDashboard';
-import { AdminDashboard } from './portal/pages/AdminDashboard';
+
+const EmployeeDashboard = lazy(() =>
+  import('./portal/pages/EmployeeDashboard').then((m) => ({ default: m.EmployeeDashboard }))
+);
+const ManagerDashboard = lazy(() =>
+  import('./portal/pages/ManagerDashboard').then((m) => ({ default: m.ManagerDashboard }))
+);
+const AdminDashboard = lazy(() =>
+  import('./portal/pages/AdminDashboard').then((m) => ({ default: m.AdminDashboard }))
+);
+const AdminEmployeeWorkspace = lazy(() =>
+  import('./portal/pages/AdminEmployeeWorkspace').then((m) => ({
+    default: m.AdminEmployeeWorkspace,
+  }))
+);
 
 function PublicWebsite() {
   return (
@@ -73,7 +86,8 @@ export function App() {
   return (
     <MotionConfig reducedMotion="user">
       <AuthProvider>
-        <Routes>
+        <Suspense fallback={<FullPageSessionLoader />}>
+          <Routes>
           <Route
             path="/"
             element={
@@ -154,11 +168,25 @@ export function App() {
               </ProtectedRoute>
             }
           />
+          <Route
+            path="/admin/employees/:employeeId"
+            element={
+              <ProtectedRoute
+                fallbackLogin="/admin/login"
+                forcePasswordGate={ForceChangePasswordGate}
+              >
+                <RoleBasedRoute allowedRoles={['ADMIN']}>
+                  <AdminEmployeeWorkspace />
+                </RoleBasedRoute>
+              </ProtectedRoute>
+            }
+          />
           <Route path="/verify-email" element={<VerifyEmailPage />} />
           <Route path="/forgot-password" element={<ForgotPasswordPage />} />
           <Route path="/reset-password" element={<ResetPasswordPage />} />
           <Route path="*" element={<RootFallbackRoute />} />
-        </Routes>
+          </Routes>
+        </Suspense>
       </AuthProvider>
     </MotionConfig>
   );

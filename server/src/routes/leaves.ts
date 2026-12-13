@@ -13,11 +13,12 @@ import { requireAuth, requirePasswordChanged, requireRole } from '../middleware/
 import { recordAuditLog } from '../services/audit.js';
 import { createNotification } from '../services/notifications.js';
 import {
-  approveLeaveRequestAtomic,
+  adjustEmployeeLeaveBalanceByAdmin,
+  approveLeaveRequestByAdmin,
   computeEmployeeLeaveBalance,
   computeLeaveDaysAndBreakdown,
   notifyActiveAdmins,
-  rejectLeaveRequestAtomic,
+  rejectLeaveRequestByAdmin,
   validateLeaveBalanceForBreakdown,
 } from '../services/leaveService.js';
 import { formatDateISO, getMonthBoundsKolkata, parseDateISO, resolveDateRange } from '../utils/dates.js';
@@ -353,13 +354,89 @@ router.get('/admin/requests', requireRole(Role.ADMIN), async (req, res, next) =>
         reason: r.reason,
         status: r.status,
         appliedAt: r.appliedAt.toISOString(),
-        managerDecisionAt: r.managerDecisionAt ? r.managerDecisionAt.toISOString() : null,
-        managerRemarks: r.managerRemarks,
+        adminDecisionAt: r.adminDecisionAt
+          ? r.adminDecisionAt.toISOString()
+          : r.managerDecisionAt
+            ? r.managerDecisionAt.toISOString()
+            : null,
+        adminRemarks: r.adminRemarks || r.managerRemarks,
         rejectionReason: r.rejectionReason,
         remainingBalance: balanceMap.get(r.employeeId) ?? 0,
       })),
     });
   } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/admin/:id/approve', requireRole(Role.ADMIN), async (req, res, next) => {
+  try {
+    const updated = await approveLeaveRequestByAdmin({
+      leaveRequestId: String(req.params.id),
+      adminUserId: req.auth!.userId,
+      remarks: typeof req.body?.remarks === 'string' ? req.body.remarks.trim() : undefined,
+      allowOverride: Boolean(req.body?.allowOverride),
+      ipAddress: req.ip,
+    });
+    res.json({ message: 'Leave request approved.', request: updated });
+  } catch (err: any) {
+    if (err?.statusCode) {
+      res.status(err.statusCode).json({ error: err.message });
+      return;
+    }
+    next(err);
+  }
+});
+
+router.post('/admin/:id/reject', requireRole(Role.ADMIN), async (req, res, next) => {
+  try {
+    const reason = typeof req.body?.reason === 'string' ? req.body.reason : '';
+    const updated = await rejectLeaveRequestByAdmin({
+      leaveRequestId: String(req.params.id),
+      adminUserId: req.auth!.userId,
+      reason,
+      ipAddress: req.ip,
+    });
+    res.json({ message: 'Leave request rejected.', request: updated });
+  } catch (err: any) {
+    if (err?.statusCode) {
+      res.status(err.statusCode).json({ error: err.message });
+      return;
+    }
+    next(err);
+  }
+});
+
+router.post('/admin/adjust-balance/:employeeId', requireRole(Role.ADMIN), async (req, res, next) => {
+  try {
+    const adjustSchema = z.object({
+      monthKey: z.string().regex(/^\d{4}-\d{2}$/),
+      leaveType: z.enum(['PAID', 'UNPAID']),
+      deltaDays: z.coerce.number().min(-31).max(31).refine((v) => v !== 0, 'Delta cannot be 0.'),
+      remarks: z.string().trim().min(3, 'Adjustment reason is required.').max(500),
+    });
+    const parsed = adjustSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid balance adjustment.' });
+      return;
+    }
+
+    const after = await adjustEmployeeLeaveBalanceByAdmin({
+      employeeId: String(req.params.employeeId),
+      monthKey: parsed.data.monthKey,
+      leaveType: parsed.data.leaveType as LeaveType,
+      deltaDays: parsed.data.deltaDays,
+      remarks: parsed.data.remarks,
+      adminUserId: req.auth!.userId,
+      ipAddress: req.ip,
+    });
+
+    res.json({ message: 'Leave balance adjusted cleanly.', balance: after });
+  } catch (err: any) {
+    if (err?.statusCode) {
+      res.status(err.statusCode).json({ error: err.message });
+      return;
+    }
     next(err);
   }
 });
@@ -432,9 +509,12 @@ router.get('/employee/summary', requireRole(Role.EMPLOYEE), async (req, res, nex
         reason: r.reason,
         status: r.status,
         appliedAt: r.appliedAt.toISOString(),
-        managerDecisionAt: r.managerDecisionAt ? r.managerDecisionAt.toISOString() : null,
-        managerName: r.reportingManager?.fullName || 'Unassigned',
-        managerRemarks: r.managerRemarks,
+        adminDecisionAt: r.adminDecisionAt
+          ? r.adminDecisionAt.toISOString()
+          : r.managerDecisionAt
+            ? r.managerDecisionAt.toISOString()
+            : null,
+        adminRemarks: r.adminRemarks || r.managerRemarks,
         rejectionReason: r.rejectionReason,
       })),
     });
@@ -453,18 +533,9 @@ router.post('/employee/apply', requireRole(Role.EMPLOYEE), async (req, res, next
 
     const profile = await prisma.employeeProfile.findUnique({
       where: { userId: req.auth!.userId },
-      include: {
-        reportingManager: { include: { user: { select: { id: true, email: true } } } },
-      },
     });
     if (!profile) {
       res.status(404).json({ error: 'Employee profile not found.' });
-      return;
-    }
-    if (!profile.reportingManagerId || !profile.reportingManager) {
-      res.status(400).json({
-        error: 'A reporting manager must be assigned before you can apply for leave.',
-      });
       return;
     }
 
@@ -484,7 +555,13 @@ router.post('/employee/apply', requireRole(Role.EMPLOYEE), async (req, res, next
     const overlapping = await prisma.leaveRequest.findFirst({
       where: {
         employeeId: profile.id,
-        status: { in: [LeaveRequestStatus.PENDING_MANAGER_APPROVAL, LeaveRequestStatus.APPROVED] },
+        status: {
+          in: [
+            LeaveRequestStatus.PENDING_ADMIN_APPROVAL,
+            LeaveRequestStatus.PENDING_MANAGER_APPROVAL,
+            LeaveRequestStatus.APPROVED,
+          ],
+        },
         fromDate: { lte: toDate },
         toDate: { gte: fromDate },
       },
@@ -528,7 +605,7 @@ router.post('/employee/apply', requireRole(Role.EMPLOYEE), async (req, res, next
       const reqRec = await tx.leaveRequest.create({
         data: {
           employeeId: profile.id,
-          reportingManagerId: profile.reportingManagerId,
+          reportingManagerId: profile.reportingManagerId || null,
           leaveType,
           fromDate,
           toDate,
@@ -536,7 +613,7 @@ router.post('/employee/apply', requireRole(Role.EMPLOYEE), async (req, res, next
           totalDays: new Prisma.Decimal(totalDays.toFixed(2)),
           monthlyBreakdown: monthlyBreakdown as unknown as Prisma.InputJsonValue,
           reason: d.reason.trim(),
-          status: LeaveRequestStatus.PENDING_MANAGER_APPROVAL,
+          status: LeaveRequestStatus.PENDING_ADMIN_APPROVAL,
         },
       });
 
@@ -545,22 +622,22 @@ router.post('/employee/apply', requireRole(Role.EMPLOYEE), async (req, res, next
           leaveRequestId: reqRec.id,
           action: 'SUBMITTED',
           previousStatus: null,
-          newStatus: LeaveRequestStatus.PENDING_MANAGER_APPROVAL,
+          newStatus: LeaveRequestStatus.PENDING_ADMIN_APPROVAL,
           performedBy: req.auth!.userId,
           remarks: d.reason.trim(),
         },
       });
 
-      await createNotification({
-        userId: profile.reportingManager!.user.id,
-        notificationType: 'LEAVE_REQUEST_SUBMITTED',
-        title: 'New Leave Request Submitted',
-        message: `${profile.fullName} (${profile.employeeCode}) requested ${totalDays} day(s) of ${leaveType} leave (${d.fromDate} to ${d.toDate}).`,
-        relatedRecordId: reqRec.id,
-        linkPath: '/manager/dashboard?tab=leaves',
-        emailTo: profile.reportingManager!.user.email,
-        tx,
-      });
+      await notifyActiveAdmins(
+        {
+          notificationType: 'LEAVE_REQUEST_SUBMITTED',
+          title: 'New Leave Request Submitted',
+          message: `${profile.fullName} (${profile.employeeCode}) requested ${totalDays} day(s) of ${leaveType} leave (${d.fromDate} to ${d.toDate}).`,
+          relatedRecordId: reqRec.id,
+          linkPath: '/admin/dashboard?tab=leaves',
+        },
+        tx
+      );
 
       await recordAuditLog({
         performedBy: req.auth!.userId,
@@ -576,7 +653,7 @@ router.post('/employee/apply', requireRole(Role.EMPLOYEE), async (req, res, next
     });
 
     res.status(201).json({
-      message: 'Leave request submitted to your Reporting Manager.',
+      message: 'Leave request submitted to Admin for approval.',
       request: {
         ...created,
         fromDate: formatDateISO(created.fromDate),
@@ -598,7 +675,6 @@ router.post('/employee/:id/cancel', requireRole(Role.EMPLOYEE), async (req, res,
     const id = String(req.params.id);
     const profile = await prisma.employeeProfile.findUnique({
       where: { userId: req.auth!.userId },
-      include: { reportingManager: { include: { user: { select: { id: true } } } } },
     });
     if (!profile) {
       res.status(404).json({ error: 'Employee profile not found.' });
@@ -610,7 +686,10 @@ router.post('/employee/:id/cancel', requireRole(Role.EMPLOYEE), async (req, res,
       res.status(404).json({ error: 'Leave request not found.' });
       return;
     }
-    if (reqRec.status !== LeaveRequestStatus.PENDING_MANAGER_APPROVAL) {
+    if (
+      reqRec.status !== LeaveRequestStatus.PENDING_ADMIN_APPROVAL &&
+      reqRec.status !== LeaveRequestStatus.PENDING_MANAGER_APPROVAL
+    ) {
       res.status(409).json({ error: 'Only pending leave requests can be cancelled.' });
       return;
     }
@@ -624,28 +703,18 @@ router.post('/employee/:id/cancel', requireRole(Role.EMPLOYEE), async (req, res,
         data: {
           leaveRequestId: reqRec.id,
           action: 'CANCELLED',
-          previousStatus: LeaveRequestStatus.PENDING_MANAGER_APPROVAL,
+          previousStatus: reqRec.status,
           newStatus: LeaveRequestStatus.CANCELLED,
           performedBy: req.auth!.userId,
         },
       });
-      if (profile.reportingManager?.user?.id) {
-        await createNotification({
-          userId: profile.reportingManager.user.id,
-          notificationType: 'LEAVE_CANCELLED',
-          title: 'Leave Request Cancelled',
-          message: `${profile.fullName} cancelled their ${reqRec.leaveType} leave request (${formatDateISO(reqRec.fromDate)} to ${formatDateISO(reqRec.toDate)}).`,
-          relatedRecordId: reqRec.id,
-          linkPath: '/manager/dashboard?tab=leaves',
-          tx,
-        });
-      }
       await notifyActiveAdmins(
         {
           notificationType: 'LEAVE_CANCELLED',
           title: 'Leave Request Cancelled',
-          message: `${profile.fullName} (${profile.employeeCode}) cancelled their ${reqRec.leaveType} leave request.`,
+          message: `${profile.fullName} (${profile.employeeCode}) cancelled their ${reqRec.leaveType} leave request (${formatDateISO(reqRec.fromDate)} to ${formatDateISO(reqRec.toDate)}).`,
           relatedRecordId: reqRec.id,
+          linkPath: '/admin/dashboard?tab=leaves',
         },
         tx
       );
@@ -653,125 +722,6 @@ router.post('/employee/:id/cancel', requireRole(Role.EMPLOYEE), async (req, res,
 
     res.json({ message: 'Leave request cancelled.' });
   } catch (err) {
-    next(err);
-  }
-});
-
-/* ============================================================================
- * MANAGER LEAVE APPROVALS
- * ========================================================================== */
-
-router.get('/manager/requests', requireRole(Role.MANAGER), async (req, res, next) => {
-  try {
-    const manager = await prisma.managerProfile.findUnique({
-      where: { userId: req.auth!.userId },
-    });
-    if (!manager) {
-      res.status(404).json({ error: 'Manager profile not found.' });
-      return;
-    }
-
-    const statusFilter = typeof req.query.status === 'string' && req.query.status ? req.query.status : undefined;
-
-    const requests = await prisma.leaveRequest.findMany({
-      where: {
-        reportingManagerId: manager.id,
-        employee: { user: { deletedAt: null } },
-        ...(statusFilter ? { status: statusFilter as LeaveRequestStatus } : {}),
-      },
-      include: {
-        employee: { select: { id: true, employeeCode: true, fullName: true, department: true } },
-      },
-      orderBy: { appliedAt: 'desc' },
-    });
-
-    const uniqueEmpIds = Array.from(new Set(requests.map((r) => r.employeeId)));
-    const monthBounds = getMonthBoundsKolkata();
-    const balanceMap = new Map<string, number>();
-    await Promise.all(
-      uniqueEmpIds.map(async (empId) => {
-        const bal = await computeEmployeeLeaveBalance(empId, monthBounds);
-        balanceMap.set(empId, bal.availableLeaves);
-      })
-    );
-
-    res.json({
-      requests: requests.map((r) => ({
-        id: r.id,
-        employeeId: r.employeeId,
-        employeeCode: r.employee.employeeCode,
-        employeeName: r.employee.fullName,
-        leaveType: r.leaveType,
-        fromDate: formatDateISO(r.fromDate),
-        toDate: formatDateISO(r.toDate),
-        durationType: r.durationType,
-        totalDays: Number(r.totalDays),
-        reason: r.reason,
-        status: r.status,
-        appliedAt: r.appliedAt.toISOString(),
-        managerDecisionAt: r.managerDecisionAt ? r.managerDecisionAt.toISOString() : null,
-        rejectionReason: r.rejectionReason,
-        availableBalance: balanceMap.get(r.employeeId) ?? 0,
-      })),
-    });
-  } catch (err) {
-    next(err);
-  }
-});
-
-router.post('/manager/:id/approve', requireRole(Role.MANAGER), async (req, res, next) => {
-  try {
-    const manager = await prisma.managerProfile.findUnique({
-      where: { userId: req.auth!.userId },
-    });
-    if (!manager) {
-      res.status(404).json({ error: 'Manager profile not found.' });
-      return;
-    }
-
-    const updated = await approveLeaveRequestAtomic({
-      leaveRequestId: String(req.params.id),
-      managerProfileId: manager.id,
-      managerUserId: req.auth!.userId,
-      remarks: typeof req.body?.remarks === 'string' ? req.body.remarks.trim() : undefined,
-      ipAddress: req.ip,
-    });
-
-    res.json({ message: 'Leave request approved.', request: updated });
-  } catch (err: any) {
-    if (err?.statusCode) {
-      res.status(err.statusCode).json({ error: err.message });
-      return;
-    }
-    next(err);
-  }
-});
-
-router.post('/manager/:id/reject', requireRole(Role.MANAGER), async (req, res, next) => {
-  try {
-    const manager = await prisma.managerProfile.findUnique({
-      where: { userId: req.auth!.userId },
-    });
-    if (!manager) {
-      res.status(404).json({ error: 'Manager profile not found.' });
-      return;
-    }
-
-    const reason = typeof req.body?.reason === 'string' ? req.body.reason : '';
-    const updated = await rejectLeaveRequestAtomic({
-      leaveRequestId: String(req.params.id),
-      managerProfileId: manager.id,
-      managerUserId: req.auth!.userId,
-      reason,
-      ipAddress: req.ip,
-    });
-
-    res.json({ message: 'Leave request rejected.', request: updated });
-  } catch (err: any) {
-    if (err?.statusCode) {
-      res.status(err.statusCode).json({ error: err.message });
-      return;
-    }
     next(err);
   }
 });

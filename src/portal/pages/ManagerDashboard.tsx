@@ -4,7 +4,6 @@ import {
   AlertCircle,
   BarChart3,
   Bell,
-  Calendar,
   CheckCircle2,
   CheckSquare,
   Clock,
@@ -32,7 +31,6 @@ import { apiRequest } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { PortalLayout, type SidebarNavItem } from '../components/PortalLayout';
 import { NotificationsPanel } from '../components/NotificationsPanel';
-import { ManagerLeaveApprovalsPanel } from '../components/ManagerLeaveApprovalsPanel';
 import { exportRowsToCsv, exportRowsToExcel } from '../utils/exportReports';
 import type { WorkLogItem } from '../types';
 
@@ -299,7 +297,6 @@ export function ManagerDashboard() {
     { id: 'approved', label: 'Approved Work Logs', icon: CheckCircle2 },
     { id: 'rejected', label: 'Rejected Work Logs', icon: XCircle },
     { id: 'history', label: 'Team Work History', icon: History },
-    { id: 'leaves', label: 'Leave Approvals', icon: Calendar },
     { id: 'reports', label: 'Reports', icon: BarChart3 },
     { id: 'profile', label: 'My Profile', icon: User },
     {
@@ -817,8 +814,6 @@ export function ManagerDashboard() {
           </button>
         </form>
       )}
-
-      {activeTab === 'leaves' && <ManagerLeaveApprovalsPanel onDecisionMade={loadOverviewAndTeam} />}
 
       {activeTab === 'notifications' && <NotificationsPanel onNavigateTab={setTab} />}
 

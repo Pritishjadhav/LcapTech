@@ -41,6 +41,13 @@ export function AdminLeaveConfigPanel({
   const [allocCarry, setAllocCarry] = useState('0');
   const [allocRemarks, setAllocRemarks] = useState('');
 
+  // Direct Balance Adjustment Form
+  const [adjMonth, setAdjMonth] = useState(todayISO.slice(0, 7));
+  const [adjType, setAdjType] = useState<'PAID' | 'UNPAID'>('PAID');
+  const [adjDelta, setAdjDelta] = useState('1');
+  const [adjRemarks, setAdjRemarks] = useState('');
+  const [adjusting, setAdjusting] = useState(false);
+
   const loadConfig = useCallback(async () => {
     setLoading(true);
     setErr('');
@@ -136,6 +143,34 @@ export function AdminLeaveConfigPanel({
       await loadConfig();
     } catch (e: any) {
       setErr(e?.message || 'Unable to remove allocation.');
+    }
+  };
+
+  const handleAdjustBalance = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setAdjusting(true);
+    setMsg('');
+    setErr('');
+    try {
+      const res = await apiRequest<{ message: string }>(
+        `/api/leaves/admin/adjust-balance/${employeeId}`,
+        {
+          method: 'POST',
+          body: {
+            monthKey: adjMonth,
+            leaveType: adjType,
+            deltaDays: Number(adjDelta),
+            remarks: adjRemarks.trim(),
+          },
+        }
+      );
+      setMsg(res.message);
+      setAdjRemarks('');
+      await loadConfig();
+    } catch (e: any) {
+      setErr(e?.message || 'Unable to adjust leave balance.');
+    } finally {
+      setAdjusting(false);
     }
   };
 
@@ -431,6 +466,71 @@ export function AdminLeaveConfigPanel({
             ))}
           </div>
         )}
+      </form>
+
+      {/* Edit / Adjust Employee Leave Balance (Audit Logged) */}
+      <form
+        onSubmit={handleAdjustBalance}
+        className="rounded-xl border border-[#E2E8F0] bg-white p-4 space-y-3"
+      >
+        <p className="font-heading text-xs font-bold uppercase tracking-wider text-[#0F172A]">
+          Edit / Adjust Leave Balance (Audit Recorded)
+        </p>
+        <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5">
+          <div>
+            <label className="block text-[11px] text-[#64748B] mb-1">Month</label>
+            <input
+              type="month"
+              required
+              value={adjMonth}
+              onChange={(e) => setAdjMonth(e.target.value)}
+              className="w-full rounded-lg border border-[#CBD5E1] bg-white px-2.5 py-1.5"
+            />
+          </div>
+          <div>
+            <label className="block text-[11px] text-[#64748B] mb-1">Leave Type</label>
+            <select
+              value={adjType}
+              onChange={(e) => setAdjType(e.target.value as 'PAID' | 'UNPAID')}
+              className="w-full rounded-lg border border-[#CBD5E1] bg-white px-2.5 py-1.5"
+            >
+              <option value="PAID">Paid Leave</option>
+              <option value="UNPAID">Unpaid Leave</option>
+            </select>
+          </div>
+          <div>
+            <label className="block text-[11px] text-[#64748B] mb-1">Delta Days (+/-)</label>
+            <input
+              type="number"
+              step="0.5"
+              min="-31"
+              max="31"
+              required
+              value={adjDelta}
+              onChange={(e) => setAdjDelta(e.target.value)}
+              className="w-full rounded-lg border border-[#CBD5E1] bg-white px-2.5 py-1.5"
+            />
+          </div>
+          <div>
+            <label className="block text-[11px] text-[#64748B] mb-1">Audit Reason *</label>
+            <input
+              type="text"
+              required
+              minLength={3}
+              value={adjRemarks}
+              onChange={(e) => setAdjRemarks(e.target.value)}
+              placeholder="e.g. Comp-off credit"
+              className="w-full rounded-lg border border-[#CBD5E1] bg-white px-2.5 py-1.5"
+            />
+          </div>
+        </div>
+        <button
+          type="submit"
+          disabled={adjusting}
+          className="rounded-xl border border-[#CBD5E1] bg-[#F8FAFC] hover:bg-[#EFF6FF] px-3.5 py-2 font-semibold text-[#0F172A] disabled:opacity-50"
+        >
+          {adjusting ? 'Adjusting…' : 'Apply Balance Adjustment'}
+        </button>
       </form>
     </div>
   );
