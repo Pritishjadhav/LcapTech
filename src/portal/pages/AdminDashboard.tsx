@@ -145,6 +145,13 @@ export function AdminDashboard() {
     employeeCode: string;
   } | null>(null);
   const [deletingEmp, setDeletingEmp] = useState(false);
+  const [deleteMgrTarget, setDeleteMgrTarget] = useState<{
+    id: string;
+    fullName: string;
+    managerCode: string;
+    assignedCount: number;
+  } | null>(null);
+  const [deletingMgr, setDeletingMgr] = useState(false);
   const [empEditMode, setEmpEditMode] = useState(false);
   const [empEditForm, setEmpEditForm] = useState({
     fullName: '',
@@ -746,25 +753,8 @@ export function AdminDashboard() {
     setShowMgrPw(true);
   };
 
-  const handleOpenManagerDetail = async (id: string) => {
-    setBannerErr('');
-    try {
-      const res = await apiRequest<{ manager: any }>(`/api/admin/managers/${id}`);
-      setSelectedManagerDetail(res.manager);
-      setMgrDetailForm({
-        fullName: res.manager.fullName || '',
-        email: res.manager.email || '',
-        phoneNumber: res.manager.phoneNumber || '',
-        department: res.manager.department || '',
-        designation: res.manager.designation || '',
-      });
-      setMgrPwNew('');
-      setMgrPwConfirm('');
-      setShowMgrPw(false);
-      setAssignEmpToMgrId('');
-    } catch (err: any) {
-      setBannerErr(err.message || 'Unable to load manager profile.');
-    }
+  const handleOpenManagerDetail = (id: string) => {
+    navigate(`/admin/managers/${id}`);
   };
 
   const handleUpdateManagerProfile = async (e: React.FormEvent) => {
@@ -948,17 +938,22 @@ export function AdminDashboard() {
     }
   };
 
-  const handleDeleteManager = async (id: string) => {
-    if (!window.confirm('Archive/remove this manager account?')) return;
+  const handleDeleteManager = async () => {
+    if (!deleteMgrTarget) return;
     setBannerErr('');
+    setBannerMsg('');
+    setDeletingMgr(true);
     try {
-      const res = await apiRequest<{ message: string }>(`/api/admin/managers/${id}`, {
+      const res = await apiRequest<{ message: string }>(`/api/admin/managers/${deleteMgrTarget.id}`, {
         method: 'DELETE',
       });
       setBannerMsg(res.message);
+      setDeleteMgrTarget(null);
       await loadCore();
     } catch (err: any) {
       setBannerErr(err.message || 'Unable to remove manager.');
+    } finally {
+      setDeletingMgr(false);
     }
   };
 
@@ -1681,21 +1676,29 @@ export function AdminDashboard() {
                     <th className="py-3 px-4 font-semibold">Manager</th>
                     <th className="py-3 px-4 font-semibold">Department &amp; Role</th>
                     <th className="py-3 px-4 font-semibold">Assigned Team</th>
-                    <th className="py-3 px-4 font-semibold">Status</th>
+                    <th className="py-3 px-4 font-semibold">Account Status</th>
                     <th className="py-3 px-4 font-semibold text-right">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#F1F5F9]">
                   {managers.map((m) => (
-                    <tr key={m.id}>
+                    <tr key={m.id} className="hover:bg-[#F8FAFC]/80 transition-colors">
                       <td className="py-3 px-4">
-                        <p className="font-bold text-[#0F172A]">{m.fullName}</p>
-                        <p className="text-[11px] text-[#64748B]">
-                          {m.managerCode} · {m.email}
-                        </p>
+                        <button
+                          type="button"
+                          onClick={() => handleOpenManagerDetail(m.id)}
+                          className="text-left group"
+                        >
+                          <p className="font-bold text-[#0F172A] group-hover:text-[#1D4ED8] transition-colors">
+                            {m.fullName}
+                          </p>
+                          <p className="text-[11px] text-[#64748B]">
+                            {m.managerCode} · {m.email}
+                          </p>
+                        </button>
                       </td>
                       <td className="py-3 px-4">
-                        <p className="text-[#0F172A]">{m.designation}</p>
+                        <p className="font-medium text-[#0F172A]">{m.designation}</p>
                         <p className="text-[11px] text-[#64748B]">{m.department}</p>
                       </td>
                       <td className="py-3 px-4 font-semibold text-[#1D4ED8]">
@@ -1704,77 +1707,42 @@ export function AdminDashboard() {
                       <td className="py-3 px-4">
                         <StatusBadge status={m.accountStatus} />
                       </td>
-                      <td className="py-3 px-4 text-right whitespace-nowrap space-x-1.5">
-                        {m.accountStatus === 'ACTIVE' ? (
+                      <td className="py-3 px-4 text-right whitespace-nowrap">
+                        <div className="inline-flex items-center justify-end gap-2">
+                          <button
+                            type="button"
+                            onClick={() => handleOpenManagerDetail(m.id)}
+                            className="inline-flex items-center gap-1.5 rounded-xl bg-[#EFF6FF] hover:bg-[#DBEAFE]/80 border border-[#BFDBFE] px-3 py-1.5 text-xs font-semibold text-[#1D4ED8] transition-colors"
+                          >
+                            View Profile
+                          </button>
                           <button
                             type="button"
                             onClick={() =>
-                              handleQuickManagerAction(
-                                m.id,
-                                { accountStatus: 'INACTIVE' },
-                                'Manager deactivated.'
-                              )
+                              setDeleteMgrTarget({
+                                id: m.id,
+                                fullName: m.fullName,
+                                managerCode: m.managerCode,
+                                assignedCount: m.assignedEmployees?.length || 0,
+                              })
                             }
-                            className="rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1 font-semibold text-amber-800"
+                            className="inline-flex items-center justify-center rounded-xl border border-red-200 bg-white hover:bg-red-50 p-1.5 text-red-600 transition-colors"
+                            title="Remove Manager"
+                            aria-label={`Remove ${m.fullName}`}
                           >
-                            Deactivate
+                            <Trash2 className="w-3.5 h-3.5" />
                           </button>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              handleQuickManagerAction(
-                                m.id,
-                                { accountStatus: 'ACTIVE' },
-                                'Manager activated.'
-                              )
-                            }
-                            className="rounded-lg bg-emerald-600 px-2.5 py-1 font-semibold text-white"
-                          >
-                            Activate
-                          </button>
-                        )}
-                        <button
-                          type="button"
-                          onClick={() => handleOpenManagerDetail(m.id)}
-                          className="rounded-lg bg-[#EFF6FF] border border-[#BFDBFE] px-2.5 py-1 font-semibold text-[#1D4ED8]"
-                        >
-                          View Profile
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setEditingMgr({ ...m })}
-                          className="rounded-lg border border-[#E2E8F0] px-2.5 py-1 font-semibold text-[#0F172A]"
-                        >
-                          Edit
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setTransferSourceMgr(m)}
-                          className="rounded-lg border border-[#E2E8F0] px-2.5 py-1 font-semibold text-[#1D4ED8]"
-                        >
-                          Transfer Team
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setResetCredTarget({ kind: 'managers', id: m.id, name: m.fullName })
-                          }
-                          className="rounded-lg border border-[#E2E8F0] px-2.5 py-1 font-semibold text-[#475569]"
-                        >
-                          Reset PW
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteManager(m.id)}
-                          className="rounded-lg border border-red-200 px-2 py-1 text-red-600"
-                          title="Remove Manager"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
+                        </div>
                       </td>
                     </tr>
                   ))}
+                  {managers.length === 0 && (
+                    <tr>
+                      <td colSpan={5} className="py-10 text-center text-xs text-[#64748B]">
+                        No managers registered yet. Click &ldquo;Add Manager&rdquo; to create one.
+                      </td>
+                    </tr>
+                  )}
                 </tbody>
               </table>
             </div>
@@ -2839,6 +2807,92 @@ export function AdminDashboard() {
                   {deletingEmp && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
                   <span>{deletingEmp ? 'Processing…' : 'Confirm Removal'}</span>
                 </button>
+              </div>
+            </motion.div>
+          </div>
+        )}
+
+        {deleteMgrTarget && (
+          <div className="fixed inset-0 z-[60] flex items-center justify-center p-4">
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={() => !deletingMgr && setDeleteMgrTarget(null)}
+              className="fixed inset-0 bg-[#0F172A]/40 backdrop-blur-[2px]"
+            />
+            <motion.div
+              initial={{ opacity: 0, scale: 0.96, y: 6 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.96, y: 6 }}
+              transition={{ duration: 0.18 }}
+              className="relative z-10 w-full max-w-md rounded-2xl border border-[#E2E8F0] bg-white p-6 shadow-2xl space-y-4 text-xs"
+            >
+              <div className="flex items-start gap-3">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-red-50 border border-red-200 text-red-600">
+                  <Trash2 className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="font-heading text-base font-bold text-[#0F172A]">
+                    Confirm Manager Removal
+                  </h3>
+                  <p className="mt-1 text-xs text-[#64748B]">
+                    Are you sure you want to archive{' '}
+                    <strong className="text-[#0F172A]">{deleteMgrTarget.fullName}</strong> (
+                    <span className="font-mono font-semibold text-[#1D4ED8]">
+                      {deleteMgrTarget.managerCode}
+                    </span>
+                    )?
+                  </p>
+                </div>
+              </div>
+
+              {deleteMgrTarget.assignedCount > 0 ? (
+                <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-[11px] text-amber-900">
+                  <strong>Action Protected:</strong> This manager currently has{' '}
+                  <strong>{deleteMgrTarget.assignedCount}</strong> assigned employee(s). Please open
+                  their Manager Workspace and transfer all assigned employees to another active manager
+                  before archiving.
+                </div>
+              ) : (
+                <div className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-3 text-[11px] text-[#475569]">
+                  The manager account will be safely archived (soft-deleted) while permanently
+                  preserving all historical work log approvals and audit logs.
+                </div>
+              )}
+
+              <div className="flex items-center justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  disabled={deletingMgr}
+                  onClick={() => setDeleteMgrTarget(null)}
+                  className="rounded-xl border border-[#E2E8F0] bg-white hover:bg-[#F8FAFC] px-4 py-2 text-xs font-semibold text-[#0F172A]"
+                >
+                  Cancel
+                </button>
+                {deleteMgrTarget.assignedCount > 0 ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const id = deleteMgrTarget.id;
+                      setDeleteMgrTarget(null);
+                      navigate(`/admin/managers/${id}?section=team_management`);
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-[#1D4ED8] hover:bg-[#1E40AF] px-4 py-2 text-xs font-semibold text-white"
+                  >
+                    Open Team Management
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={deletingMgr}
+                    onClick={handleDeleteManager}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-red-600 hover:bg-red-700 px-4 py-2 text-xs font-semibold text-white disabled:opacity-60"
+                  >
+                    {deletingMgr && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                    <span>{deletingMgr ? 'Archiving…' : 'Confirm Archive'}</span>
+                  </button>
+                )}
               </div>
             </motion.div>
           </div>

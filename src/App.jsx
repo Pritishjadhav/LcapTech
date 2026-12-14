@@ -49,6 +49,11 @@ const AdminEmployeeWorkspace = lazy(() =>
     default: m.AdminEmployeeWorkspace,
   }))
 );
+const AdminManagerWorkspace = lazy(() =>
+  import('./portal/pages/AdminManagerWorkspace').then((m) => ({
+    default: m.AdminManagerWorkspace,
+  }))
+);
 
 function PublicWebsite() {
   return (
@@ -177,6 +182,19 @@ export function App() {
               >
                 <RoleBasedRoute allowedRoles={['ADMIN']}>
                   <AdminEmployeeWorkspace />
+                </RoleBasedRoute>
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/admin/managers/:managerId"
+            element={
+              <ProtectedRoute
+                fallbackLogin="/admin/login"
+                forcePasswordGate={ForceChangePasswordGate}
+              >
+                <RoleBasedRoute allowedRoles={['ADMIN']}>
+                  <AdminManagerWorkspace />
                 </RoleBasedRoute>
               </ProtectedRoute>
             }

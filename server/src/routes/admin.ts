@@ -1740,8 +1740,11 @@ router.get('/managers/:id', async (req, res, next) => {
             id: true,
             email: true,
             accountStatus: true,
+            mustChangePassword: true,
             failedLoginAttempts: true,
             lockedUntil: true,
+            createdAt: true,
+            updatedAt: true,
           },
         },
         assignedEmployees: {
@@ -1752,6 +1755,7 @@ router.get('/managers/:id', async (req, res, next) => {
             fullName: true,
             designation: true,
             department: true,
+            dateOfJoining: true,
             user: { select: { email: true, accountStatus: true } },
           },
           orderBy: { fullName: 'asc' },
@@ -1759,10 +1763,10 @@ router.get('/managers/:id', async (req, res, next) => {
         workLogs: {
           where: { approvalStatus: { not: WorkLogApprovalStatus.DRAFT } },
           include: {
-            employee: { select: { employeeCode: true, fullName: true } },
+            employee: { select: { id: true, employeeCode: true, fullName: true } },
           },
           orderBy: { updatedAt: 'desc' },
-          take: 40,
+          take: 100,
         },
       },
     });
@@ -1770,6 +1774,47 @@ router.get('/managers/:id', async (req, res, next) => {
       res.status(404).json({ error: 'Manager not found.' });
       return;
     }
+
+    const [pendingApprovalCount, approvedCount, rejectedCount, auditLogs] = await Promise.all([
+      prisma.workLog.count({
+        where: {
+          reportingManagerId: mgr.id,
+          approvalStatus: WorkLogApprovalStatus.PENDING_MANAGER_APPROVAL,
+        },
+      }),
+      prisma.workLog.count({
+        where: {
+          reportingManagerId: mgr.id,
+          approvalStatus: {
+            in: [
+              WorkLogApprovalStatus.MANAGER_APPROVED,
+              WorkLogApprovalStatus.ADMIN_APPROVED,
+              WorkLogApprovalStatus.ADMIN_REJECTED,
+            ],
+          },
+        },
+      }),
+      prisma.workLog.count({
+        where: {
+          reportingManagerId: mgr.id,
+          approvalStatus: WorkLogApprovalStatus.MANAGER_REJECTED,
+        },
+      }),
+      prisma.auditLog.findMany({
+        where: {
+          OR: [
+            { entityType: 'MANAGER_PROFILE', entityId: mgr.id },
+            { entityType: 'USER', entityId: mgr.userId },
+            { performedBy: mgr.userId },
+          ],
+        },
+        include: {
+          actor: { select: { email: true, role: true } },
+        },
+        orderBy: { createdAt: 'desc' },
+        take: 30,
+      }),
+    ]);
 
     res.json({
       manager: {
@@ -1779,6 +1824,7 @@ router.get('/managers/:id', async (req, res, next) => {
         fullName: mgr.fullName,
         email: mgr.user.email,
         accountStatus: mgr.user.accountStatus,
+        mustChangePassword: mgr.user.mustChangePassword,
         failedLoginAttempts: mgr.user.failedLoginAttempts,
         lockedUntil: mgr.user.lockedUntil,
         isLocked: Boolean(mgr.user.lockedUntil && mgr.user.lockedUntil > new Date()),
@@ -1786,12 +1832,24 @@ router.get('/managers/:id', async (req, res, next) => {
         department: mgr.department,
         designation: mgr.designation,
         dateOfJoining: formatDateISO(mgr.dateOfJoining),
+        createdAt: mgr.user.createdAt,
+        updatedAt: mgr.user.updatedAt,
+        stats: {
+          totalAssigned: mgr.assignedEmployees.length,
+          activeAssigned: mgr.assignedEmployees.filter(
+            (e) => e.user.accountStatus === AccountStatus.ACTIVE
+          ).length,
+          pendingApprovalCount,
+          approvedCount,
+          rejectedCount,
+        },
         assignedEmployees: mgr.assignedEmployees.map((e) => ({
           id: e.id,
           employeeCode: e.employeeCode,
           fullName: e.fullName,
           designation: e.designation,
           department: e.department,
+          dateOfJoining: e.dateOfJoining ? formatDateISO(e.dateOfJoining) : null,
           email: e.user.email,
           accountStatus: e.user.accountStatus,
         })),
@@ -1799,12 +1857,26 @@ router.get('/managers/:id', async (req, res, next) => {
           id: w.id,
           workDate: formatDateISO(w.workDate),
           hoursWorked: Number(w.hoursWorked).toFixed(2),
+          employeeId: w.employee.id,
           employeeCode: w.employee.employeeCode,
           employeeName: w.employee.fullName,
+          projectName: w.projectName || '',
+          workDescription: w.workDescription || '',
           approvalStatus: w.approvalStatus,
           managerRemarks: w.managerRemarks || w.rejectionReason || '',
+          submittedAt: w.submittedAt,
           managerApprovedAt: w.managerApprovedAt,
           updatedAt: w.updatedAt,
+        })),
+        auditLogs: auditLogs.map((log) => ({
+          id: log.id,
+          action: log.action,
+          entityType: log.entityType,
+          actorEmail: log.actor?.email || 'System',
+          actorRole: log.actor?.role || 'SYSTEM',
+          ipAddress: log.ipAddress,
+          createdAt: log.createdAt,
+          newValue: log.redactedNewValue,
         })),
       },
     });
@@ -1829,9 +1901,19 @@ router.put('/managers/:id', async (req, res, next) => {
       return;
     }
 
-    const { fullName, email, phoneNumber, department, designation, accountStatus } = req.body;
+    const { fullName, email, phoneNumber, department, designation, dateOfJoining, accountStatus } =
+      req.body;
     const normalizedEmail =
       email !== undefined ? String(email).trim().toLowerCase() : undefined;
+    let parsedJoiningDate: Date | undefined;
+    if (dateOfJoining !== undefined && String(dateOfJoining).trim()) {
+      const candidate = new Date(String(dateOfJoining).trim());
+      if (Number.isNaN(candidate.getTime())) {
+        res.status(400).json({ error: 'Please provide a valid date of joining.' });
+        return;
+      }
+      parsedJoiningDate = candidate;
+    }
 
     if (normalizedEmail && normalizedEmail !== mgr.user.email) {
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
@@ -1890,6 +1972,7 @@ router.put('/managers/:id', async (req, res, next) => {
           ...(phoneNumber ? { phoneNumber: String(phoneNumber).trim() } : {}),
           ...(department ? { department: String(department).trim() } : {}),
           ...(designation ? { designation: String(designation).trim() } : {}),
+          ...(parsedJoiningDate ? { dateOfJoining: parsedJoiningDate } : {}),
         },
       });
       await recordAuditLog({
@@ -1902,6 +1985,7 @@ router.put('/managers/:id', async (req, res, next) => {
           ...(normalizedEmail ? { email: normalizedEmail } : {}),
           department,
           designation,
+          ...(parsedJoiningDate ? { dateOfJoining: formatDateISO(parsedJoiningDate) } : {}),
           accountStatus,
         },
         ipAddress: req.ip,
