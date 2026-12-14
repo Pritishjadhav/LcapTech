@@ -2223,6 +2223,8 @@ describe('LCAPTECH Employee Management & Payroll System (E2E API + DB)', () => {
     expect(admPdf.headers['content-disposition']).toContain('LCAPTECH_Salary_Slip_');
     expect(admPdf.headers['content-disposition']).toContain('_December_2026.pdf');
     expect((admPdf.body as Buffer).subarray(0, 5).toString('utf8')).toBe('%PDF-');
+    const admPdfPages = ((admPdf.body as Buffer).toString('latin1').match(/\/Type\s*\/Page\b/g) || []).length;
+    expect(admPdfPages).toBe(1);
 
     const empList = await request(app)
       .get('/api/employee/salary-slips?month=12&year=2026')
