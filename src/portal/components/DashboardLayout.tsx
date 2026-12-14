@@ -149,7 +149,7 @@ export function DashboardLayout({
 
         <nav
           aria-label="Portal navigation"
-          className="p-2.5 sm:p-3 space-y-1 overflow-y-auto overscroll-contain flex-1"
+          className="px-2.5 py-2 sm:px-3 sm:py-2.5 space-y-0.5 overflow-y-auto overscroll-contain flex-1"
         >
           {visibleNavItems.map((item) => {
             const Icon = item.icon;
@@ -159,15 +159,15 @@ export function DashboardLayout({
                 key={item.id}
                 type="button"
                 onClick={() => handleNavClick(item.id)}
-                className={`relative flex w-full items-center justify-between gap-2.5 rounded-xl px-3 py-2.5 text-[13.5px] sm:text-sm font-medium transition-all duration-200 ${
+                className={`relative flex w-full items-center justify-between gap-2.5 rounded-xl px-2.5 py-2 sm:py-1.5 min-h-[38px] sm:min-h-[36px] text-[13px] sm:text-[13.5px] font-medium transition-all duration-200 ${
                   isActive
                     ? 'bg-[#EFF6FF] text-[#1D4ED8] font-semibold border border-[#BFDBFE]/80 shadow-[0_1px_2px_rgba(29,78,216,0.06)]'
                     : 'text-[#475569] border border-transparent hover:bg-[#F8FAFC] hover:text-[#0F172A]'
                 }`}
               >
-                <span className="flex items-center gap-2.5 sm:gap-3 min-w-0">
+                <span className="flex items-center gap-2.5 sm:gap-2.5 min-w-0">
                   <span
-                    className={`inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition-colors ${
+                    className={`inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-lg transition-colors duration-200 ${
                       isActive ? 'bg-[#DBEAFE]/70 text-[#1D4ED8]' : 'text-[#64748B]'
                     }`}
                   >
