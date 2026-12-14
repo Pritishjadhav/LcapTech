@@ -328,58 +328,59 @@ export function EcosystemShowcase({ platforms, visible, sectionActive }) {
       {/* Mobile Clean Connected Flow (< 640px) */}
       <div className="sm:hidden relative z-10 rounded-2xl bg-[#FFFFFF] border border-[#E2E8F0] p-4 shadow-[0_6px_24px_-12px_rgba(15,23,42,0.08)]">
         <div className="flex flex-col items-center">
-          <div className="relative z-10 rounded-2xl bg-gradient-to-b from-[#F8FAFC] to-[#EFF6FF] border border-[#DBEAFE] px-4 py-2.5">
+          <div className="relative z-10 rounded-2xl bg-gradient-to-b from-[#F8FAFC] to-[#EFF6FF] border border-[#DBEAFE] px-5 py-2.5 shadow-2xs">
             <CentralBrandHub visible={true} shouldReduceMotion={shouldReduceMotion} />
           </div>
 
-          {/* Animated twin-branch SVG flow connector */}
+          {/* Symmetrical animated twin-branch SVG flow connector */}
           <svg
             width="280"
-            height="34"
-            viewBox="0 0 280 34"
+            height="32"
+            viewBox="0 0 280 32"
             fill="none"
             aria-hidden="true"
-            className="w-full max-w-[280px] h-[34px] overflow-visible"
+            className="w-full max-w-[280px] h-[32px] overflow-visible"
           >
             <defs>
-              <linearGradient id="eco-mobile-signal" x1="70" y1="0" x2="210" y2="34" gradientUnits="userSpaceOnUse">
+              <linearGradient id="eco-mobile-signal" x1="70" y1="0" x2="210" y2="32" gradientUnits="userSpaceOnUse">
                 <stop stopColor="#1D4ED8" />
                 <stop offset="0.5" stopColor="#06B6D4" />
                 <stop offset="1" stopColor="#1D4ED8" />
               </linearGradient>
             </defs>
             <path
-              d="M 140 0 C 140 16, 70 12, 70 34"
+              d="M 140 0 C 140 15, 70 11, 70 32"
               stroke="#BFDBFE"
               strokeWidth="1.6"
               strokeLinecap="round"
             />
             <path
-              d="M 140 0 C 140 16, 210 12, 210 34"
+              d="M 140 0 C 140 15, 210 11, 210 32"
               stroke="#BFDBFE"
               strokeWidth="1.6"
               strokeLinecap="round"
             />
+            <line x1="140" y1="0" x2="140" y2="32" stroke="#DBEAFE" strokeWidth="1.4" strokeDasharray="3 3" />
             {isLooping && (
               <>
                 <motion.path
-                  d="M 140 0 C 140 16, 70 12, 70 34"
+                  d="M 140 0 C 140 15, 70 11, 70 32"
                   stroke="url(#eco-mobile-signal)"
                   strokeWidth="2.4"
                   strokeLinecap="round"
                   strokeDasharray="18 80"
-                  initial={{ strokeDashoffset: 18, opacity: 0.2 }}
-                  animate={{ strokeDashoffset: [18, -68], opacity: [0.3, 1, 0.3] }}
+                  initial={{ strokeDashoffset: 18, opacity: 0.25 }}
+                  animate={{ strokeDashoffset: [18, -68], opacity: [0.35, 1, 0.35] }}
                   transition={{ duration: 2.2, repeat: Infinity, ease: 'easeInOut' }}
                 />
                 <motion.path
-                  d="M 140 0 C 140 16, 210 12, 210 34"
+                  d="M 140 0 C 140 15, 210 11, 210 32"
                   stroke="url(#eco-mobile-signal)"
                   strokeWidth="2.4"
                   strokeLinecap="round"
                   strokeDasharray="18 80"
-                  initial={{ strokeDashoffset: 18, opacity: 0.2 }}
-                  animate={{ strokeDashoffset: [18, -68], opacity: [0.3, 1, 0.3] }}
+                  initial={{ strokeDashoffset: 18, opacity: 0.25 }}
+                  animate={{ strokeDashoffset: [18, -68], opacity: [0.35, 1, 0.35] }}
                   transition={{ duration: 2.2, delay: 1.1, repeat: Infinity, ease: 'easeInOut' }}
                 />
               </>
@@ -388,59 +389,62 @@ export function EcosystemShowcase({ platforms, visible, sectionActive }) {
           </svg>
         </div>
 
-        <div className="relative z-10 grid grid-cols-2 gap-2.5">
-          {platforms.map((platform, idx) => {
-            const LogoMark = PLATFORM_LOGO_MAP[platform.id];
-            const isSelected = activeId === platform.id;
-            const cfg = DESKTOP_LAYOUT[platform.id];
+        {/* Symmetrical 2-column tree with central animated spine */}
+        <div className="relative">
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute left-1/2 top-0 bottom-3 -translate-x-1/2 w-[2px] bg-gradient-to-b from-[#BFDBFE] via-[#DBEAFE] to-transparent z-0"
+          />
 
-            return (
-              <button
-                key={`m-${platform.id}`}
-                type="button"
-                onClick={() => setSelectedId(platform.id)}
-                aria-pressed={isSelected}
-                className={[
-                  'relative flex items-center gap-2.5 px-3 py-2.5 rounded-xl min-h-[58px] text-left transition-all duration-200',
-                  'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1D4ED8]',
-                  isSelected
-                    ? 'bg-[#EFF6FF] border border-[#1D4ED8] shadow-[0_4px_14px_-6px_rgba(29,78,216,0.28)]'
-                    : 'bg-[#FFFFFF] border border-[#E2E8F0] hover:border-[#93C5FD]',
-                ].join(' ')}
-              >
-                {isLooping && cfg && (
-                  <motion.span
-                    aria-hidden="true"
-                    className="pointer-events-none absolute inset-0 rounded-xl border border-[#06B6D4]/50"
-                    initial={{ opacity: 0 }}
-                    animate={{ opacity: [0, 0, 0.85, 0.5, 0, 0] }}
-                    transition={{
-                      duration: CYCLE_DURATION,
-                      times: cfg.illuminateWindow,
-                      repeat: Infinity,
-                      ease: ECO_EASE,
-                    }}
-                  />
-                )}
-                <div className="relative flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#F8FAFC] border border-[#E2E8F0]">
-                  {LogoMark && <LogoMark className="w-6 h-6 shrink-0" />}
-                </div>
-                <div className="min-w-0 flex-1">
+          <div className="relative z-10 grid grid-cols-2 gap-3">
+            {platforms.map((platform) => {
+              const LogoMark = PLATFORM_LOGO_MAP[platform.id];
+              const isSelected = activeId === platform.id;
+              const cfg = DESKTOP_LAYOUT[platform.id];
+
+              return (
+                <button
+                  key={`m-${platform.id}`}
+                  type="button"
+                  onClick={() => setSelectedId(platform.id)}
+                  aria-pressed={isSelected}
+                  className={[
+                    'relative flex flex-col items-center justify-center gap-2 px-2.5 py-3 rounded-xl min-h-[96px] text-center transition-all duration-200 opacity-100',
+                    'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1D4ED8]',
+                    isSelected
+                      ? 'bg-[#EFF6FF] border border-[#1D4ED8] shadow-[0_6px_16px_-8px_rgba(29,78,216,0.28)]'
+                      : 'bg-[#FFFFFF] border border-[#E2E8F0] hover:border-[#93C5FD]',
+                  ].join(' ')}
+                >
+                  {isLooping && cfg && (
+                    <motion.span
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-0 rounded-xl border-2 border-[#06B6D4]/45"
+                      initial={{ opacity: 0 }}
+                      animate={{ opacity: [0, 0, 0.85, 0.45, 0, 0] }}
+                      transition={{
+                        duration: CYCLE_DURATION,
+                        times: cfg.illuminateWindow,
+                        repeat: Infinity,
+                        ease: ECO_EASE,
+                      }}
+                    />
+                  )}
+                  <div className="relative flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#F8FAFC] border border-[#E2E8F0]">
+                    {LogoMark && <LogoMark className="w-7 h-7 shrink-0" />}
+                  </div>
                   <span
                     className={[
-                      'block text-[12px] font-semibold leading-snug truncate',
+                      'text-[12px] font-semibold leading-snug break-words',
                       isSelected ? 'text-[#1D4ED8]' : 'text-[#0F172A]',
                     ].join(' ')}
                   >
-                    {platform.shortName}
+                    {platform.name}
                   </span>
-                  <span className="block text-[10px] text-[#64748B] font-medium">
-                    {idx % 2 === 0 ? 'Core Node' : 'Connected'}
-                  </span>
-                </div>
-              </button>
-            );
-          })}
+                </button>
+              );
+            })}
+          </div>
         </div>
       </div>
 
