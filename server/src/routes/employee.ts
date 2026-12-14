@@ -951,12 +951,6 @@ router.post(
       }
 
       const parsedDate = parseDateISO(workDate);
-      if (profile.dateOfJoining && parsedDate < profile.dateOfJoining) {
-        res.status(400).json({
-          error: `Work date cannot be earlier than your joining date (${formatDateISO(profile.dateOfJoining)}).`,
-        });
-        return;
-      }
 
       const existing = await prisma.workLog.findUnique({
         where: { employeeId_workDate: { employeeId: profile.id, workDate: parsedDate } },
@@ -1122,28 +1116,20 @@ router.put(
         return;
       }
 
-      const existing = await prisma.workLog.findUnique({ where: { id: String(req.params.id) } });
+      const existing = await prisma.workLog.findUnique({
+        where: { id: String(req.params.id) },
+        include: { payrollItem: true },
+      });
       if (!existing || existing.employeeId !== profile.id) {
         res.status(404).json({ error: 'Work log not found.' });
         return;
       }
 
-      if (existing.paymentStatus !== WorkLogPaymentStatus.UNPAID) {
-        res.status(409).json({ error: 'Paid or settled work logs are locked and cannot be edited.' });
-        return;
-      }
-
-      const lockedApprovalStatuses: WorkLogApprovalStatus[] = [
-        WorkLogApprovalStatus.MANAGER_APPROVED,
-        WorkLogApprovalStatus.PENDING_ADMIN_APPROVAL,
-        WorkLogApprovalStatus.ADMIN_APPROVED,
-      ];
-      if (lockedApprovalStatuses.includes(existing.approvalStatus)) {
-        res.status(409).json({
-          error: 'Approved work logs cannot be directly edited. Submit a correction request instead.',
-        });
-        return;
-      }
+      const wasPaid = existing.paymentStatus !== WorkLogPaymentStatus.UNPAID;
+      const wasApproved =
+        existing.approvalStatus === WorkLogApprovalStatus.MANAGER_APPROVED ||
+        existing.approvalStatus === WorkLogApprovalStatus.PENDING_ADMIN_APPROVAL ||
+        existing.approvalStatus === WorkLogApprovalStatus.ADMIN_APPROVED;
 
       const action = req.body?.action === 'SUBMIT' ? 'SUBMIT' : req.body?.action === 'DRAFT' ? 'DRAFT' : undefined;
       const wasPending = existing.approvalStatus === WorkLogApprovalStatus.PENDING_MANAGER_APPROVAL;
@@ -1153,23 +1139,20 @@ router.put(
         existing.approvalStatus === WorkLogApprovalStatus.RETURNED_FOR_CORRECTION;
 
       let nextStatus = existing.approvalStatus;
-      if (action === 'SUBMIT') {
+      if (action === 'SUBMIT' || wasApproved || wasPaid) {
         if (!profile.reportingManagerId) {
           res.status(400).json({ error: 'Reporting manager must be assigned before submitting.' });
           return;
         }
-        nextStatus = WorkLogApprovalStatus.PENDING_MANAGER_APPROVAL;
+        nextStatus =
+          action === 'DRAFT' && !wasPaid
+            ? WorkLogApprovalStatus.DRAFT
+            : WorkLogApprovalStatus.PENDING_MANAGER_APPROVAL;
       } else if (action === 'DRAFT' || wasReturnedOrRejected) {
         nextStatus = WorkLogApprovalStatus.DRAFT;
       }
 
       const newParsedDate = parseDateISO(workDate);
-      if (profile.dateOfJoining && newParsedDate < profile.dateOfJoining) {
-        res.status(400).json({
-          error: `Work date cannot be earlier than your joining date (${formatDateISO(profile.dateOfJoining)}).`,
-        });
-        return;
-      }
 
       if (formatDateISO(existing.workDate) !== workDate) {
         const collision = await prisma.workLog.findUnique({
@@ -1198,7 +1181,22 @@ router.put(
               ? { attachmentPath: req.file.path, attachmentName: req.file.originalname }
               : {}),
             approvalStatus: nextStatus,
-            rejectionReason: action === 'SUBMIT' ? null : existing.rejectionReason,
+            rejectionReason:
+              nextStatus === WorkLogApprovalStatus.PENDING_MANAGER_APPROVAL
+                ? null
+                : existing.rejectionReason,
+            ...(wasApproved || wasPaid
+              ? {
+                  managerApprovedAt: null,
+                  managerApprovedBy: null,
+                  managerRemarks: null,
+                  adminApprovedAt: null,
+                  adminApprovedBy: null,
+                  adminRemarks: null,
+                  approvedAt: null,
+                  approvedBy: null,
+                }
+              : {}),
             submittedAt:
               nextStatus === WorkLogApprovalStatus.PENDING_MANAGER_APPROVAL
                 ? new Date()
@@ -1206,13 +1204,22 @@ router.put(
           },
         });
 
-        const historyAction = wasPending
-          ? 'EDITED_PENDING_RESET_APPROVAL'
-          : wasReturnedOrRejected && action === 'SUBMIT'
-            ? 'RESUBMITTED_AFTER_REVIEW'
-            : action === 'SUBMIT'
-              ? 'SUBMITTED'
-              : 'UPDATED_DRAFT';
+        // If an unpaid draft payroll item existed for this re-opened log, remove only the unpaid item
+        if (!wasPaid && wasApproved && existing.payrollItem) {
+          await tx.payrollItem.delete({ where: { id: existing.payrollItem.id } });
+        }
+
+        const historyAction = wasPaid
+          ? 'EDITED_PAID_LOG_FOR_ADJUSTMENT'
+          : wasApproved
+            ? 'EDITED_APPROVED_RESET_APPROVAL'
+            : wasPending
+              ? 'EDITED_PENDING_RESET_APPROVAL'
+              : wasReturnedOrRejected && action === 'SUBMIT'
+                ? 'RESUBMITTED_AFTER_REVIEW'
+                : action === 'SUBMIT'
+                  ? 'SUBMITTED'
+                  : 'UPDATED_DRAFT';
 
         await tx.workLogHistory.create({
           data: {
@@ -1237,18 +1244,47 @@ router.put(
         });
 
         if (
-          (wasPending || nextStatus === WorkLogApprovalStatus.PENDING_MANAGER_APPROVAL) &&
+          (wasPending || wasApproved || wasPaid || nextStatus === WorkLogApprovalStatus.PENDING_MANAGER_APPROVAL) &&
           profile.reportingManager?.user
         ) {
           await createNotification({
             userId: profile.reportingManager.user.id,
-            notificationType: wasReturnedOrRejected ? 'WORK_LOG_RESUBMITTED' : 'WORK_LOG_SUBMITTED',
-            title: wasReturnedOrRejected ? 'Work Log Resubmitted' : 'Updated Work Log Needs Review',
-            message: `${profile.fullName} updated work log for ${workDate} (${computedHours.toFixed(2)} hrs).`,
+            notificationType: wasApproved || wasPaid
+              ? 'WORK_LOG_EDITED_REAPPROVAL'
+              : wasReturnedOrRejected
+                ? 'WORK_LOG_RESUBMITTED'
+                : 'WORK_LOG_SUBMITTED',
+            title:
+              wasApproved || wasPaid
+                ? 'Approved Work Log Modified — Re-Approval Needed'
+                : wasReturnedOrRejected
+                  ? 'Work Log Resubmitted'
+                  : 'Updated Work Log Needs Review',
+            message: `${profile.fullName} updated work log for ${workDate} (${computedHours.toFixed(2)} hrs${wasPaid ? ' · settled payment adjustment review' : ''}).`,
             relatedRecordId: log.id,
             linkPath: '/manager/dashboard?tab=pending',
             tx,
           });
+        }
+
+        if (wasApproved || wasPaid) {
+          const admins = await tx.user.findMany({
+            where: { role: Role.ADMIN, accountStatus: AccountStatus.ACTIVE, deletedAt: null },
+            select: { id: true },
+          });
+          for (const adm of admins) {
+            await createNotification({
+              userId: adm.id,
+              notificationType: 'WORK_LOG_EDITED_REAPPROVAL',
+              title: wasPaid
+                ? 'Paid Work Log Edited for Adjustment'
+                : 'Approved Work Log Modified',
+              message: `${profile.fullName} edited ${wasPaid ? 'paid' : 'approved'} work log for ${workDate} (${Number(existing.hoursWorked).toFixed(2)}h → ${computedHours.toFixed(2)}h). Reset to Manager & Admin approval.`,
+              relatedRecordId: log.id,
+              linkPath: '/admin/dashboard?tab=worklogs',
+              tx,
+            });
+          }
         }
 
         return log;

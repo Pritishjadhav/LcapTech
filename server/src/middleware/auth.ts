@@ -43,7 +43,7 @@ export const authRateLimiter = rateLimit({
 
 export const apiRateLimiter = rateLimit({
   windowMs: 60 * 1000,
-  max: 240,
+  max: process.env.NODE_ENV === 'test' ? 1000 : 240,
   standardHeaders: true,
   legacyHeaders: false,
   message: { error: 'Rate limit exceeded. Please slow down.' },

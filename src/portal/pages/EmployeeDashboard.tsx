@@ -500,12 +500,6 @@ export function EmployeeDashboard() {
       setLogErr('Future dates are not allowed (Asia/Kolkata time).');
       return;
     }
-    if (profileData?.dateOfJoining && logDate < profileData.dateOfJoining) {
-      setLogErr(
-        `Work date cannot be earlier than your joining date (${profileData.dateOfJoining}).`
-      );
-      return;
-    }
     if (!logHours.trim() || !Number.isFinite(hrs) || hrs < 0.25 || hrs > 24) {
       setLogErr('Total Working Hours must be between 0.25 and 24 hours.');
       return;
@@ -604,36 +598,18 @@ export function EmployeeDashboard() {
       setLogErr('Future dates cannot be selected (Asia/Kolkata time).');
       return;
     }
-    if (profileData?.dateOfJoining && dateISO < profileData.dateOfJoining) {
-      setLogErr(`Dates before your joining date (${profileData.dateOfJoining}) are not eligible.`);
-      return;
-    }
     setCalendarMonth(dateISO.slice(0, 7));
 
     const existing =
       calendarLogs.find((l) => l.workDate === dateISO) ||
       workLogs.find((l) => l.workDate === dateISO);
     if (existing) {
-      const isLocked =
-        existing.approvalStatus === 'MANAGER_APPROVED' ||
-        existing.approvalStatus === 'PENDING_ADMIN_APPROVAL' ||
-        existing.approvalStatus === 'ADMIN_APPROVED' ||
-        existing.paymentStatus !== 'UNPAID';
-      if (!isLocked) {
-        setEditingLogId(existing.id);
-        setLogDate(existing.workDate);
-        setLogHours(String(Number(existing.hoursWorked)));
-        setLogProject(existing.projectName || '');
-        setLogDescription(existing.workDescription);
-        setLogRemarks(existing.remarks || '');
-        return;
-      }
-      setEditingLogId(null);
-      setLogDate(dateISO);
-      setLogHours('');
-      setLogProject('');
-      setLogDescription('');
-      setLogRemarks('');
+      setEditingLogId(existing.id);
+      setLogDate(existing.workDate);
+      setLogHours(String(Number(existing.hoursWorked)));
+      setLogProject(existing.projectName || '');
+      setLogDescription(existing.workDescription);
+      setLogRemarks(existing.remarks || '');
       return;
     }
     setEditingLogId(null);
@@ -1742,41 +1718,35 @@ export function EmployeeDashboard() {
               const selectedExisting =
                 calendarLogs.find((l) => l.workDate === logDate) ||
                 workLogs.find((l) => l.workDate === logDate);
-              const isSelectedLocked =
+              const isSelectedApprovedOrPaid =
                 selectedExisting &&
                 (selectedExisting.approvalStatus === 'MANAGER_APPROVED' ||
                   selectedExisting.approvalStatus === 'PENDING_ADMIN_APPROVAL' ||
                   selectedExisting.approvalStatus === 'ADMIN_APPROVED' ||
                   selectedExisting.paymentStatus !== 'UNPAID');
-              if (!isSelectedLocked || !selectedExisting) return null;
+              if (!isSelectedApprovedOrPaid || !selectedExisting) return null;
               return (
                 <div className="mb-4 rounded-xl border border-[#BFDBFE] bg-[#EFF6FF]/70 p-4 text-xs space-y-2">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="font-bold text-[#0F172A]">
-                      Work Log for {selectedExisting.workDate} — {Number(selectedExisting.hoursWorked)}h
+                      Existing Work Log for {selectedExisting.workDate} —{' '}
+                      {Number(selectedExisting.hoursWorked)}h
                     </span>
                     <StatusBadge status={selectedExisting.approvalStatus} />
                   </div>
-                  {selectedExisting.projectName ? (
-                    <p className="text-[#334155]">
-                      <span className="font-semibold">Project:</span> {selectedExisting.projectName}
-                    </p>
-                  ) : null}
-                  <p className="text-[#475569]">{selectedExisting.workDescription}</p>
-                  {selectedExisting.approvalStatus === 'ADMIN_APPROVED' ? (
-                    <div className="pt-1 flex items-center justify-between gap-2">
-                      <span className="text-[11px] text-[#64748B]">
-                        Approved work logs are locked to protect finalized payroll.
-                      </span>
+                  <p className="text-[11px] text-[#1E40AF]">
+                    {selectedExisting.paymentStatus !== 'UNPAID'
+                      ? 'Editing a paid work log submits the updated hours for Manager & Admin re-approval and payroll adjustment without altering historical payment records.'
+                      : 'Editing an approved work log resets its approval status and resubmits it to your Manager and Admin.'}
+                  </p>
+                  {editingLogId !== selectedExisting.id ? (
+                    <div className="pt-1 flex justify-end">
                       <button
                         type="button"
-                        onClick={() => {
-                          setCorrectionModalLog(selectedExisting as any);
-                          setCorrectionReason('');
-                        }}
-                        className="rounded-lg border border-[#CBD5E1] bg-white px-3 py-1.5 text-[11.5px] font-semibold text-[#1D4ED8] hover:bg-[#F8FAFC]"
+                        onClick={() => startEditLog(selectedExisting as any)}
+                        className="rounded-lg bg-[#1D4ED8] px-3 py-1.5 text-[11.5px] font-semibold text-white hover:bg-[#1E40AF]"
                       >
-                        Request Correction
+                        Edit Work Log
                       </button>
                     </div>
                   ) : null}
@@ -1789,7 +1759,6 @@ export function EmployeeDashboard() {
                 <label className="block text-xs font-semibold text-[#0F172A] mb-1">Work Date</label>
                 <input
                   type="date"
-                  min={profileData?.dateOfJoining || undefined}
                   max={todayISO}
                   disabled={!isActivated}
                   value={logDate}
@@ -1886,7 +1855,6 @@ export function EmployeeDashboard() {
                 monthKey={calendarMonth}
                 selectedDate={logDate}
                 todayISO={todayISO}
-                minDate={profileData?.dateOfJoining}
                 workLogs={calendarLogs}
                 approvedLeaves={calendarLeaves}
                 disableIneligibleDates={true}
@@ -1991,38 +1959,25 @@ export function EmployeeDashboard() {
                             <StatusBadge status={w.paymentStatus} />
                           </td>
                           <td className="py-3 px-4 text-right whitespace-nowrap space-x-2">
-                            {canEdit && (
-                              <>
-                                <button
-                                  type="button"
-                                  onClick={() => startEditLog(w)}
-                                  className="rounded-lg border border-[#E2E8F0] px-2.5 py-1 font-semibold text-[#0F172A] hover:border-[#1D4ED8]"
-                                >
-                                  Edit Work Log
-                                </button>
-                                {canSubmit && (
-                                  <button
-                                    type="button"
-                                    onClick={() => handleSubmitExisting(w.id)}
-                                    className="rounded-lg bg-[#1D4ED8] px-2.5 py-1 font-semibold text-white hover:bg-[#1E40AF]"
-                                  >
-                                    {w.approvalStatus === 'DRAFT' ? 'Submit to Manager' : 'Resubmit'}
-                                  </button>
-                                )}
-                              </>
-                            )}
-                            {canRequestCorrection && (
+                            <button
+                              type="button"
+                              onClick={() => startEditLog(w)}
+                              className="rounded-lg border border-[#E2E8F0] px-2.5 py-1 font-semibold text-[#0F172A] hover:border-[#1D4ED8]"
+                            >
+                              Edit Work Log
+                            </button>
+                            {canEdit && canSubmit && (
                               <button
                                 type="button"
-                                onClick={() => setCorrectionModalLog(w)}
-                                className="rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1 font-semibold text-amber-800"
+                                onClick={() => handleSubmitExisting(w.id)}
+                                className="rounded-lg bg-[#1D4ED8] px-2.5 py-1 font-semibold text-white hover:bg-[#1E40AF]"
                               >
-                                Request Correction
+                                {w.approvalStatus === 'DRAFT' ? 'Submit to Manager' : 'Resubmit'}
                               </button>
                             )}
                             {w.paymentStatus !== 'UNPAID' && (
                               <span className="inline-flex items-center gap-1 text-[11px] text-[#64748B]">
-                                <Lock className="w-3 h-3" /> Locked
+                                <Lock className="w-3 h-3" /> Paid
                               </span>
                             )}
                           </td>
@@ -2411,7 +2366,6 @@ export function EmployeeDashboard() {
                     monthKey={calendarMonth}
                     selectedDate={selectedHistoryDate}
                     todayISO={todayISO}
-                    minDate={profileData?.dateOfJoining}
                     workLogs={calendarLogs}
                     approvedLeaves={calendarLeaves}
                     disableIneligibleDates={false}

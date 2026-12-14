@@ -581,7 +581,7 @@ describe('LCAPTECH Employee Management & Payroll System (E2E API + DB)', () => {
       });
     expect(futureRes.status).toBe(400);
 
-    // Date before dateOfJoining must be rejected (400)
+    // Historical date before dateOfJoining is now permitted (201)
     const beforeJoining = addDaysISO(today, -10);
     const beforeJoinRes = await request(app)
       .post('/api/employee/work-logs')
@@ -589,10 +589,11 @@ describe('LCAPTECH Employee Management & Payroll System (E2E API + DB)', () => {
       .send({
         workDate: beforeJoining,
         hoursWorked: 8,
-        workDescription: 'Attempting pre-joining date work log entry.',
-        action: 'SUBMIT',
+        workDescription: 'Pre-joining historical date work log entry.',
+        action: 'DRAFT',
       });
-    expect(beforeJoinRes.status).toBe(400);
+    expect(beforeJoinRes.status).toBe(201);
+    await prisma.workLog.delete({ where: { id: beforeJoinRes.body.workLog.id } });
 
     // Yesterday preset filter executes cleanly (200)
     const yesterdayFilterRes = await request(app)
@@ -686,16 +687,24 @@ describe('LCAPTECH Employee Management & Payroll System (E2E API + DB)', () => {
       .send({ remarks: 'Verified and approved by manager.' });
     expect(mgrApproveRes.status).toBe(200);
 
-    // Employee cannot edit MANAGER_APPROVED log directly (409)
+    // Editing MANAGER_APPROVED log resets approval status back to PENDING_MANAGER_APPROVAL (200)
     const editLocked = await request(app)
       .put(`/api/employee/work-logs/${workLogId}`)
       .set('Cookie', empCookie)
       .send({
         workDate: today,
         hoursWorked: 8,
-        workDescription: 'Attempting unauthorized edit after manager approval.',
+        workDescription: 'Updated work description after manager approval.',
       });
-    expect(editLocked.status).toBe(409);
+    expect(editLocked.status).toBe(200);
+    expect(editLocked.body.workLog.approvalStatus).toBe('PENDING_MANAGER_APPROVAL');
+
+    // Manager re-approves so Admin can return for review
+    const mgrReapproveBeforeReturn = await request(app)
+      .post(`/api/manager/work-logs/${workLogId}/approve`)
+      .set('Cookie', mgrACookie)
+      .send({ remarks: 'Re-verified after employee edit.' });
+    expect(mgrReapproveBeforeReturn.status).toBe(200);
 
     // Admin returns for review -> Manager re-approves -> Admin gives final approval (ADMIN_APPROVED)
     const adminReturn = await request(app)
@@ -2234,5 +2243,95 @@ describe('LCAPTECH Employee Management & Payroll System (E2E API + DB)', () => {
       .get(`/api/employee/salary-slips/${slipId}/pdf`)
       .set('Cookie', mCookie);
     expect(mgrEmpPdf.status).toBe(403);
+  });
+
+  it('allows historical work logs before joining date, blocks future dates, and resubmits edited approved/paid logs to Manager & Admin', async () => {
+    const empLogin = await request(app).post('/api/auth/login').send({
+      email: empEmail,
+      password: 'EmpRecovered@2026',
+      expectedRole: 'EMPLOYEE',
+    });
+    expect(empLogin.status).toBe(200);
+    const eCookie = extractSessionCookie(empLogin);
+
+    const mgrLogin = await request(app).post('/api/auth/login').send({
+      email: mgrAEmail,
+      password: 'MgrRecovered@2026',
+      expectedRole: 'MANAGER',
+    });
+    expect(mgrLogin.status).toBe(200);
+    const mCookie = extractSessionCookie(mgrLogin);
+
+    const admLogin = await request(app).post('/api/auth/login').send({
+      email: env.adminEmail,
+      password: process.env.ADMIN_SEED_PASSWORD,
+      expectedRole: 'ADMIN',
+    });
+    expect(admLogin.status).toBe(200);
+    const aCookie = extractSessionCookie(admLogin);
+
+    // 1. Submit work log for a previous month/year date (even earlier than joining date)
+    const oldDate = '2025-11-15';
+    const createOld = await request(app)
+      .post('/api/employee/work-logs')
+      .set('Cookie', eCookie)
+      .send({
+        workDate: oldDate,
+        hoursWorked: 6.5,
+        projectName: 'Legacy Migration',
+        workDescription: 'Completed historical data migration verification and audit.',
+        action: 'SUBMIT',
+      });
+    expect(createOld.status).toBe(201);
+    const oldLogId = createOld.body.workLog.id;
+
+    // Duplicate on same date rejected (409)
+    const dupOld = await request(app)
+      .post('/api/employee/work-logs')
+      .set('Cookie', eCookie)
+      .send({
+        workDate: oldDate,
+        hoursWorked: 4,
+        projectName: 'Duplicate Check',
+        workDescription: 'Should be rejected as duplicate.',
+        action: 'DRAFT',
+      });
+    expect(dupOld.status).toBe(409);
+
+    // Manager & Admin approve the historical log
+    const mgrApp = await request(app)
+      .post(`/api/manager/work-logs/${oldLogId}/approve`)
+      .set('Cookie', mCookie)
+      .send({});
+    expect(mgrApp.status).toBe(200);
+
+    const admApp = await request(app)
+      .post(`/api/admin/work-logs/${oldLogId}/approve`)
+      .set('Cookie', aCookie)
+      .send({});
+    expect(admApp.status).toBe(200);
+    const approvedOldLog = await prisma.workLog.findUnique({ where: { id: oldLogId } });
+    expect(approvedOldLog?.approvalStatus).toBe('ADMIN_APPROVED');
+
+    // 2. Employee edits the approved work log directly -> resets to PENDING_MANAGER_APPROVAL & notifies Manager + Admin
+    const editApproved = await request(app)
+      .put(`/api/employee/work-logs/${oldLogId}`)
+      .set('Cookie', eCookie)
+      .send({
+        workDate: oldDate,
+        hoursWorked: 7.5,
+        projectName: 'Legacy Migration Updated',
+        workDescription: 'Updated hours after verifying evening deployment checklist.',
+        action: 'SUBMIT',
+      });
+    expect(editApproved.status).toBe(200);
+    expect(editApproved.body.workLog.approvalStatus).toBe('PENDING_MANAGER_APPROVAL');
+    expect(editApproved.body.workLog.hoursWorked).toBe('7.50');
+
+    // Manager & Admin notifications created
+    const admNotifs = await prisma.notification.count({
+      where: { relatedRecordId: oldLogId, notificationType: 'WORK_LOG_EDITED_REAPPROVAL' },
+    });
+    expect(admNotifs).toBeGreaterThanOrEqual(2);
   });
 });
