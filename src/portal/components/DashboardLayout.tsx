@@ -8,7 +8,7 @@ import { LogoutConfirmModal } from './LogoutConfirmModal';
 import { ProfileMenu } from './ProfileMenu';
 import { SignOutButton } from './SignOutButton';
 import { PortalFooter } from './PortalFooter';
-import { dashboardPathForRole } from './RouteGuards';
+import { dashboardPathForRole, loginPathForRole } from './RouteGuards';
 
 export interface SidebarNavItem {
   id: string;
@@ -41,10 +41,12 @@ export function DashboardLayout({
   const [mobileOpen, setMobileOpen] = useState(false);
   const [logoutConfirmOpen, setLogoutConfirmOpen] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
+  const [logoutSuccess, setLogoutSuccess] = useState(false);
   const [logoutError, setLogoutError] = useState('');
   const logoutInFlightRef = useRef(false);
+  const logoutTimerRef = useRef<number | null>(null);
   const mainScrollRef = useRef<HTMLElement | null>(null);
-  const { user, logout } = useAuth();
+  const { user, logout, setUser } = useAuth();
   const navigate = useNavigate();
   const shouldReduceMotion = useReducedMotion();
 
@@ -80,15 +82,24 @@ export function DashboardLayout({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [mobileOpen]);
 
+  useEffect(() => {
+    return () => {
+      if (logoutTimerRef.current !== null) {
+        window.clearTimeout(logoutTimerRef.current);
+      }
+    };
+  }, []);
+
   const dashboardHome = user ? dashboardPathForRole(user.role) : '/';
 
   const openLogoutModal = () => {
     setLogoutError('');
+    setLogoutSuccess(false);
     setLogoutConfirmOpen(true);
   };
 
   const closeLogoutModal = () => {
-    if (loggingOut || logoutInFlightRef.current) return;
+    if (loggingOut || logoutSuccess || logoutInFlightRef.current) return;
     setLogoutError('');
     setLogoutConfirmOpen(false);
   };
@@ -103,19 +114,29 @@ export function DashboardLayout({
   };
 
   const handleConfirmLogout = async () => {
-    if (logoutInFlightRef.current || loggingOut) return;
+    if (logoutInFlightRef.current || loggingOut || logoutSuccess) return;
     logoutInFlightRef.current = true;
+    const targetLogin = loginPathForRole(user?.role);
     setLoggingOut(true);
     setLogoutError('');
     try {
-      await logout();
-      setLogoutConfirmOpen(false);
-      navigate('/', { replace: true });
+      await logout({ deferStateClear: true });
+      setLoggingOut(false);
+      setLogoutSuccess(true);
+      logoutTimerRef.current = window.setTimeout(
+        () => {
+          setLogoutConfirmOpen(false);
+          setLogoutSuccess(false);
+          setUser(null);
+          logoutInFlightRef.current = false;
+          navigate(targetLogin, { replace: true });
+        },
+        shouldReduceMotion ? 600 : 1150
+      );
     } catch (err: any) {
-      setLogoutError(err?.message || 'Unable to log out cleanly. Please try again.');
-    } finally {
       setLoggingOut(false);
       logoutInFlightRef.current = false;
+      setLogoutError(err?.message || 'Unable to log out cleanly. Please try again.');
     }
   };
 
@@ -411,6 +432,7 @@ export function DashboardLayout({
       <LogoutConfirmModal
         open={logoutConfirmOpen}
         loading={loggingOut}
+        success={logoutSuccess}
         error={logoutError}
         onCancel={closeLogoutModal}
         onConfirm={handleConfirmLogout}

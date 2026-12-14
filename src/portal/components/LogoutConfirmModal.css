@@ -1,4 +1,4 @@
-/* Scoped LCAPTECH Logout Confirmation Modal Stylesheet */
+/* Scoped LCAPTECH Signature Sign-Out Confirmation Modal Stylesheet */
 .lcap-logout-overlay-wrap {
   position: fixed;
   inset: 0;
@@ -13,70 +13,93 @@
 .lcap-logout-backdrop {
   position: fixed;
   inset: 0;
-  background-color: rgba(15, 23, 42, 0.45);
-  backdrop-filter: blur(4px);
-  -webkit-backdrop-filter: blur(4px);
+  background: radial-gradient(
+      circle at 30% 25%,
+      rgba(219, 234, 254, 0.55),
+      transparent 55%
+    ),
+    radial-gradient(
+      circle at 75% 75%,
+      rgba(255, 228, 233, 0.5),
+      transparent 55%
+    ),
+    rgba(241, 245, 249, 0.74);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
 }
 
 .lcap-logout-dialog {
   position: relative;
   z-index: 1;
   width: 100%;
-  max-width: 420px;
+  max-width: 396px;
   background-color: #ffffff;
   border: 1px solid #e2e8f0;
-  border-radius: 18px;
-  padding: 24px;
-  box-shadow: 0 24px 56px -12px rgba(15, 23, 42, 0.22);
+  border-radius: 24px;
+  padding: 24px 24px 22px;
+  box-shadow:
+    0 20px 48px -14px rgba(15, 23, 42, 0.12),
+    0 4px 16px -4px rgba(37, 99, 235, 0.08);
   box-sizing: border-box;
   font-family: 'Inter', system-ui, -apple-system, sans-serif;
+  text-align: center;
 }
 
-.lcap-logout-header {
+.lcap-logout-stage {
+  margin: 0 auto 18px;
+  width: 152px;
+  height: 82px;
+  border-radius: 18px;
+  background: linear-gradient(135deg, #f0f7ff 0%, #ffffff 55%, #fff5f7 100%);
+  border: 1px solid #dbeafe;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.9);
   display: flex;
-  align-items: flex-start;
-  gap: 14px;
-}
-
-.lcap-logout-icon-badge {
-  width: 44px;
-  height: 44px;
-  border-radius: 12px;
-  background-color: #fef2f2;
-  border: 1px solid #fecaca;
-  color: #dc2626;
-  display: inline-flex;
   align-items: center;
   justify-content: center;
-  flex-shrink: 0;
+  overflow: hidden;
+}
+
+.lcap-logout-stage-success {
+  margin: 0 auto 18px;
+  width: 82px;
+  height: 82px;
+  border-radius: 22px;
+  background: linear-gradient(135deg, #ecfdf5 0%, #f0fdf4 100%);
+  border: 1px solid #bbf7d0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #16a34a;
 }
 
 .lcap-logout-title {
   margin: 0;
   font-family: 'Plus Jakarta Sans', 'Inter', system-ui, sans-serif;
-  font-size: 18px;
+  font-size: 19px;
   font-weight: 700;
   line-height: 1.3;
-  color: #101828;
+  letter-spacing: -0.015em;
+  color: #0f172a;
 }
 
 .lcap-logout-message {
-  margin: 6px 0 0;
+  margin: 7px 0 0;
   font-size: 13.5px;
   line-height: 1.55;
   color: #64748b;
 }
 
 .lcap-logout-error {
-  margin-top: 16px;
+  margin-top: 14px;
   display: flex;
   align-items: flex-start;
   gap: 8px;
+  text-align: left;
   padding: 10px 12px;
-  border-radius: 10px;
-  background-color: #fef2f2;
-  border: 1px solid #fecaca;
-  color: #b91c1c;
+  border-radius: 12px;
+  background-color: #fff5f7;
+  border: 1px solid #fbcfe8;
+  color: #be123c;
   font-size: 12.5px;
   font-weight: 500;
 }
@@ -85,14 +108,20 @@
   margin-top: 22px;
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 12px;
+  gap: 10px;
+}
+
+@media (max-width: 360px) {
+  .lcap-logout-actions {
+    grid-template-columns: 1fr;
+  }
 }
 
 .lcap-logout-btn-stay,
 .lcap-logout-btn-confirm {
   height: 44px;
   width: 100%;
-  border-radius: 10px;
+  border-radius: 12px;
   font-family: inherit;
   font-size: 13.5px;
   font-weight: 600;
@@ -103,34 +132,261 @@
   gap: 7px;
   padding: 0 14px;
   white-space: nowrap;
-  transition: background-color 0.18s ease, border-color 0.18s ease, transform 0.15s ease, box-shadow 0.18s ease;
+  transition:
+    background-color 0.2s ease,
+    border-color 0.2s ease,
+    box-shadow 0.2s ease;
 }
 
 .lcap-logout-btn-stay {
   background-color: #ffffff;
-  border: 1px solid #d0d5dd;
-  color: #101828;
+  border: 1px solid #cbd5e1;
+  color: #1e293b;
 }
 
 .lcap-logout-btn-stay:hover:not(:disabled) {
   background-color: #f8fafc;
-  border-color: #94a3b8;
+  border-color: #93c5fd;
+  box-shadow: 0 4px 12px -4px rgba(37, 99, 235, 0.14);
 }
 
 .lcap-logout-btn-confirm {
-  background-color: #dc2626;
-  border: 1px solid #dc2626;
-  color: #ffffff;
+  background: linear-gradient(180deg, #fff5f7 0%, #ffe8ed 100%);
+  border: 1px solid #f5c2cc;
+  color: #be123c;
 }
 
 .lcap-logout-btn-confirm:hover:not(:disabled) {
-  background-color: #b91c1c;
-  border-color: #b91c1c;
-  box-shadow: 0 8px 20px -8px rgba(220, 38, 38, 0.55);
+  background: linear-gradient(180deg, #ffe8ed 0%, #ffdbe3 100%);
+  border-color: #f4a4b4;
+  box-shadow: 0 6px 16px -6px rgba(225, 29, 72, 0.22);
 }
 
 .lcap-logout-btn-stay:disabled,
 .lcap-logout-btn-confirm:disabled {
   opacity: 0.65;
   cursor: not-allowed;
+}
+
+/* Seamless 3.8s walking-out-of-door illustration keyframes */
+@keyframes lcapModalPersonWalk {
+  0% {
+    transform: translate3d(0px, 0px, 0);
+    opacity: 1;
+  }
+  12% {
+    transform: translate3d(9px, -1px, 0);
+    opacity: 1;
+  }
+  24% {
+    transform: translate3d(18px, 0px, 0);
+    opacity: 1;
+  }
+  36% {
+    transform: translate3d(27px, -1px, 0);
+    opacity: 1;
+  }
+  48% {
+    transform: translate3d(36px, 0px, 0);
+    opacity: 1;
+  }
+  60% {
+    transform: translate3d(45px, -0.8px, 0);
+    opacity: 0.95;
+  }
+  70% {
+    transform: translate3d(52px, 0px, 0);
+    opacity: 0;
+  }
+  86% {
+    transform: translate3d(0px, 0px, 0);
+    opacity: 0;
+  }
+  94%,
+  100% {
+    transform: translate3d(0px, 0px, 0);
+    opacity: 1;
+  }
+}
+
+@keyframes lcapModalLegFront {
+  0%,
+  84%,
+  100% {
+    transform: rotate(0deg);
+  }
+  12% {
+    transform: rotate(22deg);
+  }
+  24% {
+    transform: rotate(-20deg);
+  }
+  36% {
+    transform: rotate(22deg);
+  }
+  48% {
+    transform: rotate(-20deg);
+  }
+  60% {
+    transform: rotate(18deg);
+  }
+  70% {
+    transform: rotate(-12deg);
+  }
+}
+
+@keyframes lcapModalLegBack {
+  0%,
+  84%,
+  100% {
+    transform: rotate(0deg);
+  }
+  12% {
+    transform: rotate(-22deg);
+  }
+  24% {
+    transform: rotate(20deg);
+  }
+  36% {
+    transform: rotate(-22deg);
+  }
+  48% {
+    transform: rotate(20deg);
+  }
+  60% {
+    transform: rotate(-18deg);
+  }
+  70% {
+    transform: rotate(12deg);
+  }
+}
+
+@keyframes lcapModalArmFront {
+  0%,
+  84%,
+  100% {
+    transform: rotate(0deg);
+  }
+  12% {
+    transform: rotate(-18deg);
+  }
+  24% {
+    transform: rotate(16deg);
+  }
+  36% {
+    transform: rotate(-18deg);
+  }
+  48% {
+    transform: rotate(16deg);
+  }
+  60% {
+    transform: rotate(-14deg);
+  }
+  70% {
+    transform: rotate(10deg);
+  }
+}
+
+@keyframes lcapModalArmBack {
+  0%,
+  84%,
+  100% {
+    transform: rotate(0deg);
+  }
+  12% {
+    transform: rotate(18deg);
+  }
+  24% {
+    transform: rotate(-16deg);
+  }
+  36% {
+    transform: rotate(18deg);
+  }
+  48% {
+    transform: rotate(-16deg);
+  }
+  60% {
+    transform: rotate(14deg);
+  }
+  70% {
+    transform: rotate(-10deg);
+  }
+}
+
+@keyframes lcapModalDoorSwing {
+  0%,
+  18% {
+    transform: scaleX(1);
+  }
+  38%,
+  66% {
+    transform: scaleX(0.16);
+  }
+  84%,
+  100% {
+    transform: scaleX(1);
+  }
+}
+
+@keyframes lcapModalDoorGlow {
+  0%,
+  18%,
+  84%,
+  100% {
+    opacity: 0.2;
+  }
+  38%,
+  66% {
+    opacity: 0.9;
+  }
+}
+
+.lcap-modal-person {
+  animation: lcapModalPersonWalk 3.8s linear infinite;
+}
+
+.lcap-modal-leg-front {
+  transform-box: fill-box;
+  transform-origin: 50% 0%;
+  animation: lcapModalLegFront 3.8s linear infinite;
+}
+
+.lcap-modal-leg-back {
+  transform-box: fill-box;
+  transform-origin: 50% 0%;
+  animation: lcapModalLegBack 3.8s linear infinite;
+}
+
+.lcap-modal-arm-front {
+  transform-box: fill-box;
+  transform-origin: 50% 0%;
+  animation: lcapModalArmFront 3.8s linear infinite;
+}
+
+.lcap-modal-arm-back {
+  transform-box: fill-box;
+  transform-origin: 50% 0%;
+  animation: lcapModalArmBack 3.8s linear infinite;
+}
+
+.lcap-modal-door-leaf {
+  transform-box: fill-box;
+  transform-origin: 100% 50%;
+  animation: lcapModalDoorSwing 3.8s ease-in-out infinite;
+}
+
+.lcap-modal-door-glow {
+  animation: lcapModalDoorGlow 3.8s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lcap-modal-person,
+  .lcap-modal-leg-front,
+  .lcap-modal-leg-back,
+  .lcap-modal-arm-front,
+  .lcap-modal-arm-back,
+  .lcap-modal-door-leaf,
+  .lcap-modal-door-glow {
+    animation: none !important;
+  }
 }

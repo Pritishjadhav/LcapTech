@@ -7,7 +7,7 @@ interface AuthContextValue {
   loading: boolean;
   refreshUser: () => Promise<AuthUser | null>;
   setUser: React.Dispatch<React.SetStateAction<AuthUser | null>>;
-  logout: () => Promise<void>;
+  logout: (options?: { deferStateClear?: boolean }) => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextValue | undefined>(undefined);
@@ -51,9 +51,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     };
   }, [refreshUser]);
 
-  const logout = useCallback(async () => {
+  const logout = useCallback(async (options?: { deferStateClear?: boolean }) => {
     await apiRequest('/api/auth/logout', { method: 'POST' });
-    setUser(null);
+    if (!options?.deferStateClear) {
+      setUser(null);
+    }
   }, []);
 
   return (

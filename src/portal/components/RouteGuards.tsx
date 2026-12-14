@@ -10,6 +10,12 @@ export function dashboardPathForRole(role: UserRole): string {
   return '/employee/dashboard';
 }
 
+export function loginPathForRole(role?: UserRole | null): string {
+  if (role === 'ADMIN') return '/admin/login';
+  if (role === 'MANAGER') return '/manager/login';
+  return '/employee/login';
+}
+
 export function FullPageSessionLoader({ message = 'Verifying session...' }: { message?: string }) {
   return (
     <div className="min-h-[100dvh] w-full bg-[#FFFFFF] flex flex-col items-center justify-center p-6">
