@@ -452,6 +452,7 @@ model SalaryStructure {
   esicType              String    @default("FIXED") @map("esic_type")
   mlwfContribution      Decimal   @default(0) @db.Decimal(12, 2) @map("mlwf_contribution")
   insuranceDeduction    Decimal   @default(0) @db.Decimal(12, 2) @map("insurance_deduction")
+  tdsDeduction          Decimal   @default(0) @db.Decimal(12, 2) @map("tds_deduction")
   salaryAdvanceBalance  Decimal   @default(0) @db.Decimal(12, 2) @map("salary_advance_balance")
   salaryAdvanceRecovery Decimal   @default(0) @db.Decimal(12, 2) @map("salary_advance_recovery")
   lateCutting           Decimal   @default(0) @db.Decimal(12, 2) @map("late_cutting")

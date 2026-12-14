@@ -69,6 +69,7 @@ export function AdminSalaryStructureCard({
     esicType: 'FIXED',
     mlwfContribution: '0',
     insuranceDeduction: '0',
+    tdsDeduction: '0',
     salaryAdvanceBalance: '0',
     salaryAdvanceRecovery: '0',
     lateCutting: '0',
@@ -106,6 +107,7 @@ export function AdminSalaryStructureCard({
           esicType: latest.esicType || 'FIXED',
           mlwfContribution: String(latest.mlwfContribution ?? 0),
           insuranceDeduction: String(latest.insuranceDeduction ?? 0),
+          tdsDeduction: String(latest.tdsDeduction ?? 0),
           salaryAdvanceBalance: String(latest.salaryAdvanceBalance ?? 0),
           salaryAdvanceRecovery: String(latest.salaryAdvanceRecovery ?? 0),
           lateCutting: String(latest.lateCutting ?? 0),
@@ -339,9 +341,10 @@ export function AdminSalaryStructureCard({
               ['professionalTax', 'Professional Tax (₹)'],
               ['mlwfContribution', 'MLWF Contribution (₹)'],
               ['insuranceDeduction', 'Insurance Deduction (₹)'],
+              ['tdsDeduction', 'TDS Deduction (₹)'],
               ['salaryAdvanceBalance', 'Salary Advance Balance (₹)'],
               ['salaryAdvanceRecovery', 'Advance Recovery / Month (₹)'],
-              ['lateCutting', 'Late Cutting (₹)'],
+              ['lateCutting', 'Late Coming Deduction (₹)'],
               ['otherDeductions', 'Other Deductions (₹)'],
             ] as const
           ).map(([key, label]) => (

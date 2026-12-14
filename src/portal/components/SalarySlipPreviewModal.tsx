@@ -69,7 +69,9 @@ export interface SalarySlipSnapshotUI {
     esic: number;
     mlwf: number;
     salaryAdvanceRecovery: number;
+    lateCutting?: number;
     insurance: number;
+    tds?: number;
     otherDeductions: number;
     totalDeductions: number;
   };
@@ -315,9 +317,7 @@ export function SalarySlipPreviewModal({
                   ['Overtime Amount', fmtInr(snapshot.earnings.overtimeAmount)],
                   ['Misc Allowance', fmtInr(snapshot.earnings.miscAllowance)],
                   ['Other Earnings', fmtInr(snapshot.earnings.otherEarnings)],
-                  ['Total Earnings (Gross)', fmtInr(snapshot.earnings.totalEarnings)],
-                  ['Less: Late Cutting', fmtInr(snapshot.earnings.lateCutting)],
-                  ['Adjusted Gross Earnings', fmtInr(snapshot.earnings.adjustedGrossEarnings)],
+                  ['Total Gross Earnings', fmtInr(snapshot.earnings.totalEarnings)],
                 ].map(([k, v]) => (
                   <div key={k} className="flex justify-between gap-2 px-3 py-1.5">
                     <span className="text-[#64748B]">{k}</span>
@@ -338,7 +338,9 @@ export function SalarySlipPreviewModal({
                   ['ESIC Contribution', fmtInr(snapshot.deductions.esic)],
                   ['MLWF Contribution', fmtInr(snapshot.deductions.mlwf)],
                   ['Salary Advance Recovery', fmtInr(snapshot.deductions.salaryAdvanceRecovery)],
+                  ['Late Coming Deduction', fmtInr(snapshot.deductions.lateCutting ?? snapshot.earnings.lateCutting)],
                   ['Insurance Deduction', fmtInr(snapshot.deductions.insurance)],
+                  ['TDS', fmtInr(snapshot.deductions.tds ?? 0)],
                   ['Other Deductions', fmtInr(snapshot.deductions.otherDeductions)],
                   ['Total Deductions', fmtInr(snapshot.deductions.totalDeductions)],
                 ].map(([k, v]) => (

@@ -2120,6 +2120,7 @@ describe('LCAPTECH Employee Management & Payroll System (E2E API + DB)', () => {
         esicType: 'FIXED',
         mlwfContribution: 25,
         insuranceDeduction: 150,
+        tdsDeduction: 500,
         salaryAdvanceBalance: 5000,
         salaryAdvanceRecovery: 1000,
         lateCutting: 100,

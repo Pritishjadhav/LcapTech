@@ -74,7 +74,9 @@ export interface SalarySlipSnapshot {
     esic: number;
     mlwf: number;
     salaryAdvanceRecovery: number;
+    lateCutting: number;
     insurance: number;
+    tds: number;
     otherDeductions: number;
     totalDeductions: number;
   };
@@ -328,6 +330,7 @@ export async function calculateSalarySlipPreview(
   const salaryAdvanceRecovery = round2(Math.min(advanceAmount, requestedAdvanceRecovery));
   const remainingAdvanceBalance = round2(Math.max(0, advanceAmount - salaryAdvanceRecovery));
   const insurance = structure ? round2(Number(structure.insuranceDeduction)) : 0;
+  const tds = structure ? round2(Number(structure.tdsDeduction)) : 0;
   const otherDeductions = round2(
     (structure ? Number(structure.otherDeductions) : 0) +
       Math.max(0, Number(input.adjustmentDeductions || 0))
@@ -339,10 +342,12 @@ export async function calculateSalarySlipPreview(
       esic +
       mlwf +
       salaryAdvanceRecovery +
+      lateCutting +
       insurance +
+      tds +
       otherDeductions
   );
-  const netPayableSalary = round2(Math.max(0, adjustedGrossEarnings - totalDeductions));
+  const netPayableSalary = round2(Math.max(0, totalEarnings - totalDeductions));
 
   // Decrypt & mask statutory + bank identifiers (NEVER expose Aadhaar)
   const rawPan = decryptField(emp.encryptedPanNumber);
@@ -436,7 +441,9 @@ export async function calculateSalarySlipPreview(
       esic,
       mlwf,
       salaryAdvanceRecovery,
+      lateCutting,
       insurance,
+      tds,
       otherDeductions,
       totalDeductions,
     },
