@@ -2210,6 +2210,8 @@ describe('LCAPTECH Employee Management & Payroll System (E2E API + DB)', () => {
       .set('Cookie', admCookie);
     expect(admPdf.status).toBe(200);
     expect(admPdf.headers['content-type']).toContain('application/pdf');
+    expect(admPdf.headers['content-disposition']).toContain('LCAPTECH_Salary_Slip_');
+    expect(admPdf.headers['content-disposition']).toContain('_December_2026.pdf');
     expect((admPdf.body as Buffer).subarray(0, 5).toString('utf8')).toBe('%PDF-');
 
     const empList = await request(app)
@@ -2224,6 +2226,8 @@ describe('LCAPTECH Employee Management & Payroll System (E2E API + DB)', () => {
       .set('Cookie', eCookie);
     expect(empPdf.status).toBe(200);
     expect(empPdf.headers['content-type']).toContain('application/pdf');
+    expect(empPdf.headers['content-disposition']).toContain('LCAPTECH_Salary_Slip_');
+    expect(empPdf.headers['content-disposition']).toContain('_December_2026.pdf');
     expect((empPdf.body as Buffer).subarray(0, 5).toString('utf8')).toBe('%PDF-');
 
     const mgrEmpPdf = await request(app)

@@ -48,6 +48,7 @@ import { AdminManagementPanel } from '../components/AdminManagementPanel';
 import { useRealtimeSync } from '../hooks/useRealtimeSync';
 import { AdminProfitLossPanel } from '../components/AdminProfitLossPanel';
 import { AdminEmployeeFinanceTab } from '../components/AdminEmployeeFinanceTab';
+import { AdminSalarySlipsWorkspaceSection } from '../components/AdminSalarySlipPanel';
 
 function formatInr(amount: string | number | null | undefined): string {
   const num = Number(amount || 0);
@@ -169,6 +170,7 @@ export function AdminDashboard() {
     accountType: '',
   });
   const [savingEmpEdit, setSavingEmpEdit] = useState(false);
+  const [slipEmployeeId, setSlipEmployeeId] = useState('');
   const [revealedPii, setRevealedPii] = useState<any>(null);
   const [revealPwInput, setRevealPwInput] = useState('');
   const [revealingPii, setRevealingPii] = useState(false);
@@ -2226,32 +2228,74 @@ export function AdminDashboard() {
 
       {/* SALARY MANAGEMENT */}
       {activeTab === 'salary' && (
-        <AdminSalaryStudio
-          employees={employees}
-          todayISO={getTodayKolkataISO()}
-          initialEmployeeId={salaryInitialEmpId}
-          onRateAdded={async (empId, rate, effectiveFrom) => {
-            await apiRequest('/api/admin/salary-rates', {
-              method: 'POST',
-              body: {
-                employeeId: empId,
-                hourlyRate: Number(rate),
-                effectiveFrom,
-              },
-            });
-            setBannerMsg('Hourly salary rate saved cleanly.');
-            await loadCore();
-          }}
-          onUnlockSensitive={async (pw) => {
-            await handleVerifySensitiveSession(pw, false);
-          }}
-          onPaymentRecorded={async (message, receipt) => {
-            setBannerMsg(message);
-            if (receipt) setActiveReceipt(receipt);
-            await Promise.all([loadPayrollsAndReceipts(), loadCore()]);
-          }}
-          onError={(msg) => setBannerErr(msg)}
-        />
+        <div className="space-y-6">
+          <AdminSalaryStudio
+            employees={employees}
+            todayISO={getTodayKolkataISO()}
+            initialEmployeeId={salaryInitialEmpId}
+            onRateAdded={async (empId, rate, effectiveFrom) => {
+              await apiRequest('/api/admin/salary-rates', {
+                method: 'POST',
+                body: {
+                  employeeId: empId,
+                  hourlyRate: Number(rate),
+                  effectiveFrom,
+                },
+              });
+              setBannerMsg('Hourly salary rate saved cleanly.');
+              await loadCore();
+            }}
+            onUnlockSensitive={async (pw) => {
+              await handleVerifySensitiveSession(pw, false);
+            }}
+            onPaymentRecorded={async (message, receipt) => {
+              setBannerMsg(message);
+              if (receipt) setActiveReceipt(receipt);
+              await Promise.all([loadPayrollsAndReceipts(), loadCore()]);
+            }}
+            onError={(msg) => setBannerErr(msg)}
+          />
+
+          <div className="rounded-2xl border border-[#E2E8F0] bg-white p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h3 className="font-heading text-base font-bold text-[#0F172A]">
+                  Employee PDF Salary Slips
+                </h3>
+                <p className="text-xs text-[#64748B]">
+                  Select an employee to preview, finalize, record payment, or download A4 PDF salary slips.
+                </p>
+              </div>
+              <select
+                value={slipEmployeeId || employees[0]?.id || ''}
+                onChange={(e) => setSlipEmployeeId(e.target.value)}
+                aria-label="Select employee for salary slip"
+                className="rounded-xl border border-[#CBD5E1] bg-white px-3 py-2 text-xs font-semibold text-[#0F172A]"
+              >
+                {employees.map((emp) => (
+                  <option key={emp.id} value={emp.id}>
+                    {emp.fullName} ({emp.employeeCode})
+                  </option>
+                ))}
+              </select>
+            </div>
+            {(slipEmployeeId || employees[0]?.id) ? (
+              <AdminSalarySlipsWorkspaceSection
+                employeeId={slipEmployeeId || employees[0]?.id}
+                todayISO={getTodayKolkataISO()}
+                onNotify={(msg, isErr) => {
+                  if (isErr) {
+                    setBannerErr(msg);
+                    setBannerMsg('');
+                  } else {
+                    setBannerMsg(msg);
+                    setBannerErr('');
+                  }
+                }}
+              />
+            ) : null}
+          </div>
+        </div>
       )}
 
       {/* PAYMENT MANAGEMENT */}
@@ -2404,6 +2448,46 @@ export function AdminDashboard() {
       {/* PAYMENT RECEIPTS & COMPLETE PAYMENT HISTORY */}
       {activeTab === 'receipts' && (
         <div className="space-y-4">
+          {(receiptEmpFilter || slipEmployeeId || employees[0]?.id) ? (
+            <div className="rounded-2xl border border-[#E2E8F0] bg-white p-5 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h3 className="font-heading text-base font-bold text-[#0F172A]">
+                    Monthly PDF Salary Slips
+                  </h3>
+                  <p className="text-xs text-[#64748B]">
+                    Preview, finalize, and download official A4 PDF salary slips for any employee.
+                  </p>
+                </div>
+                <select
+                  value={receiptEmpFilter || slipEmployeeId || employees[0]?.id || ''}
+                  onChange={(e) => setSlipEmployeeId(e.target.value)}
+                  aria-label="Select employee for salary slips"
+                  className="rounded-xl border border-[#CBD5E1] bg-white px-3 py-2 text-xs font-semibold text-[#0F172A]"
+                >
+                  {employees.map((emp) => (
+                    <option key={emp.id} value={emp.id}>
+                      {emp.fullName} ({emp.employeeCode})
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <AdminSalarySlipsWorkspaceSection
+                employeeId={receiptEmpFilter || slipEmployeeId || employees[0]?.id}
+                todayISO={getTodayKolkataISO()}
+                onNotify={(msg, isErr) => {
+                  if (isErr) {
+                    setBannerErr(msg);
+                    setBannerMsg('');
+                  } else {
+                    setBannerMsg(msg);
+                    setBannerErr('');
+                  }
+                }}
+              />
+            </div>
+          ) : null}
+
           <div className="flex flex-wrap items-end justify-between gap-3">
             <div>
               <h2 className="font-heading text-xl font-bold text-[#0F172A]">

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Download, Eye, FileText, Loader2, Printer, RefreshCw } from 'lucide-react';
-import { apiRequest } from '../api/client';
+import { apiRequest, downloadAuthenticatedPdf, getSalarySlipPdfUrl } from '../api/client';
 import {
   SalarySlipPreviewModal,
   type SalarySlipSnapshotUI,
@@ -33,6 +33,8 @@ export function EmployeeSalarySlipsSection() {
   const [loading, setLoading] = useState(false);
   const [filterMonth, setFilterMonth] = useState('');
   const [filterYear, setFilterYear] = useState('');
+  const [downloadingId, setDownloadingId] = useState<string | null>(null);
+  const [downloadErr, setDownloadErr] = useState('');
   const [previewSlip, setPreviewSlip] = useState<{
     id: string;
     snapshot: SalarySlipSnapshotUI;
@@ -118,6 +120,12 @@ export function EmployeeSalarySlipsSection() {
         </div>
       </div>
 
+      {downloadErr ? (
+        <div className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-[12px] text-red-700">
+          {downloadErr}
+        </div>
+      ) : null}
+
       {loading ? (
         <div className="flex items-center justify-center py-8 text-[13px] text-[#64748B]">
           <Loader2 className="mr-2 h-4 w-4 animate-spin text-[#1D4ED8]" />
@@ -185,16 +193,38 @@ export function EmployeeSalarySlipsSection() {
                   <Eye className="h-3.5 w-3.5" />
                   <span>Preview</span>
                 </button>
-                <a
-                  href={`/api/employee/salary-slips/${slip.id}/pdf`}
-                  download={`${slip.slipNumber}.pdf`}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-[#1D4ED8] px-3.5 py-2 text-[12px] font-semibold text-white hover:bg-[#1E40AF]"
+                <button
+                  type="button"
+                  disabled={downloadingId === slip.id}
+                  onClick={async () => {
+                    setDownloadingId(slip.id);
+                    setDownloadErr('');
+                    try {
+                      const monthName = MONTHS[(slip.salaryMonth || 1) - 1] || 'Month';
+                      const code = slip.slipSnapshot?.employee?.employeeCode || 'EMPLOYEE';
+                      await downloadAuthenticatedPdf(
+                        `/api/employee/salary-slips/${slip.id}/pdf`,
+                        `LCAPTECH_Salary_Slip_${code}_${monthName}_${slip.salaryYear}.pdf`
+                      );
+                    } catch (err: any) {
+                      setDownloadErr(err.message || 'Unable to download salary slip PDF.');
+                    } finally {
+                      setDownloadingId(null);
+                    }
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-[#1D4ED8] px-3.5 py-2 text-[12px] font-semibold text-white hover:bg-[#1E40AF] disabled:opacity-60"
                 >
-                  <Download className="h-3.5 w-3.5" />
-                  <span>Download Salary Slip PDF</span>
-                </a>
+                  {downloadingId === slip.id ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Download className="h-3.5 w-3.5" />
+                  )}
+                  <span>
+                    {downloadingId === slip.id ? 'Downloading...' : 'Download Salary Slip PDF'}
+                  </span>
+                </button>
                 <a
-                  href={`/api/employee/salary-slips/${slip.id}/pdf?inline=true`}
+                  href={getSalarySlipPdfUrl('employee', slip.id, true)}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="inline-flex items-center gap-1.5 rounded-xl border border-[#CBD5E1] bg-white px-3 py-2 text-[12px] font-semibold text-[#334155] hover:bg-[#F1F5F9]"

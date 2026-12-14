@@ -7,6 +7,28 @@ function fmtInr(val: number | null | undefined): string {
   return `INR ${n.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 }
 
+const MONTH_NAMES_FILE = [
+  'January',
+  'February',
+  'March',
+  'April',
+  'May',
+  'June',
+  'July',
+  'August',
+  'September',
+  'October',
+  'November',
+  'December',
+];
+
+export function buildSalarySlipFilename(snapshot: SalarySlipSnapshot): string {
+  const safeCode = (snapshot.employee?.employeeCode || 'EMPLOYEE').replace(/[^A-Za-z0-9_-]/g, '-');
+  const monthName = MONTH_NAMES_FILE[(snapshot.salaryMonth || 1) - 1] || 'Month';
+  const year = snapshot.salaryYear || new Date().getFullYear();
+  return `LCAPTECH_Salary_Slip_${safeCode}_${monthName}_${year}.pdf`;
+}
+
 export async function generateSalarySlipPdfBuffer(
   snapshot: SalarySlipSnapshot
 ): Promise<Buffer> {

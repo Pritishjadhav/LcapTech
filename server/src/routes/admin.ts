@@ -4108,7 +4108,16 @@ router.get('/receipts', async (req, res, next) => {
 router.get('/receipts/:id/pdf', async (req, res, next) => {
   try {
     const receipt = await prisma.paymentReceipt.findUnique({ where: { id: req.params.id } });
-    if (!receipt || !fs.existsSync(receipt.receiptFilePath)) {
+    if (!receipt) {
+      res.status(404).json({ error: 'Receipt PDF not found.' });
+      return;
+    }
+
+    let pdfPath = receipt.receiptFilePath;
+    if (!fs.existsSync(pdfPath) && receipt.receiptSnapshot) {
+      pdfPath = await generateSalaryReceiptPDF(receipt.receiptSnapshot as any);
+    }
+    if (!fs.existsSync(pdfPath)) {
       res.status(404).json({ error: 'Receipt PDF not found.' });
       return;
     }
@@ -4119,7 +4128,7 @@ router.get('/receipts/:id/pdf', async (req, res, next) => {
       'Content-Disposition',
       `${disposition}; filename="${receipt.receiptNumber}.pdf"`
     );
-    fs.createReadStream(receipt.receiptFilePath).pipe(res);
+    fs.createReadStream(pdfPath).pipe(res);
   } catch (err) {
     next(err);
   }

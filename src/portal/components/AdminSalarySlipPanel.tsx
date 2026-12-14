@@ -8,7 +8,7 @@ import {
   Loader2,
   Save,
 } from 'lucide-react';
-import { apiRequest } from '../api/client';
+import { apiRequest, downloadAuthenticatedPdf } from '../api/client';
 import {
   SalarySlipPreviewModal,
   type SalarySlipSnapshotUI,
@@ -409,6 +409,7 @@ export function AdminSalarySlipsWorkspaceSection({
   const [payMethod, setPayMethod] = useState('BANK_TRANSFER');
   const [payRef, setPayRef] = useState('');
   const [recordingPay, setRecordingPay] = useState(false);
+  const [downloadingId, setDownloadingId] = useState<string | null>(null);
 
   const loadSlips = useCallback(async () => {
     try {
@@ -677,14 +678,33 @@ export function AdminSalarySlipsWorkspaceSection({
                     <Eye className="h-3.5 w-3.5" />
                     <span>Preview</span>
                   </button>
-                  <a
-                    href={`/api/admin/salary-slips/${slip.id}/pdf`}
-                    download={`${slip.slipNumber}.pdf`}
-                    className="inline-flex items-center gap-1.5 rounded-xl bg-[#1D4ED8] px-3 py-1.5 text-[12px] font-semibold text-white hover:bg-[#1E40AF]"
+                  <button
+                    type="button"
+                    disabled={downloadingId === slip.id}
+                    onClick={async () => {
+                      setDownloadingId(slip.id);
+                      try {
+                        const monthName = MONTHS[(slip.salaryMonth || 1) - 1] || 'Month';
+                        const code = slip.slipSnapshot?.employee?.employeeCode || 'EMPLOYEE';
+                        await downloadAuthenticatedPdf(
+                          `/api/admin/salary-slips/${slip.id}/pdf`,
+                          `LCAPTECH_Salary_Slip_${code}_${monthName}_${slip.salaryYear}.pdf`
+                        );
+                      } catch (err: any) {
+                        onNotify(err.message || 'Unable to download salary slip PDF.', true);
+                      } finally {
+                        setDownloadingId(null);
+                      }
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-[#1D4ED8] px-3 py-1.5 text-[12px] font-semibold text-white hover:bg-[#1E40AF] disabled:opacity-60"
                   >
-                    <Download className="h-3.5 w-3.5" />
-                    <span>Download PDF</span>
-                  </a>
+                    {downloadingId === slip.id ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Download className="h-3.5 w-3.5" />
+                    )}
+                    <span>{downloadingId === slip.id ? 'Downloading...' : 'Download PDF'}</span>
+                  </button>
                   {slip.paymentStatus !== 'PAID' ? (
                     <button
                       type="button"

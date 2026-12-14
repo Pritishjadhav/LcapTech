@@ -85,3 +85,38 @@ export function getReceiptPdfUrl(
   const prefix = role === 'admin' ? '/api/admin/receipts' : '/api/employee/receipts';
   return `${API_BASE}${prefix}/${receiptId}/pdf${inline ? '?inline=true' : ''}`;
 }
+
+export function getSalarySlipPdfUrl(
+  role: 'employee' | 'admin',
+  slipId: string,
+  inline = false
+): string {
+  const prefix = role === 'admin' ? '/api/admin/salary-slips' : '/api/employee/salary-slips';
+  return `${API_BASE}${prefix}/${slipId}/pdf${inline ? '?inline=true' : ''}`;
+}
+
+export async function downloadAuthenticatedPdf(
+  path: string,
+  fallbackFilename: string
+): Promise<void> {
+  const url = path.startsWith('http') ? path : `${API_BASE}${path}`;
+  const res = await fetch(url, { credentials: 'include' });
+  if (!res.ok) {
+    const errJson = await res.json().catch(() => null);
+    throw new Error(errJson?.error || `Failed to download PDF (status ${res.status}).`);
+  }
+
+  const blob = await res.blob();
+  const cd = res.headers.get('content-disposition') || '';
+  const match = cd.match(/filename="?([^"]+)"?/i);
+  const filename = match?.[1] || fallbackFilename;
+
+  const blobUrl = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = blobUrl;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  window.setTimeout(() => URL.revokeObjectURL(blobUrl), 1500);
+}

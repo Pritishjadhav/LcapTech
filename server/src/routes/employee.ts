@@ -24,7 +24,14 @@ import {
 } from '../middleware/auth.js';
 import { recordAuditLog } from '../services/audit.js';
 import { createNotification } from '../services/notifications.js';
-import { generateSalarySlipPdfBuffer } from '../services/pdfSalarySlip.js';
+import {
+  generateSalaryReceiptPDF,
+  type ReceiptSnapshotData,
+} from '../services/pdfReceipt.js';
+import {
+  buildSalarySlipFilename,
+  generateSalarySlipPdfBuffer,
+} from '../services/pdfSalarySlip.js';
 import type { SalarySlipSnapshot } from '../services/salarySlipService.js';
 import { publishPortalEvent } from '../services/realtime.js';
 import {
@@ -1699,7 +1706,13 @@ router.get('/receipts/:id/pdf', requireActiveAccount, async (req, res, next) => 
       return;
     }
 
-    if (!fs.existsSync(receipt.receiptFilePath)) {
+    let pdfPath = receipt.receiptFilePath;
+    if (!fs.existsSync(pdfPath) && receipt.receiptSnapshot) {
+      pdfPath = await generateSalaryReceiptPDF(
+        receipt.receiptSnapshot as unknown as ReceiptSnapshotData
+      );
+    }
+    if (!fs.existsSync(pdfPath)) {
       res.status(404).json({ error: 'Receipt PDF file is unavailable.' });
       return;
     }
@@ -1710,7 +1723,7 @@ router.get('/receipts/:id/pdf', requireActiveAccount, async (req, res, next) => 
       'Content-Disposition',
       `${disposition}; filename="${receipt.receiptNumber}.pdf"`
     );
-    fs.createReadStream(receipt.receiptFilePath).pipe(res);
+    fs.createReadStream(pdfPath).pipe(res);
   } catch (err) {
     next(err);
   }
@@ -1826,9 +1839,9 @@ router.get('/salary-slips/:id/pdf', requireActiveAccount, async (req, res, next)
       return;
     }
 
-    const pdfBuffer = await generateSalarySlipPdfBuffer(
-      slip.slipSnapshot as unknown as SalarySlipSnapshot
-    );
+    const snapshot = slip.slipSnapshot as unknown as SalarySlipSnapshot;
+    const pdfBuffer = await generateSalarySlipPdfBuffer(snapshot);
+    const filename = buildSalarySlipFilename(snapshot);
 
     await recordAuditLog({
       performedBy: req.auth!.userId,
@@ -1840,11 +1853,10 @@ router.get('/salary-slips/:id/pdf', requireActiveAccount, async (req, res, next)
 
     const disposition = req.query.inline === 'true' ? 'inline' : 'attachment';
     res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Length', String(pdfBuffer.length));
+    res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Cache-Control', 'no-store');
-    res.setHeader(
-      'Content-Disposition',
-      `${disposition}; filename="${slip.slipNumber}.pdf"`
-    );
+    res.setHeader('Content-Disposition', `${disposition}; filename="${filename}"`);
     res.send(pdfBuffer);
   } catch (err) {
     next(err);

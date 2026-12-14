@@ -1,4 +1,6 @@
-import { Download, Printer, X } from 'lucide-react';
+import { useState } from 'react';
+import { Download, Loader2, Printer, X } from 'lucide-react';
+import { downloadAuthenticatedPdf } from '../api/client';
 
 export interface SalarySlipSnapshotUI {
   slipNumber: string;
@@ -111,7 +113,25 @@ export function SalarySlipPreviewModal({
   pdfUrl?: string | null;
   onClose: () => void;
 }) {
+  const [downloading, setDownloading] = useState(false);
+  const [downloadErr, setDownloadErr] = useState('');
+
   if (!open || !snapshot) return null;
+
+  const handleDownload = async () => {
+    if (!pdfUrl || downloading) return;
+    setDownloading(true);
+    setDownloadErr('');
+    try {
+      const monthName = snapshot.monthLabel?.split(' ')[0] || String(snapshot.salaryMonth);
+      const fallback = `LCAPTECH_Salary_Slip_${snapshot.employee.employeeCode}_${monthName}_${snapshot.salaryYear}.pdf`;
+      await downloadAuthenticatedPdf(pdfUrl, fallback);
+    } catch (err: any) {
+      setDownloadErr(err.message || 'Unable to download salary slip PDF.');
+    } finally {
+      setDownloading(false);
+    }
+  };
 
   return (
     <div
@@ -131,14 +151,19 @@ export function SalarySlipPreviewModal({
           </div>
           <div className="flex items-center gap-2">
             {pdfUrl ? (
-              <a
-                href={pdfUrl}
-                download={`${snapshot.slipNumber}.pdf`}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-[#1D4ED8] px-3.5 py-2 text-[12.5px] font-semibold text-white hover:bg-[#1E40AF]"
+              <button
+                type="button"
+                onClick={handleDownload}
+                disabled={downloading}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-[#1D4ED8] px-3.5 py-2 text-[12.5px] font-semibold text-white hover:bg-[#1E40AF] disabled:opacity-60"
               >
-                <Download className="h-3.5 w-3.5" />
-                <span>Download Salary Slip PDF</span>
-              </a>
+                {downloading ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Download className="h-3.5 w-3.5" />
+                )}
+                <span>{downloading ? 'Preparing PDF...' : 'Download Salary Slip PDF'}</span>
+              </button>
             ) : null}
             <button
               type="button"
@@ -167,6 +192,11 @@ export function SalarySlipPreviewModal({
 
         {/* Scrollable A4 Preview Body */}
         <div className="overflow-y-auto p-4 sm:p-6 space-y-4 bg-white">
+          {downloadErr ? (
+            <div className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-[12px] text-red-700">
+              {downloadErr}
+            </div>
+          ) : null}
           <div className="flex flex-wrap items-start justify-between gap-4 border-b-2 border-[#1D4ED8] pb-4">
             <div>
               <p className="text-[18px] font-extrabold text-[#0B1F3A]">{snapshot.company.name}</p>

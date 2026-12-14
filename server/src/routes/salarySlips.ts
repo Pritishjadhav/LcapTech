@@ -5,7 +5,10 @@ import { prisma } from '../config/prisma.js';
 import { requireAuth, requirePasswordChanged, requireRole } from '../middleware/auth.js';
 import { recordAuditLog } from '../services/audit.js';
 import { createNotification } from '../services/notifications.js';
-import { generateSalarySlipPdfBuffer } from '../services/pdfSalarySlip.js';
+import {
+  buildSalarySlipFilename,
+  generateSalarySlipPdfBuffer,
+} from '../services/pdfSalarySlip.js';
 import { publishPortalEvent } from '../services/realtime.js';
 import {
   calculateSalarySlipPreview,
@@ -544,9 +547,9 @@ router.get('/salary-slips/:id/pdf', async (req, res, next) => {
       return;
     }
 
-    const pdfBuffer = await generateSalarySlipPdfBuffer(
-      slip.slipSnapshot as unknown as SalarySlipSnapshot
-    );
+    const snapshot = slip.slipSnapshot as unknown as SalarySlipSnapshot;
+    const pdfBuffer = await generateSalarySlipPdfBuffer(snapshot);
+    const filename = buildSalarySlipFilename(snapshot);
 
     await recordAuditLog({
       performedBy: req.auth!.userId,
@@ -558,11 +561,10 @@ router.get('/salary-slips/:id/pdf', async (req, res, next) => {
 
     const disposition = req.query.inline === 'true' ? 'inline' : 'attachment';
     res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Length', String(pdfBuffer.length));
+    res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Cache-Control', 'no-store');
-    res.setHeader(
-      'Content-Disposition',
-      `${disposition}; filename="${slip.slipNumber}.pdf"`
-    );
+    res.setHeader('Content-Disposition', `${disposition}; filename="${filename}"`);
     res.send(pdfBuffer);
   } catch (err) {
     next(err);

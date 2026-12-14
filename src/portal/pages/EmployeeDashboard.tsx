@@ -599,15 +599,20 @@ export function EmployeeDashboard() {
   const handleSelectCalendarDateForLog = (dateISO: string) => {
     setLogErr('');
     setLogMsg('');
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(dateISO)) return;
     if (dateISO > todayISO) {
-      setLogErr('Future dates are not allowed.');
+      setLogErr('Future dates cannot be selected (Asia/Kolkata time).');
       return;
     }
     if (profileData?.dateOfJoining && dateISO < profileData.dateOfJoining) {
       setLogErr(`Dates before your joining date (${profileData.dateOfJoining}) are not eligible.`);
       return;
     }
-    const existing = calendarLogs.find((l) => l.workDate === dateISO);
+    setCalendarMonth(dateISO.slice(0, 7));
+
+    const existing =
+      calendarLogs.find((l) => l.workDate === dateISO) ||
+      workLogs.find((l) => l.workDate === dateISO);
     if (existing) {
       const isLocked =
         existing.approvalStatus === 'MANAGER_APPROVED' ||
@@ -615,7 +620,12 @@ export function EmployeeDashboard() {
         existing.approvalStatus === 'ADMIN_APPROVED' ||
         existing.paymentStatus !== 'UNPAID';
       if (!isLocked) {
-        startEditLog(existing as any);
+        setEditingLogId(existing.id);
+        setLogDate(existing.workDate);
+        setLogHours(String(Number(existing.hoursWorked)));
+        setLogProject(existing.projectName || '');
+        setLogDescription(existing.workDescription);
+        setLogRemarks(existing.remarks || '');
         return;
       }
       setEditingLogId(null);
@@ -1728,6 +1738,52 @@ export function EmployeeDashboard() {
               </div>
             )}
 
+            {(() => {
+              const selectedExisting =
+                calendarLogs.find((l) => l.workDate === logDate) ||
+                workLogs.find((l) => l.workDate === logDate);
+              const isSelectedLocked =
+                selectedExisting &&
+                (selectedExisting.approvalStatus === 'MANAGER_APPROVED' ||
+                  selectedExisting.approvalStatus === 'PENDING_ADMIN_APPROVAL' ||
+                  selectedExisting.approvalStatus === 'ADMIN_APPROVED' ||
+                  selectedExisting.paymentStatus !== 'UNPAID');
+              if (!isSelectedLocked || !selectedExisting) return null;
+              return (
+                <div className="mb-4 rounded-xl border border-[#BFDBFE] bg-[#EFF6FF]/70 p-4 text-xs space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-bold text-[#0F172A]">
+                      Work Log for {selectedExisting.workDate} — {Number(selectedExisting.hoursWorked)}h
+                    </span>
+                    <StatusBadge status={selectedExisting.approvalStatus} />
+                  </div>
+                  {selectedExisting.projectName ? (
+                    <p className="text-[#334155]">
+                      <span className="font-semibold">Project:</span> {selectedExisting.projectName}
+                    </p>
+                  ) : null}
+                  <p className="text-[#475569]">{selectedExisting.workDescription}</p>
+                  {selectedExisting.approvalStatus === 'ADMIN_APPROVED' ? (
+                    <div className="pt-1 flex items-center justify-between gap-2">
+                      <span className="text-[11px] text-[#64748B]">
+                        Approved work logs are locked to protect finalized payroll.
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCorrectionModalLog(selectedExisting as any);
+                          setCorrectionReason('');
+                        }}
+                        className="rounded-lg border border-[#CBD5E1] bg-white px-3 py-1.5 text-[11.5px] font-semibold text-[#1D4ED8] hover:bg-[#F8FAFC]"
+                      >
+                        Request Correction
+                      </button>
+                    </div>
+                  ) : null}
+                </div>
+              );
+            })()}
+
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
               <div>
                 <label className="block text-xs font-semibold text-[#0F172A] mb-1">Work Date</label>
@@ -1737,7 +1793,9 @@ export function EmployeeDashboard() {
                   max={todayISO}
                   disabled={!isActivated}
                   value={logDate}
-                  onChange={(e) => setLogDate(e.target.value)}
+                  onChange={(e) => {
+                    if (e.target.value) handleSelectCalendarDateForLog(e.target.value);
+                  }}
                   className="w-full rounded-xl border border-[#E2E8F0] px-3.5 py-2 text-sm disabled:bg-[#F8FAFC]"
                 />
               </div>
