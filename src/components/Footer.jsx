@@ -168,9 +168,9 @@ export function Footer() {
       <a
         href={SITE_INFO.phoneHref}
         aria-label={`Call ${SITE_INFO.name} at ${SITE_INFO.phoneDisplay}`}
-        className="lg:hidden fixed bottom-5 left-5 z-30 inline-flex items-center justify-center w-12 h-12 rounded-full bg-[#1D4ED8] text-white shadow-card hover:bg-brand-secondary transition-colors"
+        className="lg:hidden fixed bottom-4 left-4 z-30 inline-flex items-center justify-center w-10 h-10 rounded-full bg-[#1D4ED8]/95 backdrop-blur-xs text-white shadow-md hover:bg-brand-secondary transition-colors"
       >
-        <Phone className="w-5 h-5" aria-hidden="true" />
+        <Phone className="w-4 h-4" aria-hidden="true" />
       </a>
     </footer>
   );

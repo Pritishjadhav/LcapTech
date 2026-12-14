@@ -10,8 +10,8 @@ export function TechStrip() {
   const sectionRef = useRef(null);
   const shouldReduceMotion = useReducedMotion();
 
-  const hasEntered = useInView(sectionRef, { once: true, amount: 0.15 });
-  const sectionActive = useInView(sectionRef, { once: false, amount: 0.05 });
+  const hasEntered = useInView(sectionRef, { once: true, amount: 'some' });
+  const sectionActive = useInView(sectionRef, { once: false, amount: 'some' });
   const visible = shouldReduceMotion || hasEntered;
 
   const {
@@ -28,10 +28,10 @@ export function TechStrip() {
     <section
       ref={sectionRef}
       aria-labelledby="technology-ecosystem-heading"
-      className="bg-[#F8FAFC] py-14 sm:py-16 md:py-20 border-y border-[#E2E8F0] overflow-hidden"
+      className="bg-[#F8FAFC] py-10 sm:py-16 md:py-20 border-y border-[#E2E8F0] overflow-x-clip"
     >
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-10 xl:gap-12 items-center">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-7 sm:gap-10 xl:gap-12 items-center">
           {/* Left Side — Editorial Technology Ecosystem Introduction */}
           <motion.div
             initial={shouldReduceMotion ? { opacity: 1, y: 0 } : { opacity: 0, y: 16 }}

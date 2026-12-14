@@ -114,30 +114,33 @@ export function EcosystemShowcase({ platforms, visible, sectionActive }) {
 
   return (
     <div className="relative">
-      {/* Soft radial ice-blue ambient surface behind illustration */}
+      {/* Soft radial ice-blue ambient surface behind desktop illustration */}
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute -inset-4 rounded-3xl bg-[radial-gradient(ellipse_72%_70%_at_50%_46%,#EFF6FF_0%,#ECFEFF_44%,rgba(248,250,252,0)_76%)]"
+        className="hidden sm:block pointer-events-none absolute -inset-4 rounded-3xl bg-[radial-gradient(ellipse_72%_70%_at_50%_46%,#EFF6FF_0%,#ECFEFF_44%,rgba(248,250,252,0)_76%)]"
       />
 
       {/* Accessible Pause/Play control for continuous animations */}
       {!shouldReduceMotion && (
-        <div className="relative z-30 flex justify-end mb-2">
+        <div className="relative z-30 flex items-center justify-between sm:justify-end mb-2.5 sm:mb-2">
+          <span className="sm:hidden text-[11px] font-semibold uppercase tracking-[0.12em] text-[#1D4ED8]">
+            Connected Stack
+          </span>
           <button
             type="button"
             onClick={() => setUserPaused((p) => !p)}
             aria-label={userPaused ? 'Play ecosystem animation' : 'Pause ecosystem animation'}
             aria-pressed={userPaused}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[44px] rounded-lg border border-[#E2E8F0] bg-[#FFFFFF]/90 text-xs font-medium text-[#64748B] hover:text-[#1D4ED8] hover:border-[#93C5FD] transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1D4ED8]"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[36px] sm:min-h-[40px] rounded-full border border-[#DBEAFE] bg-[#FFFFFF] text-xs font-semibold text-[#475569] hover:text-[#1D4ED8] hover:border-[#93C5FD] shadow-2xs transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1D4ED8]"
           >
             {userPaused ? (
               <>
-                <Play className="w-3.5 h-3.5" aria-hidden="true" />
+                <Play className="w-3.5 h-3.5 text-[#1D4ED8]" aria-hidden="true" />
                 <span>Resume flow</span>
               </>
             ) : (
               <>
-                <Pause className="w-3.5 h-3.5" aria-hidden="true" />
+                <Pause className="w-3.5 h-3.5 text-[#1D4ED8]" aria-hidden="true" />
                 <span>Pause flow</span>
               </>
             )}
@@ -322,24 +325,74 @@ export function EcosystemShowcase({ platforms, visible, sectionActive }) {
         </div>
       </div>
 
-      {/* Mobile Compact Connected Composition (< 640px) */}
-      <div className="sm:hidden">
-        <div className="flex flex-col items-center mb-4">
-          <CentralBrandHub visible={visible} shouldReduceMotion={shouldReduceMotion} />
-          <svg width="240" height="22" viewBox="0 0 240 22" fill="none" aria-hidden="true" className="mt-1">
-            <line x1="120" y1="0" x2="120" y2="11" stroke="#93C5FD" strokeWidth="1.2" />
-            <line x1="36" y1="11" x2="204" y2="11" stroke="#CBD5E1" strokeWidth="1.1" />
-            <line x1="36" y1="11" x2="36" y2="22" stroke="#CBD5E1" strokeWidth="1.1" />
-            <line x1="120" y1="11" x2="120" y2="22" stroke="#CBD5E1" strokeWidth="1.1" />
-            <line x1="204" y1="11" x2="204" y2="22" stroke="#CBD5E1" strokeWidth="1.1" />
-            <circle cx="120" cy="11" r="2.5" fill="#1D4ED8" />
+      {/* Mobile Clean Connected Flow (< 640px) */}
+      <div className="sm:hidden relative z-10 rounded-2xl bg-[#FFFFFF] border border-[#E2E8F0] p-4 shadow-[0_6px_24px_-12px_rgba(15,23,42,0.08)]">
+        <div className="flex flex-col items-center">
+          <div className="relative z-10 rounded-2xl bg-gradient-to-b from-[#F8FAFC] to-[#EFF6FF] border border-[#DBEAFE] px-4 py-2.5">
+            <CentralBrandHub visible={true} shouldReduceMotion={shouldReduceMotion} />
+          </div>
+
+          {/* Animated twin-branch SVG flow connector */}
+          <svg
+            width="280"
+            height="34"
+            viewBox="0 0 280 34"
+            fill="none"
+            aria-hidden="true"
+            className="w-full max-w-[280px] h-[34px] overflow-visible"
+          >
+            <defs>
+              <linearGradient id="eco-mobile-signal" x1="70" y1="0" x2="210" y2="34" gradientUnits="userSpaceOnUse">
+                <stop stopColor="#1D4ED8" />
+                <stop offset="0.5" stopColor="#06B6D4" />
+                <stop offset="1" stopColor="#1D4ED8" />
+              </linearGradient>
+            </defs>
+            <path
+              d="M 140 0 C 140 16, 70 12, 70 34"
+              stroke="#BFDBFE"
+              strokeWidth="1.6"
+              strokeLinecap="round"
+            />
+            <path
+              d="M 140 0 C 140 16, 210 12, 210 34"
+              stroke="#BFDBFE"
+              strokeWidth="1.6"
+              strokeLinecap="round"
+            />
+            {isLooping && (
+              <>
+                <motion.path
+                  d="M 140 0 C 140 16, 70 12, 70 34"
+                  stroke="url(#eco-mobile-signal)"
+                  strokeWidth="2.4"
+                  strokeLinecap="round"
+                  strokeDasharray="18 80"
+                  initial={{ strokeDashoffset: 18, opacity: 0.2 }}
+                  animate={{ strokeDashoffset: [18, -68], opacity: [0.3, 1, 0.3] }}
+                  transition={{ duration: 2.2, repeat: Infinity, ease: 'easeInOut' }}
+                />
+                <motion.path
+                  d="M 140 0 C 140 16, 210 12, 210 34"
+                  stroke="url(#eco-mobile-signal)"
+                  strokeWidth="2.4"
+                  strokeLinecap="round"
+                  strokeDasharray="18 80"
+                  initial={{ strokeDashoffset: 18, opacity: 0.2 }}
+                  animate={{ strokeDashoffset: [18, -68], opacity: [0.3, 1, 0.3] }}
+                  transition={{ duration: 2.2, delay: 1.1, repeat: Infinity, ease: 'easeInOut' }}
+                />
+              </>
+            )}
+            <circle cx="140" cy="4" r="3" fill="#1D4ED8" />
           </svg>
         </div>
 
-        <div className="grid grid-cols-3 gap-2.5 mb-4">
-          {platforms.map((platform) => {
+        <div className="relative z-10 grid grid-cols-2 gap-2.5">
+          {platforms.map((platform, idx) => {
             const LogoMark = PLATFORM_LOGO_MAP[platform.id];
             const isSelected = activeId === platform.id;
+            const cfg = DESKTOP_LAYOUT[platform.id];
 
             return (
               <button
@@ -348,22 +401,43 @@ export function EcosystemShowcase({ platforms, visible, sectionActive }) {
                 onClick={() => setSelectedId(platform.id)}
                 aria-pressed={isSelected}
                 className={[
-                  'flex flex-col items-center justify-center gap-2 px-2 py-3 rounded-xl min-h-[82px] transition-all duration-200',
+                  'relative flex items-center gap-2.5 px-3 py-2.5 rounded-xl min-h-[58px] text-left transition-all duration-200',
                   'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1D4ED8]',
                   isSelected
-                    ? 'bg-[#FFFFFF] border border-[#1D4ED8]/45 shadow-xs'
-                    : 'bg-[#FFFFFF]/65 border border-[#E2E8F0]',
+                    ? 'bg-[#EFF6FF] border border-[#1D4ED8] shadow-[0_4px_14px_-6px_rgba(29,78,216,0.28)]'
+                    : 'bg-[#FFFFFF] border border-[#E2E8F0] hover:border-[#93C5FD]',
                 ].join(' ')}
               >
-                {LogoMark && <LogoMark className="w-10 h-10 shrink-0" />}
-                <span
-                  className={[
-                    'text-[11px] font-semibold leading-tight text-center',
-                    isSelected ? 'text-[#1D4ED8]' : 'text-[#0F172A]',
-                  ].join(' ')}
-                >
-                  {platform.shortName}
-                </span>
+                {isLooping && cfg && (
+                  <motion.span
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-0 rounded-xl border border-[#06B6D4]/50"
+                    initial={{ opacity: 0 }}
+                    animate={{ opacity: [0, 0, 0.85, 0.5, 0, 0] }}
+                    transition={{
+                      duration: CYCLE_DURATION,
+                      times: cfg.illuminateWindow,
+                      repeat: Infinity,
+                      ease: ECO_EASE,
+                    }}
+                  />
+                )}
+                <div className="relative flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#F8FAFC] border border-[#E2E8F0]">
+                  {LogoMark && <LogoMark className="w-6 h-6 shrink-0" />}
+                </div>
+                <div className="min-w-0 flex-1">
+                  <span
+                    className={[
+                      'block text-[12px] font-semibold leading-snug truncate',
+                      isSelected ? 'text-[#1D4ED8]' : 'text-[#0F172A]',
+                    ].join(' ')}
+                  >
+                    {platform.shortName}
+                  </span>
+                  <span className="block text-[10px] text-[#64748B] font-medium">
+                    {idx % 2 === 0 ? 'Core Node' : 'Connected'}
+                  </span>
+                </div>
               </button>
             );
           })}
@@ -371,7 +445,7 @@ export function EcosystemShowcase({ platforms, visible, sectionActive }) {
       </div>
 
       {/* Integrated Platform Detail Panel (Smooth 350ms content transitions) */}
-      <div className="relative z-20 mt-4 sm:mt-2 rounded-2xl bg-[#FFFFFF] border border-[#E2E8F0] px-5 py-4 sm:px-6 sm:py-5 shadow-[0_6px_20px_-10px_rgba(15,23,42,0.08)]">
+      <div className="relative z-20 mt-3.5 sm:mt-2 rounded-2xl bg-[#FFFFFF] border border-[#E2E8F0] px-4 py-3.5 sm:px-6 sm:py-5 shadow-[0_6px_20px_-10px_rgba(15,23,42,0.08)]">
         <AnimatePresence mode="wait">
           <motion.div
             key={activePlatform.id}

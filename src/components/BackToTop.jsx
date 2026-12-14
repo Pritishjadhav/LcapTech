@@ -28,9 +28,9 @@ export function BackToTop() {
       type="button"
       onClick={scrollToTop}
       aria-label="Back to top"
-      className="fixed bottom-5 right-5 z-30 inline-flex items-center justify-center w-12 h-12 rounded-full bg-brand-blue text-white shadow-card hover:bg-brand-secondary transition-colors"
+      className="fixed bottom-4 right-4 sm:bottom-5 sm:right-5 z-30 inline-flex items-center justify-center w-10 h-10 sm:w-11 sm:h-11 rounded-full bg-brand-blue/95 backdrop-blur-xs text-white shadow-md hover:bg-brand-secondary transition-colors"
     >
-      <ArrowUp className="w-5 h-5" aria-hidden="true" />
+      <ArrowUp className="w-4 h-4 sm:w-5 sm:h-5" aria-hidden="true" />
     </button>
   );
 }
