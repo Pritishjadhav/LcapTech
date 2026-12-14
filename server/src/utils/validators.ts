@@ -70,6 +70,8 @@ export const employeeProfileSchema = z
     uanNotApplicable: z.boolean().optional().default(false),
     pfNumber: z.string().trim().min(6).max(30).optional().or(z.literal('')),
     pfNotApplicable: z.boolean().optional().default(false),
+    esicNumber: z.string().trim().min(6).max(30).optional().or(z.literal('')),
+    esicNotApplicable: z.boolean().optional().default(false),
     dateOfJoining: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Date must be YYYY-MM-DD.').optional().or(z.literal('')),
     dateOfBirth: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Date of birth must be YYYY-MM-DD.').optional().or(z.literal('')),
     residentialAddress: z.string().trim().max(400).optional().or(z.literal('')),

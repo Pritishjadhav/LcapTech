@@ -14,6 +14,7 @@ import managerRoutes from './routes/manager.js';
 import notificationRoutes from './routes/notifications.js';
 import leaveRoutes from './routes/leaves.js';
 import financeRoutes from './routes/finance.js';
+import salarySlipsRoutes from './routes/salarySlips.js';
 import eventsRoutes from './routes/events.js';
 
 export function createApp() {
@@ -54,6 +55,7 @@ export function createApp() {
   app.use('/api/auth', authRoutes);
   app.use('/api/employee', employeeRoutes);
   app.use('/api/manager', managerRoutes);
+  app.use('/api/admin', salarySlipsRoutes);
   app.use('/api/admin', adminRoutes);
   app.use('/api/notifications', notificationRoutes);
   app.use('/api/leaves', leaveRoutes);

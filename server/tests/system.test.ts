@@ -137,6 +137,7 @@ describe('LCAPTECH Employee Management & Payroll System (E2E API + DB)', () => {
       await prisma.workLog.deleteMany({ where: { employeeId: empProfileId } });
       await prisma.leaveBalanceTransaction.deleteMany({ where: { employeeId: empProfileId } });
       await prisma.leaveRequest.deleteMany({ where: { employeeId: empProfileId } });
+      await prisma.salarySlip.deleteMany({ where: { employeeId: empProfileId } });
       await prisma.profileChangeRequest.deleteMany({ where: { employeeId: empProfileId } });
       await prisma.employeeBankDetail.deleteMany({ where: { employeeId: empProfileId } });
       await prisma.managerAssignment.deleteMany({ where: { employeeId: empProfileId } });
@@ -2035,5 +2036,199 @@ describe('LCAPTECH Employee Management & Payroll System (E2E API + DB)', () => {
       env.passwordResetEnabled = prevEnabled;
       env.otpHmacSecret = prevSecret;
     }
+  });
+
+  it('configures salary structure, generates & finalizes PDF salary slips, enforces privacy/RBAC, and preserves historical snapshots', async () => {
+    // Log in fresh as Admin, Employee, and Manager
+    const admLogin = await request(app).post('/api/auth/login').send({
+      email: env.adminEmail,
+      password: process.env.ADMIN_SEED_PASSWORD,
+      expectedRole: 'ADMIN',
+    });
+    expect(admLogin.status).toBe(200);
+    const admCookie = extractSessionCookie(admLogin);
+
+    const empLogin = await request(app).post('/api/auth/login').send({
+      email: empEmail,
+      password: 'EmpRecovered@2026',
+      expectedRole: 'EMPLOYEE',
+    });
+    expect(empLogin.status).toBe(200);
+    const eCookie = extractSessionCookie(empLogin);
+
+    const mgrLogin = await request(app).post('/api/auth/login').send({
+      email: mgrAEmail,
+      password: 'MgrRecovered@2026',
+      expectedRole: 'MANAGER',
+    });
+    expect(mgrLogin.status).toBe(200);
+    const mCookie = extractSessionCookie(mgrLogin);
+
+    // 1. Employee saves ESIC number (AES-256-GCM encrypted)
+    const empProfRes = await request(app).get('/api/employee/profile').set('Cookie', eCookie);
+    expect(empProfRes.status).toBe(200);
+    const curProf = empProfRes.body.profile;
+    const updProf = await request(app)
+      .put('/api/employee/profile')
+      .set('Cookie', eCookie)
+      .send({
+        fullName: curProf.fullName,
+        gender: curProf.gender || 'Male',
+        phoneNumber: curProf.phoneNumber || '9876543210',
+        esicNumber: '31001234560001001',
+        esicNotApplicable: false,
+        accountHolderName: curProf.bankDetails?.accountHolderName || curProf.fullName,
+        bankName: curProf.bankDetails?.bankName || 'HDFC Bank',
+        ifscCode: curProf.bankDetails?.ifscCode || 'HDFC0001234',
+      });
+    expect(updProf.status).toBe(200);
+
+    const afterProf = await request(app).get('/api/employee/profile').set('Cookie', eCookie);
+    expect(afterProf.body.profile.esicMasked).toBe('XXXXXXXXXXXXX1001');
+
+    // 2. Admin configures Salary Structure (percentage HRA & PF + overtime + advance + late cutting)
+    const structRes = await request(app)
+      .put(`/api/admin/employees/${empProfileId}/salary-structure`)
+      .set('Cookie', admCookie)
+      .send({
+        effectiveFrom: '2026-12-01',
+        wagesPerDay: 2000,
+        basicPlusDa: 0, // Use hourly work earnings cleanly without double counting
+        basicPlusDaType: 'FIXED',
+        hra: 20,
+        hraType: 'PERCENT',
+        washingAllowance: 500,
+        washingAllowanceType: 'FIXED',
+        daIncludedInBasic: true,
+        separateDa: 1000, // Must be ignored because daIncludedInBasic is true
+        overtimeRate: 1000,
+        miscAllowance: 300,
+        otherEarnings: 200,
+        pfContribution: 12,
+        pfType: 'PERCENT',
+        professionalTax: 200,
+        esicContribution: 0,
+        esicType: 'FIXED',
+        mlwfContribution: 25,
+        insuranceDeduction: 150,
+        salaryAdvanceBalance: 5000,
+        salaryAdvanceRecovery: 1000,
+        lateCutting: 100,
+        otherDeductions: 50,
+      });
+    expect(structRes.status).toBe(200);
+
+    // 3. Manager & Employee blocked from Admin salary slip endpoints (403)
+    const mgrPreview = await request(app)
+      .post('/api/admin/salary-slips/preview')
+      .set('Cookie', mCookie)
+      .send({ employeeId: empProfileId, month: 12, year: 2026 });
+    expect(mgrPreview.status).toBe(403);
+
+    const empPreview = await request(app)
+      .post('/api/admin/salary-slips/preview')
+      .set('Cookie', eCookie)
+      .send({ employeeId: empProfileId, month: 12, year: 2026 });
+    expect(empPreview.status).toBe(403);
+
+    // 4. Admin previews December 2026 salary slip with 2 overtime hours
+    const previewRes = await request(app)
+      .post('/api/admin/salary-slips/preview')
+      .set('Cookie', admCookie)
+      .send({
+        employeeId: empProfileId,
+        month: 12,
+        year: 2026,
+        overtimeHours: 2,
+      });
+    expect(previewRes.status).toBe(200);
+    const pSnap = previewRes.body.preview;
+    expect(pSnap.attendance.absentDays).toBe(0);
+    expect(pSnap.attendance.totalCalendarDays).toBe(31);
+    expect(pSnap.earnings.separateDa).toBe(0); // DA not double-counted
+    expect(pSnap.earnings.overtimeAmount).toBe(2000);
+    expect(pSnap.advance.remainingBalance).toBe(4000);
+    // Privacy: No Aadhaar, no client billing/revenue/profit
+    const snapJson = JSON.stringify(pSnap);
+    expect(snapJson).not.toContain('clientBillingRate');
+    expect(snapJson).not.toContain('grossProfit');
+    expect(snapJson).not.toContain('aadhaar');
+
+    // 5. Finalize salary slip & prevent duplicate finalization (409)
+    const finRes = await request(app)
+      .post('/api/admin/salary-slips/finalize')
+      .set('Cookie', admCookie)
+      .send({
+        employeeId: empProfileId,
+        month: 12,
+        year: 2026,
+        overtimeHours: 2,
+      });
+    expect(finRes.status).toBe(201);
+    const slipId = finRes.body.salarySlip.id;
+    const netPayable = finRes.body.salarySlip.netPayableSalary;
+    expect(netPayable).toBeGreaterThan(0);
+
+    const dupFin = await request(app)
+      .post('/api/admin/salary-slips/finalize')
+      .set('Cookie', admCookie)
+      .send({
+        employeeId: empProfileId,
+        month: 12,
+        year: 2026,
+        overtimeHours: 2,
+      });
+    expect(dupFin.status).toBe(409);
+
+    // 6. Admin records payment & prevents duplicate payment (409)
+    const payRes = await request(app)
+      .post(`/api/admin/salary-slips/${slipId}/record-payment`)
+      .set('Cookie', admCookie)
+      .send({
+        amountPaid: netPayable,
+        paymentDate: '2026-12-31',
+        paymentMethod: 'NEFT',
+        transactionReference: `NEFT-${runTag}`,
+      });
+    expect(payRes.status).toBe(200);
+    expect(payRes.body.salarySlip.paymentStatus).toBe('PAID');
+
+    const dupPay = await request(app)
+      .post(`/api/admin/salary-slips/${slipId}/record-payment`)
+      .set('Cookie', admCookie)
+      .send({
+        amountPaid: 100,
+        paymentDate: '2026-12-31',
+        paymentMethod: 'NEFT',
+        transactionReference: `NEFT-DUP-${runTag}`,
+      });
+    expect(dupPay.status).toBe(409);
+
+    // 7. Admin & Employee PDF download returns valid PDF buffer, Manager blocked (403)
+    const admPdf = await request(app)
+      .get(`/api/admin/salary-slips/${slipId}/pdf`)
+      .set('Cookie', admCookie);
+    expect(admPdf.status).toBe(200);
+    expect(admPdf.headers['content-type']).toContain('application/pdf');
+    expect((admPdf.body as Buffer).subarray(0, 5).toString('utf8')).toBe('%PDF-');
+
+    const empList = await request(app)
+      .get('/api/employee/salary-slips?month=12&year=2026')
+      .set('Cookie', eCookie);
+    expect(empList.status).toBe(200);
+    expect(empList.body.salarySlips.length).toBe(1);
+    expect(empList.body.salarySlips[0].paymentStatus).toBe('PAID');
+
+    const empPdf = await request(app)
+      .get(`/api/employee/salary-slips/${slipId}/pdf`)
+      .set('Cookie', eCookie);
+    expect(empPdf.status).toBe(200);
+    expect(empPdf.headers['content-type']).toContain('application/pdf');
+    expect((empPdf.body as Buffer).subarray(0, 5).toString('utf8')).toBe('%PDF-');
+
+    const mgrEmpPdf = await request(app)
+      .get(`/api/employee/salary-slips/${slipId}/pdf`)
+      .set('Cookie', mCookie);
+    expect(mgrEmpPdf.status).toBe(403);
   });
 });

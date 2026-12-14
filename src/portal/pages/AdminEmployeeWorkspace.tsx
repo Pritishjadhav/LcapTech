@@ -38,6 +38,10 @@ import {
 import { apiRequest, getReceiptPdfUrl } from '../api/client';
 import { AdminLeaveConfigPanel } from '../components/AdminLeaveConfigPanel';
 import { ReceiptViewerModal } from '../components/ReceiptViewerModal';
+import {
+  AdminSalarySlipsWorkspaceSection,
+  AdminSalaryStructureCard,
+} from '../components/AdminSalarySlipPanel';
 import { PortalFooter } from '../components/PortalFooter';
 import { useRealtimeSync } from '../hooks/useRealtimeSync';
 
@@ -1758,6 +1762,20 @@ export function AdminEmployeeWorkspace() {
                         </div>
                       </div>
                     </div>
+
+                    <AdminSalaryStructureCard
+                      employeeId={employee.id}
+                      todayISO={getTodayKolkataISO()}
+                      onNotify={(msg, isErr) => {
+                        if (isErr) {
+                          setBannerErr(msg);
+                          setBannerMsg('');
+                        } else {
+                          setBannerMsg(msg);
+                          setBannerErr('');
+                        }
+                      }}
+                    />
                   </div>
                 )}
 
@@ -1844,6 +1862,20 @@ export function AdminEmployeeWorkspace() {
                         </table>
                       </div>
                     </div>
+
+                    <AdminSalaryStructureCard
+                      employeeId={employee.id}
+                      todayISO={getTodayKolkataISO()}
+                      onNotify={(msg, isErr) => {
+                        if (isErr) {
+                          setBannerErr(msg);
+                          setBannerMsg('');
+                        } else {
+                          setBannerMsg(msg);
+                          setBannerErr('');
+                        }
+                      }}
+                    />
                   </div>
                 )}
 
@@ -1969,6 +2001,19 @@ export function AdminEmployeeWorkspace() {
                 {/* 10. SALARY & PAYMENTS */}
                 {activeSection === 'salary_payments' && (
                   <div className="space-y-5">
+                    <AdminSalarySlipsWorkspaceSection
+                      employeeId={employee.id}
+                      todayISO={getTodayKolkataISO()}
+                      onNotify={(msg, isErr) => {
+                        if (isErr) {
+                          setBannerErr(msg);
+                          setBannerMsg('');
+                        } else {
+                          setBannerMsg(msg);
+                          setBannerErr('');
+                        }
+                      }}
+                    />
                     <div className="rounded-2xl border border-[#E2E8F0] bg-white p-5 shadow-2xs space-y-4">
                       <div className="flex flex-wrap items-center justify-between gap-3">
                         <h2 className="text-[16px] font-bold text-[#0F172A]">

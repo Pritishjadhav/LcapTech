@@ -31,6 +31,7 @@ import { NotificationsPanel } from '../components/NotificationsPanel';
 import { ReceiptViewerModal } from '../components/ReceiptViewerModal';
 import { SignaturePearlOverview } from '../components/SignaturePearlOverview';
 import { EmployeeLeavePanel } from '../components/EmployeeLeavePanel';
+import { EmployeeSalarySlipsSection } from '../components/EmployeeSalarySlipsSection';
 import {
   WorkCalendar,
   WorkCalendarSummary,
@@ -143,6 +144,8 @@ export function EmployeeDashboard() {
     uanNotApplicable: false,
     pfNumber: '',
     pfNotApplicable: false,
+    esicNumber: '',
+    esicNotApplicable: false,
     dateOfJoining: '',
     dateOfBirth: '',
     residentialAddress: '',
@@ -282,6 +285,8 @@ export function EmployeeDashboard() {
         uanNotApplicable: Boolean(res.profile.uanNotApplicable),
         pfNumber: '',
         pfNotApplicable: Boolean(res.profile.pfNotApplicable),
+        esicNumber: '',
+        esicNotApplicable: Boolean(res.profile.esicNotApplicable),
         dateOfJoining: res.profile.dateOfJoining || '',
         dateOfBirth: res.profile.dateOfBirth || '',
         residentialAddress: res.profile.residentialAddress || '',
@@ -995,6 +1000,44 @@ export function EmployeeDashboard() {
                   />
                 </div>
                 <div>
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="text-xs font-semibold text-[#0F172A]">ESIC Number</label>
+                    <label className="inline-flex items-center gap-1.5 text-[11px] text-[#475569]">
+                      <input
+                        type="checkbox"
+                        disabled={!profileEditing}
+                        checked={profileForm.esicNotApplicable}
+                        onChange={(e) => {
+                          setProfileDirty(true);
+                          setProfileForm({
+                            ...profileForm,
+                            esicNotApplicable: e.target.checked,
+                            esicNumber: e.target.checked ? '' : profileForm.esicNumber,
+                          });
+                        }}
+                      />
+                      <span>N/A</span>
+                    </label>
+                  </div>
+                  <input
+                    type="text"
+                    disabled={!profileEditing || profileForm.esicNotApplicable}
+                    placeholder={
+                      profileForm.esicNotApplicable
+                        ? 'Marked as Not Applicable'
+                        : profileData?.esicMasked
+                          ? `Saved: ${profileData.esicMasked}`
+                          : '10-17 digit ESIC number'
+                    }
+                    value={profileForm.esicNumber}
+                    onChange={(e) => {
+                      setProfileDirty(true);
+                      setProfileForm({ ...profileForm, esicNumber: e.target.value });
+                    }}
+                    className="w-full rounded-xl border border-[#E2E8F0] px-3.5 py-2 text-sm disabled:bg-[#F8FAFC]"
+                  />
+                </div>
+                <div>
                   <label className="block text-xs font-semibold text-[#0F172A] mb-1">
                     Date of Birth
                   </label>
@@ -1153,6 +1196,44 @@ export function EmployeeDashboard() {
                   />
                 </div>
                 <div>
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="text-xs font-semibold text-[#0F172A]">ESIC Number</label>
+                    <label className="inline-flex items-center gap-1.5 text-[11px] text-[#475569]">
+                      <input
+                        type="checkbox"
+                        disabled={!profileEditing}
+                        checked={profileForm.esicNotApplicable}
+                        onChange={(e) => {
+                          setProfileDirty(true);
+                          setProfileForm({
+                            ...profileForm,
+                            esicNotApplicable: e.target.checked,
+                            esicNumber: e.target.checked ? '' : profileForm.esicNumber,
+                          });
+                        }}
+                      />
+                      <span>N/A</span>
+                    </label>
+                  </div>
+                  <input
+                    type="text"
+                    disabled={!profileEditing || profileForm.esicNotApplicable}
+                    placeholder={
+                      profileForm.esicNotApplicable
+                        ? 'Marked as Not Applicable'
+                        : profileData?.esicMasked
+                          ? `Saved: ${profileData.esicMasked}`
+                          : '10-17 digit ESIC number'
+                    }
+                    value={profileForm.esicNumber}
+                    onChange={(e) => {
+                      setProfileDirty(true);
+                      setProfileForm({ ...profileForm, esicNumber: e.target.value });
+                    }}
+                    className="w-full rounded-xl border border-[#E2E8F0] px-3.5 py-2 text-sm disabled:bg-[#F8FAFC]"
+                  />
+                </div>
+                <div>
                   <label className="block text-xs font-semibold text-[#0F172A] mb-1">
                     Department
                   </label>
@@ -1200,6 +1281,44 @@ export function EmployeeDashboard() {
                   />
                 </div>
                 <div>
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="text-xs font-semibold text-[#0F172A]">ESIC Number</label>
+                    <label className="inline-flex items-center gap-1.5 text-[11px] text-[#475569]">
+                      <input
+                        type="checkbox"
+                        disabled={!profileEditing}
+                        checked={profileForm.esicNotApplicable}
+                        onChange={(e) => {
+                          setProfileDirty(true);
+                          setProfileForm({
+                            ...profileForm,
+                            esicNotApplicable: e.target.checked,
+                            esicNumber: e.target.checked ? '' : profileForm.esicNumber,
+                          });
+                        }}
+                      />
+                      <span>N/A</span>
+                    </label>
+                  </div>
+                  <input
+                    type="text"
+                    disabled={!profileEditing || profileForm.esicNotApplicable}
+                    placeholder={
+                      profileForm.esicNotApplicable
+                        ? 'Marked as Not Applicable'
+                        : profileData?.esicMasked
+                          ? `Saved: ${profileData.esicMasked}`
+                          : '10-17 digit ESIC number'
+                    }
+                    value={profileForm.esicNumber}
+                    onChange={(e) => {
+                      setProfileDirty(true);
+                      setProfileForm({ ...profileForm, esicNumber: e.target.value });
+                    }}
+                    className="w-full rounded-xl border border-[#E2E8F0] px-3.5 py-2 text-sm disabled:bg-[#F8FAFC]"
+                  />
+                </div>
+                <div>
                   <label className="block text-xs font-semibold text-[#0F172A] mb-1">Bank Name</label>
                   <input
                     type="text"
@@ -1211,6 +1330,44 @@ export function EmployeeDashboard() {
                       setProfileForm({ ...profileForm, bankName: e.target.value });
                     }}
                     placeholder="HDFC Bank"
+                    className="w-full rounded-xl border border-[#E2E8F0] px-3.5 py-2 text-sm disabled:bg-[#F8FAFC]"
+                  />
+                </div>
+                <div>
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="text-xs font-semibold text-[#0F172A]">ESIC Number</label>
+                    <label className="inline-flex items-center gap-1.5 text-[11px] text-[#475569]">
+                      <input
+                        type="checkbox"
+                        disabled={!profileEditing}
+                        checked={profileForm.esicNotApplicable}
+                        onChange={(e) => {
+                          setProfileDirty(true);
+                          setProfileForm({
+                            ...profileForm,
+                            esicNotApplicable: e.target.checked,
+                            esicNumber: e.target.checked ? '' : profileForm.esicNumber,
+                          });
+                        }}
+                      />
+                      <span>N/A</span>
+                    </label>
+                  </div>
+                  <input
+                    type="text"
+                    disabled={!profileEditing || profileForm.esicNotApplicable}
+                    placeholder={
+                      profileForm.esicNotApplicable
+                        ? 'Marked as Not Applicable'
+                        : profileData?.esicMasked
+                          ? `Saved: ${profileData.esicMasked}`
+                          : '10-17 digit ESIC number'
+                    }
+                    value={profileForm.esicNumber}
+                    onChange={(e) => {
+                      setProfileDirty(true);
+                      setProfileForm({ ...profileForm, esicNumber: e.target.value });
+                    }}
                     className="w-full rounded-xl border border-[#E2E8F0] px-3.5 py-2 text-sm disabled:bg-[#F8FAFC]"
                   />
                 </div>
@@ -1238,6 +1395,44 @@ export function EmployeeDashboard() {
                   />
                 </div>
                 <div>
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="text-xs font-semibold text-[#0F172A]">ESIC Number</label>
+                    <label className="inline-flex items-center gap-1.5 text-[11px] text-[#475569]">
+                      <input
+                        type="checkbox"
+                        disabled={!profileEditing}
+                        checked={profileForm.esicNotApplicable}
+                        onChange={(e) => {
+                          setProfileDirty(true);
+                          setProfileForm({
+                            ...profileForm,
+                            esicNotApplicable: e.target.checked,
+                            esicNumber: e.target.checked ? '' : profileForm.esicNumber,
+                          });
+                        }}
+                      />
+                      <span>N/A</span>
+                    </label>
+                  </div>
+                  <input
+                    type="text"
+                    disabled={!profileEditing || profileForm.esicNotApplicable}
+                    placeholder={
+                      profileForm.esicNotApplicable
+                        ? 'Marked as Not Applicable'
+                        : profileData?.esicMasked
+                          ? `Saved: ${profileData.esicMasked}`
+                          : '10-17 digit ESIC number'
+                    }
+                    value={profileForm.esicNumber}
+                    onChange={(e) => {
+                      setProfileDirty(true);
+                      setProfileForm({ ...profileForm, esicNumber: e.target.value });
+                    }}
+                    className="w-full rounded-xl border border-[#E2E8F0] px-3.5 py-2 text-sm disabled:bg-[#F8FAFC]"
+                  />
+                </div>
+                <div>
                   <label className="block text-xs font-semibold text-[#0F172A] mb-1">
                     Confirm Account Number
                   </label>
@@ -1252,6 +1447,44 @@ export function EmployeeDashboard() {
                         ...profileForm,
                         confirmAccountNumber: e.target.value.replace(/\D/g, ''),
                       });
+                    }}
+                    className="w-full rounded-xl border border-[#E2E8F0] px-3.5 py-2 text-sm disabled:bg-[#F8FAFC]"
+                  />
+                </div>
+                <div>
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="text-xs font-semibold text-[#0F172A]">ESIC Number</label>
+                    <label className="inline-flex items-center gap-1.5 text-[11px] text-[#475569]">
+                      <input
+                        type="checkbox"
+                        disabled={!profileEditing}
+                        checked={profileForm.esicNotApplicable}
+                        onChange={(e) => {
+                          setProfileDirty(true);
+                          setProfileForm({
+                            ...profileForm,
+                            esicNotApplicable: e.target.checked,
+                            esicNumber: e.target.checked ? '' : profileForm.esicNumber,
+                          });
+                        }}
+                      />
+                      <span>N/A</span>
+                    </label>
+                  </div>
+                  <input
+                    type="text"
+                    disabled={!profileEditing || profileForm.esicNotApplicable}
+                    placeholder={
+                      profileForm.esicNotApplicable
+                        ? 'Marked as Not Applicable'
+                        : profileData?.esicMasked
+                          ? `Saved: ${profileData.esicMasked}`
+                          : '10-17 digit ESIC number'
+                    }
+                    value={profileForm.esicNumber}
+                    onChange={(e) => {
+                      setProfileDirty(true);
+                      setProfileForm({ ...profileForm, esicNumber: e.target.value });
                     }}
                     className="w-full rounded-xl border border-[#E2E8F0] px-3.5 py-2 text-sm disabled:bg-[#F8FAFC]"
                   />
@@ -1286,6 +1519,44 @@ export function EmployeeDashboard() {
                     onChange={(e) => {
                       setProfileDirty(true);
                       setProfileForm({ ...profileForm, branchName: e.target.value });
+                    }}
+                    className="w-full rounded-xl border border-[#E2E8F0] px-3.5 py-2 text-sm disabled:bg-[#F8FAFC]"
+                  />
+                </div>
+                <div>
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="text-xs font-semibold text-[#0F172A]">ESIC Number</label>
+                    <label className="inline-flex items-center gap-1.5 text-[11px] text-[#475569]">
+                      <input
+                        type="checkbox"
+                        disabled={!profileEditing}
+                        checked={profileForm.esicNotApplicable}
+                        onChange={(e) => {
+                          setProfileDirty(true);
+                          setProfileForm({
+                            ...profileForm,
+                            esicNotApplicable: e.target.checked,
+                            esicNumber: e.target.checked ? '' : profileForm.esicNumber,
+                          });
+                        }}
+                      />
+                      <span>N/A</span>
+                    </label>
+                  </div>
+                  <input
+                    type="text"
+                    disabled={!profileEditing || profileForm.esicNotApplicable}
+                    placeholder={
+                      profileForm.esicNotApplicable
+                        ? 'Marked as Not Applicable'
+                        : profileData?.esicMasked
+                          ? `Saved: ${profileData.esicMasked}`
+                          : '10-17 digit ESIC number'
+                    }
+                    value={profileForm.esicNumber}
+                    onChange={(e) => {
+                      setProfileDirty(true);
+                      setProfileForm({ ...profileForm, esicNumber: e.target.value });
                     }}
                     className="w-full rounded-xl border border-[#E2E8F0] px-3.5 py-2 text-sm disabled:bg-[#F8FAFC]"
                   />
@@ -2334,9 +2605,11 @@ export function EmployeeDashboard() {
         </div>
       )}
 
-      {/* PAYMENT RECEIPTS */}
+      {/* PAYMENT RECEIPTS & SALARY SLIPS */}
       {activeTab === 'receipts' && (
-        <div className="space-y-4">
+        <div className="space-y-6">
+          <EmployeeSalarySlipsSection />
+
           <div>
             <h2 className="font-heading text-xl font-bold text-[#0F172A]">
               Official Salary Payment Receipts

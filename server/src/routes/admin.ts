@@ -483,6 +483,7 @@ router.get('/employees/:id', async (req, res, next) => {
 
     const uanPlain = emp.encryptedUanNumber ? decryptField(emp.encryptedUanNumber) : null;
     const pfPlain = emp.encryptedPfNumber ? decryptField(emp.encryptedPfNumber) : null;
+    const esicPlain = emp.encryptedEsicNumber ? decryptField(emp.encryptedEsicNumber) : null;
     const sensitiveActive = isSensitiveSessionActive(req);
     const aadhaarPlain = sensitiveActive && emp.encryptedAadhaarNumber
       ? decryptField(emp.encryptedAadhaarNumber)
@@ -549,6 +550,7 @@ router.get('/employees/:id', async (req, res, next) => {
       encryptedPanNumber: _ep,
       encryptedUanNumber: _eu,
       encryptedPfNumber: _epf,
+      encryptedEsicNumber: _eesic,
       ...empSafe
     } = emp;
 
@@ -569,10 +571,12 @@ router.get('/employees/:id', async (req, res, next) => {
         panNumber: panPlain,
         uanNumber: sensitiveActive ? uanPlain : null,
         pfNumber: sensitiveActive ? pfPlain : null,
+        esicNumber: sensitiveActive ? esicPlain : null,
         aadhaarMasked: emp.aadhaarLast4 ? `XXXX-XXXX-${emp.aadhaarLast4}` : null,
         panMasked: emp.panMasked || null,
         uanMasked: uanPlain ? `XXXXXXXX${uanPlain.slice(-4)}` : null,
         pfMasked: pfPlain ? `XXXXXX${pfPlain.slice(-4)}` : null,
+        esicMasked: esicPlain ? `XXXXXX${esicPlain.slice(-4)}` : null,
         salaryOverview: {
           totalApprovedHours: totalApprovedHours.toFixed(2),
           totalSalaryEarned: totalSalaryEarned.toFixed(2),
@@ -765,7 +769,7 @@ router.post('/employees/:id/reveal-field', async (req, res, next) => {
   try {
     setNoStoreHeaders(res);
     const field = String(req.body?.field || '').trim();
-    if (!['aadhaar', 'pan', 'uan', 'pf', 'bankAccount'].includes(field)) {
+    if (!['aadhaar', 'pan', 'uan', 'pf', 'esic', 'bankAccount'].includes(field)) {
       res.status(400).json({ error: 'Invalid sensitive field requested.' });
       return;
     }
@@ -795,6 +799,12 @@ router.post('/employees/:id/reveal-field', async (req, res, next) => {
         ? 'Not Applicable'
         : emp.encryptedPfNumber
           ? decryptField(emp.encryptedPfNumber)
+          : null;
+    } else if (field === 'esic') {
+      value = emp.esicNotApplicable
+        ? 'Not Applicable'
+        : emp.encryptedEsicNumber
+          ? decryptField(emp.encryptedEsicNumber)
           : null;
     } else if (field === 'bankAccount') {
       value = emp.bankDetails?.encryptedAccountNumber
@@ -889,6 +899,7 @@ router.put('/employees/:id', async (req, res, next) => {
       gender,
       designation,
       department,
+      employmentType,
       dateOfJoining,
       accountStatus,
       verifyProfile,
@@ -898,8 +909,10 @@ router.put('/employees/:id', async (req, res, next) => {
       panNumber,
       uanNumber,
       pfNumber,
+      esicNumber,
       uanNotApplicable,
       pfNotApplicable,
+      esicNotApplicable,
       reportingManagerId,
       approvePendingChangeRequestId,
       bankVerificationStatus,
@@ -965,6 +978,10 @@ router.put('/employees/:id', async (req, res, next) => {
         typeof pfNumber === 'string' && pfNumber.trim() && !pfNumber.includes('X')
           ? pfNumber.trim()
           : null;
+      const cleanEsic =
+        typeof esicNumber === 'string' && esicNumber.trim() && !esicNumber.includes('X')
+          ? esicNumber.trim()
+          : null;
 
       await tx.employeeProfile.update({
         where: { id: emp.id },
@@ -983,6 +1000,7 @@ router.put('/employees/:id', async (req, res, next) => {
           ...(gender !== undefined ? { gender: String(gender).trim() || null } : {}),
           ...(designation !== undefined ? { designation: String(designation).trim() } : {}),
           ...(department !== undefined ? { department: String(department).trim() } : {}),
+          ...(employmentType !== undefined ? { employmentType: String(employmentType).trim() || null } : {}),
           ...(dateOfJoining ? { dateOfJoining: parseDateISO(dateOfJoining) } : {}),
           ...(cleanAadhaar
             ? {
@@ -998,8 +1016,10 @@ router.put('/employees/:id', async (req, res, next) => {
             : {}),
           ...(cleanUan ? { encryptedUanNumber: encryptField(cleanUan) } : {}),
           ...(cleanPf ? { encryptedPfNumber: encryptField(cleanPf) } : {}),
+          ...(cleanEsic ? { encryptedEsicNumber: encryptField(cleanEsic) } : {}),
           ...(uanNotApplicable !== undefined ? { uanNotApplicable: Boolean(uanNotApplicable) } : {}),
           ...(pfNotApplicable !== undefined ? { pfNotApplicable: Boolean(pfNotApplicable) } : {}),
+          ...(esicNotApplicable !== undefined ? { esicNotApplicable: Boolean(esicNotApplicable) } : {}),
           ...(verifyProfile || verifyKyc
             ? {
                 profileCompletionStatus: ProfileCompletionStatus.VERIFIED,

@@ -24,6 +24,8 @@ import {
 } from '../middleware/auth.js';
 import { recordAuditLog } from '../services/audit.js';
 import { createNotification } from '../services/notifications.js';
+import { generateSalarySlipPdfBuffer } from '../services/pdfSalarySlip.js';
+import type { SalarySlipSnapshot } from '../services/salarySlipService.js';
 import { publishPortalEvent } from '../services/realtime.js';
 import {
   decryptField,
@@ -449,6 +451,7 @@ router.get('/profile', async (req, res, next) => {
 
     const decryptedUan = decryptField(profile.encryptedUanNumber);
     const decryptedPf = decryptField(profile.encryptedPfNumber);
+    const decryptedEsic = decryptField(profile.encryptedEsicNumber);
 
     res.json({
       profile: {
@@ -468,6 +471,9 @@ router.get('/profile', async (req, res, next) => {
         pfMasked: decryptedPf ? maskIdentifier(decryptedPf, 4) : null,
         hasPf: Boolean(profile.encryptedPfNumber),
         pfNotApplicable: profile.pfNotApplicable,
+        esicMasked: decryptedEsic ? maskIdentifier(decryptedEsic, 4) : null,
+        hasEsic: Boolean(profile.encryptedEsicNumber),
+        esicNotApplicable: profile.esicNotApplicable,
         phoneNumber: profile.phoneNumber || '',
         dateOfBirth: profile.dateOfBirth ? formatDateISO(profile.dateOfBirth) : '',
         residentialAddress: profile.residentialAddress || '',
@@ -479,6 +485,7 @@ router.get('/profile', async (req, res, next) => {
         kycVerifiedAt: profile.kycVerifiedAt ? profile.kycVerifiedAt.toISOString() : null,
         designation: profile.designation || '',
         department: profile.department || '',
+        employmentType: profile.employmentType || '',
         dateOfJoining: profile.dateOfJoining ? formatDateISO(profile.dateOfJoining) : '',
         reportingManagerId: profile.reportingManagerId || '',
         pendingReportingManagerId: profile.pendingReportingManagerId || '',
@@ -574,6 +581,12 @@ router.put('/profile', async (req, res, next) => {
           ? encryptField(data.pfNumber)
           : existing.encryptedPfNumber;
 
+      const esicCipher = data.esicNotApplicable
+        ? null
+        : data.esicNumber
+          ? encryptField(data.esicNumber)
+          : existing.encryptedEsicNumber;
+
       const bankCipher = data.accountNumber
         ? encryptField(data.accountNumber)
         : existing.bankDetails?.encryptedAccountNumber || null;
@@ -653,6 +666,8 @@ router.put('/profile', async (req, res, next) => {
           uanNotApplicable: Boolean(data.uanNotApplicable),
           encryptedPfNumber: pfCipher,
           pfNotApplicable: Boolean(data.pfNotApplicable),
+          encryptedEsicNumber: esicCipher,
+          esicNotApplicable: Boolean(data.esicNotApplicable),
           phoneNumber: data.phoneNumber,
           ...(data.dateOfBirth !== undefined
             ? { dateOfBirth: data.dateOfBirth ? parseDateISO(data.dateOfBirth) : null }
@@ -1696,6 +1711,141 @@ router.get('/receipts/:id/pdf', requireActiveAccount, async (req, res, next) => 
       `${disposition}; filename="${receipt.receiptNumber}.pdf"`
     );
     fs.createReadStream(receipt.receiptFilePath).pipe(res);
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get('/salary-slips', requireActiveAccount, async (req, res, next) => {
+  try {
+    const profile = await prisma.employeeProfile.findUnique({
+      where: { userId: req.auth!.userId },
+      select: { id: true },
+    });
+    if (!profile) {
+      res.status(404).json({ error: 'Profile not found.' });
+      return;
+    }
+
+    const month = req.query.month ? Number(req.query.month) : undefined;
+    const year = req.query.year ? Number(req.query.year) : undefined;
+
+    const slips = await prisma.salarySlip.findMany({
+      where: {
+        employeeId: profile.id,
+        status: 'FINALIZED',
+        ...(month && Number.isInteger(month) ? { salaryMonth: month } : {}),
+        ...(year && Number.isInteger(year) ? { salaryYear: year } : {}),
+      },
+      orderBy: [{ salaryYear: 'desc' }, { salaryMonth: 'desc' }, { createdAt: 'desc' }],
+    });
+
+    res.json({
+      salarySlips: slips.map((s) => ({
+        id: s.id,
+        slipNumber: s.slipNumber,
+        salaryMonth: s.salaryMonth,
+        salaryYear: s.salaryYear,
+        periodStart: formatDateISO(s.periodStart),
+        periodEnd: formatDateISO(s.periodEnd),
+        approvedHours: Number(s.approvedHours),
+        overtimeHours: Number(s.overtimeHours),
+        grossEarnings: Number(s.grossEarnings),
+        lateCutting: Number(s.lateCutting),
+        adjustedEarnings: Number(s.adjustedEarnings),
+        totalDeductions: Number(s.totalDeductions),
+        netPayableSalary: Number(s.netPayableSalary),
+        amountPaid: Number(s.amountPaid),
+        outstandingBalance: Number(s.outstandingBalance),
+        paymentStatus: s.paymentStatus,
+        slipSnapshot: s.slipSnapshot,
+        finalizedAt: s.finalizedAt ? s.finalizedAt.toISOString() : null,
+      })),
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get('/salary-slips/:id', requireActiveAccount, async (req, res, next) => {
+  try {
+    const profile = await prisma.employeeProfile.findUnique({
+      where: { userId: req.auth!.userId },
+      select: { id: true },
+    });
+    if (!profile) {
+      res.status(404).json({ error: 'Profile not found.' });
+      return;
+    }
+
+    const slip = await prisma.salarySlip.findUnique({
+      where: { id: String(req.params.id) },
+    });
+    if (!slip || slip.employeeId !== profile.id || slip.status !== 'FINALIZED') {
+      res.status(404).json({ error: 'Salary slip not found.' });
+      return;
+    }
+
+    res.json({
+      salarySlip: {
+        ...slip,
+        periodStart: formatDateISO(slip.periodStart),
+        periodEnd: formatDateISO(slip.periodEnd),
+        approvedHours: Number(slip.approvedHours),
+        overtimeHours: Number(slip.overtimeHours),
+        grossEarnings: Number(slip.grossEarnings),
+        lateCutting: Number(slip.lateCutting),
+        adjustedEarnings: Number(slip.adjustedEarnings),
+        totalDeductions: Number(slip.totalDeductions),
+        netPayableSalary: Number(slip.netPayableSalary),
+        amountPaid: Number(slip.amountPaid),
+        outstandingBalance: Number(slip.outstandingBalance),
+      },
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get('/salary-slips/:id/pdf', requireActiveAccount, async (req, res, next) => {
+  try {
+    const profile = await prisma.employeeProfile.findUnique({
+      where: { userId: req.auth!.userId },
+      select: { id: true },
+    });
+    if (!profile) {
+      res.status(404).json({ error: 'Profile not found.' });
+      return;
+    }
+
+    const slip = await prisma.salarySlip.findUnique({
+      where: { id: String(req.params.id) },
+    });
+    if (!slip || slip.employeeId !== profile.id || slip.status !== 'FINALIZED') {
+      res.status(404).json({ error: 'Salary slip not found.' });
+      return;
+    }
+
+    const pdfBuffer = await generateSalarySlipPdfBuffer(
+      slip.slipSnapshot as unknown as SalarySlipSnapshot
+    );
+
+    await recordAuditLog({
+      performedBy: req.auth!.userId,
+      action: 'EMPLOYEE_DOWNLOADED_SALARY_SLIP',
+      entityType: 'SALARY_SLIP',
+      entityId: slip.id,
+      ipAddress: req.ip,
+    });
+
+    const disposition = req.query.inline === 'true' ? 'inline' : 'attachment';
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader(
+      'Content-Disposition',
+      `${disposition}; filename="${slip.slipNumber}.pdf"`
+    );
+    res.send(pdfBuffer);
   } catch (err) {
     next(err);
   }
