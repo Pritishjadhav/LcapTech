@@ -215,9 +215,11 @@ function BuildTestIllustration({ active, highlighted, shouldReduceMotion }) {
       <motion.rect
         x="18.5"
         y="20"
+        width="31"
         height="1.6"
         rx="0.8"
         fill="#06B6D4"
+        initial={{ width: 2 }}
         animate={
           loop
             ? { width: [2, 16, 31, 31, 2] }
@@ -370,9 +372,11 @@ function DeployIllustration({ active, highlighted, shouldReduceMotion }) {
       <motion.rect
         x="22"
         y="47"
+        width="24"
         height="3"
         rx="1.5"
         fill="#1D4ED8"
+        initial={{ width: 2 }}
         animate={
           loop
             ? { width: [2, 10, 24, 24, 2] }
@@ -440,9 +444,12 @@ function SupportGrowIllustration({ active, highlighted, shouldReduceMotion }) {
         <motion.rect
           key={bar.x}
           x={bar.x}
+          y={47 - bar.h}
           width="5.5"
+          height={bar.h}
           rx="1.5"
           fill={idx === 2 ? '#60A5FA' : '#BFDBFE'}
+          initial={{ y: 47 - bar.h, height: bar.h }}
           animate={
             loop
               ? {
@@ -482,9 +489,11 @@ function SupportGrowIllustration({ active, highlighted, shouldReduceMotion }) {
       <motion.circle
         cx="49"
         cy="19.5"
+        r="3"
         fill="#ECFEFF"
         stroke="#06B6D4"
         strokeWidth="1"
+        initial={{ r: 3, opacity: 0 }}
         animate={
           loop
             ? { r: [3, 3, 7, 5.5, 3], opacity: [0, 0, 0.85, 0, 0] }
@@ -499,7 +508,9 @@ function SupportGrowIllustration({ active, highlighted, shouldReduceMotion }) {
       <motion.circle
         cx="49"
         cy="19.5"
+        r="3"
         fill="#06B6D4"
+        initial={{ r: 0 }}
         animate={
           loop
             ? { r: [0, 0, 3, 3, 0] }

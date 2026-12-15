@@ -334,10 +334,12 @@ export function Envelope3DIcon({ hovered, active, shouldReduceMotion }) {
 
       {/* Smoothly Opening & Closing Flap */}
       <motion.path
+        d="M 17 21.5 L 33 33 L 49 21.5 Z"
         fill={hovered ? '#60A5FA' : '#2563EB'}
         stroke="#FFFFFF"
         strokeWidth="0.95"
         strokeLinejoin="round"
+        initial={{ d: 'M 17 21.5 L 33 33 L 49 21.5 Z' }}
         animate={
           shouldReduceMotion
             ? {
@@ -481,6 +483,7 @@ export function AnimatedPinIcon({ active, shouldReduceMotion }) {
         strokeWidth="2"
         strokeLinecap="round"
         strokeLinejoin="round"
+        initial={{ d: 'M 17 21.5 L 33 33 L 49 21.5 Z' }}
         animate={loop ? { y: [0, -2.5, 0] } : undefined}
         transition={loop ? { duration: 2.8, repeat: Infinity, ease: 'easeInOut' } : undefined}
       >

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   AnimatePresence,
@@ -25,8 +25,12 @@ import { NAV_LINKS, SITE_INFO } from '../data/content';
 import { useScrollSpy } from '../hooks/useScrollSpy';
 import { Logo } from './ui/Logo';
 import { useAuth } from '../portal/context/AuthContext';
-import { RoleLoginModal } from '../portal/components/RoleLoginModal';
-import { ProfileMenu } from '../portal/components/ProfileMenu';
+const RoleLoginModal = lazy(() =>
+  import('../portal/components/RoleLoginModal').then((m) => ({ default: m.RoleLoginModal }))
+);
+const ProfileMenu = lazy(() =>
+  import('../portal/components/ProfileMenu').then((m) => ({ default: m.ProfileMenu }))
+);
 
 function ConnectPillButton({ fullWidth = false, onClick, className = '' }) {
   return (
@@ -432,7 +436,9 @@ export function Navbar() {
                     </a>
 
                     {user ? (
-                      <ProfileMenu variant="sidebar" />
+                      <Suspense fallback={null}>
+                        <ProfileMenu variant="sidebar" />
+                      </Suspense>
                     ) : (
                       <motion.button
                         type="button"
@@ -556,7 +562,9 @@ export function Navbar() {
             <div className="flex items-center gap-2 shrink-0">
               <div className="hidden lg:flex items-center gap-2.5">
                 {user ? (
-                  <ProfileMenu variant={isPastHero ? 'navbar-light' : 'navbar-dark'} />
+                  <Suspense fallback={null}>
+                    <ProfileMenu variant={isPastHero ? 'navbar-light' : 'navbar-dark'} />
+                  </Suspense>
                 ) : (
                   <button
                     type="button"
@@ -609,7 +617,11 @@ export function Navbar() {
       </header>
 
       {mobileDrawerPortal}
-      <RoleLoginModal open={loginModalOpen} onClose={() => setLoginModalOpen(false)} />
+      {loginModalOpen && (
+        <Suspense fallback={null}>
+          <RoleLoginModal open={loginModalOpen} onClose={() => setLoginModalOpen(false)} />
+        </Suspense>
+      )}
     </>
   );
 }

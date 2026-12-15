@@ -1,0 +1,35 @@
+{
+  "entries": [
+    {
+      "identifier": "urn:air:lcaptech.com:public-website:catalog",
+      "displayName": "LCAPTECH Enterprise Low-Code, Power BI & Agentic AI Consulting",
+      "type": "application/ai-catalog+json",
+      "data": {
+        "name": "LCAPTECH",
+        "tagline": "Low-Code. Real Impact.",
+        "location": "Pune, Maharashtra, India",
+        "website": "https://lcaptech-production.up.railway.app/",
+        "services": [
+          "Microsoft Power BI & Analytics",
+          "Microsoft Fabric",
+          "Microsoft Power Apps",
+          "Microsoft Power Automate",
+          "Mendix Enterprise Low-Code",
+          "Agentic AI Solutions",
+          "System Integration & Migration",
+          "UI/UX Design"
+        ],
+        "contact": {
+          "email": "info@lcaptech.com",
+          "phone": "+917507774878"
+        }
+      },
+      "representativeQueries": [
+        "LCAPTECH Power BI and Microsoft Fabric consulting in Pune",
+        "Mendix enterprise low-code development services",
+        "Microsoft Power Platform and Power Automate agency",
+        "Agentic AI consulting and enterprise automation"
+      ]
+    }
+  ]
+}

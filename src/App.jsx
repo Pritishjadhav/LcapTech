@@ -2,19 +2,9 @@ import React, { Suspense, lazy } from 'react';
 import { MotionConfig } from 'framer-motion';
 import { Route, Routes } from 'react-router-dom';
 import { BackToTop } from './components/BackToTop';
-import { CTABand } from './components/CTABand';
-import { Contact } from './components/Contact';
-import { Footer } from './components/Footer';
 import { Hero } from './components/Hero';
-import { Industries } from './components/Industries';
-import { Mendix } from './components/Mendix';
 import { Navbar } from './components/Navbar';
-import { PowerBI } from './components/PowerBI';
-import { Process } from './components/Process';
-import { Services } from './components/Services';
 import { Stats } from './components/Stats';
-import { TechStrip } from './components/TechStrip';
-import { WhyUs } from './components/WhyUs';
 import { AuthProvider } from './portal/context/AuthContext';
 import {
   FullPageSessionLoader,
@@ -23,17 +13,64 @@ import {
   RoleBasedRoute,
   RootFallbackRoute,
 } from './portal/components/RouteGuards';
-import {
-  AdminLoginPage,
-  EmployeeLoginPage,
-  EmployeeSignupPage,
-  ForceChangePasswordGate,
-  ForgotPasswordPage,
-  ManagerActivatePage,
-  ManagerLoginPage,
-  ResetPasswordPage,
-  VerifyEmailPage,
-} from './portal/pages/AuthPages';
+const AdminLoginPage = lazy(() =>
+  import('./portal/pages/AuthPages').then((m) => ({ default: m.AdminLoginPage }))
+);
+const EmployeeLoginPage = lazy(() =>
+  import('./portal/pages/AuthPages').then((m) => ({ default: m.EmployeeLoginPage }))
+);
+const EmployeeSignupPage = lazy(() =>
+  import('./portal/pages/AuthPages').then((m) => ({ default: m.EmployeeSignupPage }))
+);
+const ForceChangePasswordGate = lazy(() =>
+  import('./portal/pages/AuthPages').then((m) => ({ default: m.ForceChangePasswordGate }))
+);
+const ForgotPasswordPage = lazy(() =>
+  import('./portal/pages/AuthPages').then((m) => ({ default: m.ForgotPasswordPage }))
+);
+const ManagerActivatePage = lazy(() =>
+  import('./portal/pages/AuthPages').then((m) => ({ default: m.ManagerActivatePage }))
+);
+const ManagerLoginPage = lazy(() =>
+  import('./portal/pages/AuthPages').then((m) => ({ default: m.ManagerLoginPage }))
+);
+const ResetPasswordPage = lazy(() =>
+  import('./portal/pages/AuthPages').then((m) => ({ default: m.ResetPasswordPage }))
+);
+const VerifyEmailPage = lazy(() =>
+  import('./portal/pages/AuthPages').then((m) => ({ default: m.VerifyEmailPage }))
+);
+
+const TechStrip = lazy(() =>
+  import('./components/TechStrip').then((m) => ({ default: m.TechStrip }))
+);
+const Services = lazy(() =>
+  import('./components/Services').then((m) => ({ default: m.Services }))
+);
+const PowerBI = lazy(() =>
+  import('./components/PowerBI').then((m) => ({ default: m.PowerBI }))
+);
+const Mendix = lazy(() =>
+  import('./components/Mendix').then((m) => ({ default: m.Mendix }))
+);
+const Industries = lazy(() =>
+  import('./components/Industries').then((m) => ({ default: m.Industries }))
+);
+const WhyUs = lazy(() =>
+  import('./components/WhyUs').then((m) => ({ default: m.WhyUs }))
+);
+const Process = lazy(() =>
+  import('./components/Process').then((m) => ({ default: m.Process }))
+);
+const CTABand = lazy(() =>
+  import('./components/CTABand').then((m) => ({ default: m.CTABand }))
+);
+const Contact = lazy(() =>
+  import('./components/Contact').then((m) => ({ default: m.Contact }))
+);
+const Footer = lazy(() =>
+  import('./components/Footer').then((m) => ({ default: m.Footer }))
+);
 
 const EmployeeDashboard = lazy(() =>
   import('./portal/pages/EmployeeDashboard').then((m) => ({ default: m.EmployeeDashboard }))

@@ -54,7 +54,7 @@ function SignatureBrandStatement({ line1, line2, shouldReduceMotion }) {
       </svg>
 
       <div className="relative z-10 max-w-xs">
-        <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-[#06B6D4] mb-2">
+        <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-[#0E7490] mb-2">
           Brand Mandate
         </p>
         <p className="font-heading text-2xl sm:text-[26px] font-extrabold tracking-tight text-[#0F172A] leading-[1.15]">
@@ -175,7 +175,7 @@ export function WhyUs() {
             <p className="font-heading text-base font-bold text-[#0F172A]">
               Built around your business.
             </p>
-            <p className="mt-0.5 text-sm text-[#64748B]">
+            <p className="mt-0.5 text-sm text-[#475569]">
               Based in {SITE_INFO.location}. Delivering enterprise technology solutions worldwide.
             </p>
           </div>

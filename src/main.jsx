@@ -4,6 +4,12 @@ import { BrowserRouter } from 'react-router-dom';
 import App from './App.jsx';
 import './index.css';
 
+// Activate Google Fonts stylesheet non-blockingly
+const fontLink = document.getElementById('lcap-google-fonts');
+if (fontLink) {
+  fontLink.media = 'all';
+}
+
 ReactDOM.createRoot(document.getElementById('root')).render(
   <React.StrictMode>
     <BrowserRouter>

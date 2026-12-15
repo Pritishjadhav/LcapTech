@@ -129,7 +129,7 @@ export function EcosystemShowcase({ platforms, visible, sectionActive }) {
           <button
             type="button"
             onClick={() => setUserPaused((p) => !p)}
-            aria-label={userPaused ? 'Play ecosystem animation' : 'Pause ecosystem animation'}
+            aria-label={userPaused ? 'Resume flow animation' : 'Pause flow animation'}
             aria-pressed={userPaused}
             className="inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[36px] sm:min-h-[40px] rounded-full border border-[#DBEAFE] bg-[#FFFFFF] text-xs font-semibold text-[#475569] hover:text-[#1D4ED8] hover:border-[#93C5FD] shadow-2xs transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1D4ED8]"
           >

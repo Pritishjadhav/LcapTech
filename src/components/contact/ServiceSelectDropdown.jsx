@@ -182,6 +182,7 @@ export function ServiceSelectDropdown({
         name="service"
         type="button"
         role="combobox"
+        aria-label={value ? `Service of Interest: ${value}` : 'Service of Interest'}
         aria-haspopup="listbox"
         aria-expanded={isOpen}
         aria-controls={listboxId}

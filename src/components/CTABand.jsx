@@ -315,6 +315,7 @@ function Futuristic3DStack({ active, shouldReduceMotion }) {
               rx="22"
               ry="7.5"
               fill="#1D4ED8"
+              initial={{ opacity: 0.09, rx: 21 }}
               animate={
                 loop
                   ? { opacity: [0.11, 0.065, 0.11], rx: [22, 18.5, 22] }

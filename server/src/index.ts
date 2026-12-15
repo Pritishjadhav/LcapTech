@@ -24,6 +24,25 @@ export function createApp() {
   app.use(
     helmet({
       crossOriginResourcePolicy: { policy: 'same-origin' },
+      hsts: env.isProduction
+        ? { maxAge: 31536000, includeSubDomains: true, preload: true }
+        : false,
+      contentSecurityPolicy: {
+        directives: {
+          defaultSrc: ["'self'"],
+          baseUri: ["'self'"],
+          fontSrc: ["'self'", 'https:', 'data:'],
+          formAction: ["'self'"],
+          frameAncestors: ["'self'"],
+          imgSrc: ["'self'", 'data:', 'blob:', 'https:'],
+          objectSrc: ["'none'"],
+          scriptSrc: ["'self'"],
+          scriptSrcAttr: ["'none'"],
+          styleSrc: ["'self'", 'https:', "'unsafe-inline'"],
+          connectSrc: ["'self'", 'https:'],
+          upgradeInsecureRequests: env.isProduction ? [] : null,
+        },
+      },
     })
   );
   const allowedCorsOrigins = [
@@ -62,11 +81,43 @@ export function createApp() {
   app.use('/api/admin/finance', financeRoutes);
   app.use('/api/events', eventsRoutes);
 
-  // Serve built Vite SPA in production if `dist/` exists
+  // Serve built Vite SPA & agentic discovery files in production if `dist/` exists
   const distPath = path.resolve(process.cwd(), 'dist');
   if (env.isProduction && fs.existsSync(distPath)) {
-    app.use(express.static(distPath));
-    app.get(/^(?!\/api\/).*/, (_req, res) => {
+    const llmsTxtPath = path.join(distPath, 'llms.txt');
+    const ardJsonPath = path.join(distPath, '.well-known', 'ard.json');
+
+    app.get('/llms.txt', (_req, res, next) => {
+      if (!fs.existsSync(llmsTxtPath)) return next();
+      res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+      res.setHeader('Cache-Control', 'public, max-age=3600');
+      res.sendFile(llmsTxtPath);
+    });
+
+    app.get('/.well-known/ard.json', (_req, res, next) => {
+      if (!fs.existsSync(ardJsonPath)) return next();
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.setHeader('Cache-Control', 'public, max-age=3600');
+      res.sendFile(ardJsonPath, { dotfiles: 'allow' });
+    });
+
+    app.use(
+      express.static(distPath, {
+        dotfiles: 'allow',
+        setHeaders: (res, filePath) => {
+          if (filePath.includes(`${path.sep}assets${path.sep}`)) {
+            res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+          } else if (filePath.endsWith('index.html')) {
+            res.setHeader('Cache-Control', 'no-cache');
+          } else {
+            res.setHeader('Cache-Control', 'public, max-age=3600');
+          }
+        },
+      })
+    );
+
+    app.get(/^(?!\/(?:api\/|llms\.txt$|\.well-known\/)).*/, (_req, res) => {
+      res.setHeader('Cache-Control', 'no-cache');
       res.sendFile(path.join(distPath, 'index.html'));
     });
   }

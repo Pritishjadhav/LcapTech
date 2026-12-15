@@ -1,5 +1,8 @@
 User-agent: *
 Allow: /
+Disallow: /api/
+Disallow: /admin/
+Disallow: /manager/
+Disallow: /employee/
 
 Sitemap: https://lcaptech.com/sitemap.xml
-

@@ -117,6 +117,7 @@ function PowerBIIllustration({ active, shouldReduceMotion }) {
           fill="#06B6D4"
           stroke="#FFFFFF"
           strokeWidth="1.5"
+          initial={{ r: 3.5 }}
           animate={{ r: [3.5, 5.5, 3.5] }}
           transition={{ duration: 2.8, repeat: Infinity, ease: 'easeInOut' }}
         />

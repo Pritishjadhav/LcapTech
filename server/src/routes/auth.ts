@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import bcrypt from 'bcryptjs';
+import jwt from 'jsonwebtoken';
 import { AccountStatus, Role } from '@prisma/client';
 import { z } from 'zod';
 import { env } from '../config/env.js';
@@ -9,6 +10,7 @@ import {
   clearSessionCookie,
   requireAuth,
   requireRole,
+  SESSION_COOKIE_NAME,
   setSessionCookie,
   signSessionJwt,
 } from '../middleware/auth.js';
@@ -849,6 +851,98 @@ router.post('/change-password', requireAuth, async (req, res, next) => {
 /**
  * GET /api/auth/me
  */
+router.get('/session', async (req, res, next) => {
+  try {
+    const rawCookie = req.cookies?.[SESSION_COOKIE_NAME] as string | undefined;
+    if (!rawCookie) {
+      res.json({ authenticated: false, user: null });
+      return;
+    }
+
+    let decoded: { sid: string; uid: string };
+    try {
+      decoded = jwt.verify(rawCookie, env.jwtSecret) as { sid: string; uid: string };
+    } catch {
+      clearSessionCookie(res);
+      res.json({ authenticated: false, user: null });
+      return;
+    }
+
+    const tokenHash = hashToken(rawCookie);
+    const session = await prisma.session.findUnique({
+      where: { tokenHash },
+      include: {
+        user: {
+          include: {
+            adminProfile: { select: { id: true, fullName: true, isSuperAdmin: true } },
+            employeeProfile: {
+              select: { id: true, fullName: true, profileCompletionPercent: true },
+            },
+            managerProfile: { select: { id: true, fullName: true } },
+          },
+        },
+      },
+    });
+
+    if (
+      !session ||
+      session.id !== decoded.sid ||
+      session.userId !== decoded.uid ||
+      session.revokedAt !== null ||
+      session.expiresAt <= new Date() ||
+      session.user.deletedAt !== null ||
+      session.user.accountStatus === AccountStatus.SUSPENDED ||
+      session.user.accountStatus === AccountStatus.ARCHIVED ||
+      session.user.accountStatus === AccountStatus.INACTIVE ||
+      session.user.accountStatus === AccountStatus.REJECTED
+    ) {
+      clearSessionCookie(res);
+      res.json({ authenticated: false, user: null });
+      return;
+    }
+
+    const unreadCount = await prisma.notification.count({
+      where: { userId: session.userId, isRead: false },
+    });
+
+    const isSuperAdmin =
+      session.user.role === Role.ADMIN &&
+      Boolean(
+        (env.adminEmail && session.user.email === env.adminEmail) ||
+          session.user.adminProfile?.isSuperAdmin
+      );
+
+    const fullName =
+      session.user.adminProfile?.fullName ||
+      session.user.employeeProfile?.fullName ||
+      session.user.managerProfile?.fullName ||
+      (session.user.role === Role.ADMIN ? 'System Administrator' : session.user.email);
+
+    res.json({
+      authenticated: true,
+      user: {
+        userId: session.userId,
+        email: session.user.email,
+        role: session.user.role,
+        accountStatus: session.user.accountStatus,
+        sessionId: session.id,
+        profileId:
+          session.user.adminProfile?.id ||
+          session.user.employeeProfile?.id ||
+          session.user.managerProfile?.id,
+        fullName,
+        isSuperAdmin,
+        mustChangePassword: Boolean(session.user.mustChangePassword),
+        profileCompletionPercent: session.user.employeeProfile?.profileCompletionPercent ?? 100,
+        twoFactorEnabled: Boolean(session.user.twoFactorEnabled),
+        unreadNotifications: unreadCount,
+      },
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
 router.get('/me', requireAuth, async (req, res, next) => {
   try {
     const auth = req.auth!;

@@ -33,7 +33,7 @@ function ServiceRow({ service, index, isExpanded, onToggle, isSectionInView, sho
               className={`font-heading text-sm sm:text-base font-semibold tracking-wider tabular-nums pt-0.5 sm:pt-0 transition-colors duration-250 ${
                 isExpanded
                   ? 'text-[#1D4ED8]'
-                  : 'text-[#94A3B8] group-hover:text-[#1D4ED8]'
+                  : 'text-[#475569] group-hover:text-[#1D4ED8]'
               }`}
             >
               {numberLabel}

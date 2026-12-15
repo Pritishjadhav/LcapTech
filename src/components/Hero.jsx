@@ -23,11 +23,11 @@ export function Hero() {
 
   const shouldReduceMotion = useReducedMotion();
 
-  const fadeUp = (delay = 0, duration = 0.6) =>
+  const fadeUp = (delay = 0, duration = 0.45) =>
     shouldReduceMotion
       ? {}
       : {
-          initial: { opacity: 0, y: 14 },
+          initial: { opacity: 1, y: 10 },
           animate: { opacity: 1, y: 0 },
           transition: { duration, delay, ease: HERO_EASE },
         };

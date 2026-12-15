@@ -1,0 +1,18 @@
+# LCAPTECH
+
+> LCAPTECH is an enterprise low-code, analytics, and Agentic AI consulting company based in Pune, India, specializing in Microsoft Power Platform, Power BI, Microsoft Fabric, Mendix, and custom enterprise web platforms.
+
+## Core Services
+
+- [Power BI & Analytics](https://lcaptech-production.up.railway.app/#powerbi): Executive dashboards, DAX semantic modeling, and enterprise business intelligence.
+- [Mendix Enterprise Low-Code](https://lcaptech-production.up.railway.app/#mendix): Rapid mission-critical application delivery, workflow modernization, and ERP/CRM integration.
+- [Microsoft Power Platform & Fabric](https://lcaptech-production.up.railway.app/#services): Power Apps, Power Automate, and unified Microsoft Fabric lakehouse engineering.
+- [Agentic AI & Automation](https://lcaptech-production.up.railway.app/#services): Autonomous AI workflows, intelligent document processing, and enterprise copilots.
+
+## Public Resources
+
+- [Home](https://lcaptech-production.up.railway.app/#home): Company overview and enterprise technology capabilities.
+- [Industries](https://lcaptech-production.up.railway.app/#industries): Solutions across manufacturing, healthcare, financial services, and retail.
+- [Why LCAPTECH](https://lcaptech-production.up.railway.app/#about): Delivery standards, governance, and engineering mandate.
+- [Delivery Process](https://lcaptech-production.up.railway.app/#process): Discovery, architecture, agile build, and managed support lifecycle.
+- [Contact Us](https://lcaptech-production.up.railway.app/#contact): Office no 237, The Capital, Pune Solapur Road, Hadapsar, Pune 411028, India | info@lcaptech.com | +91 75077 74878.
