@@ -1,16 +1,178 @@
-import React from 'react';
-import { ArrowUpRight, Mail, MapPin, Phone } from 'lucide-react';
+import React, { useState } from 'react';
+import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
+import { ArrowUpRight, ChevronDown, Mail, MapPin, Phone } from 'lucide-react';
 import { FOOTER_CONTENT, SITE_INFO } from '../data/content';
 import { Logo } from './ui/Logo';
 import { getIcon } from './ui/icons';
 
+function MobileFooterAccordion({ title, links, isOpen, onToggle, shouldReduceMotion }) {
+  const panelId = `mobile-footer-${title.toLowerCase()}`;
+  return (
+    <div>
+      <button
+        type="button"
+        onClick={onToggle}
+        aria-expanded={isOpen}
+        aria-controls={panelId}
+        className="flex w-full items-center justify-between px-4 py-3 text-left text-xs font-bold uppercase tracking-[0.12em] text-[#0B1F3A] hover:bg-[#F8FAFC] transition-colors"
+      >
+        <span>{title}</span>
+        <motion.span
+          animate={{ rotate: isOpen ? 180 : 0 }}
+          transition={{ duration: shouldReduceMotion ? 0 : 0.24, ease: [0.22, 1, 0.36, 1] }}
+          className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-[#EFF6FF] text-[#1D4ED8]"
+          aria-hidden="true"
+        >
+          <ChevronDown className="w-3.5 h-3.5" />
+        </motion.span>
+      </button>
+
+      <AnimatePresence initial={false}>
+        {isOpen && (
+          <motion.div
+            id={panelId}
+            initial={shouldReduceMotion ? { opacity: 1, height: 'auto' } : { opacity: 0, height: 0 }}
+            animate={{ opacity: 1, height: 'auto' }}
+            exit={{ opacity: 0, height: 0 }}
+            transition={{ duration: shouldReduceMotion ? 0 : 0.26, ease: [0.22, 1, 0.36, 1] }}
+            className="overflow-hidden border-t border-[#E2E8F0]/70 bg-[#F8FAFC]/80"
+          >
+            <ul className="px-4 py-2 grid grid-cols-1 gap-0.5">
+              {links.map((link) => (
+                <li key={link.label}>
+                  <a
+                    href={link.href}
+                    className="flex items-center justify-between py-2 text-[13px] font-medium text-[#475569] hover:text-[#1D4ED8] transition-colors"
+                  >
+                    <span>{link.label}</span>
+                    <ArrowUpRight className="w-3.5 h-3.5 text-[#94A3B8]" aria-hidden="true" />
+                  </a>
+                </li>
+              ))}
+            </ul>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </div>
+  );
+}
+
 export function Footer() {
   const year = new Date().getFullYear();
   const { description, socials, serviceLinks, companyLinks } = FOOTER_CONTENT;
+  const [openMobileSection, setOpenMobileSection] = useState(null);
+  const shouldReduceMotion = useReducedMotion();
+
+  const toggleMobileSection = (key) => {
+    setOpenMobileSection((prev) => (prev === key ? null : key));
+  };
 
   return (
     <footer className="bg-gradient-to-b from-[#DCE5F0] to-[#E7EDF5] text-[#475569] border-t border-[#CBD5E1]">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-16 pb-10 md:pt-20 md:pb-12">
+      {/* Mobile Compact Footer (< 768px) */}
+      <div className="md:hidden max-w-7xl mx-auto px-4 pt-7 pb-16 space-y-3.5">
+        {/* Compact Brand Header + Social Icons */}
+        <div className="rounded-2xl bg-white/85 border border-[#D8E2F0] p-4 shadow-2xs space-y-2.5">
+          <div className="flex items-center justify-between gap-3">
+            <a
+              href="#home"
+              aria-label={`${SITE_INFO.name} Home`}
+              className="inline-flex items-center rounded-lg"
+            >
+              <Logo />
+            </a>
+            <div className="flex items-center gap-1.5">
+              {socials.map((social) => {
+                const Icon = getIcon(social.icon);
+                return (
+                  <a
+                    key={`m-${social.label}`}
+                    href={social.href}
+                    aria-label={social.label}
+                    className="inline-flex items-center justify-center w-8 h-8 rounded-lg bg-[#F8FAFC] border border-[#D8E2F0] text-[#0B1F3A] hover:bg-[#1D4ED8] hover:text-white hover:border-[#1D4ED8] transition-colors"
+                  >
+                    <Icon className="w-3.5 h-3.5" aria-hidden="true" />
+                  </a>
+                );
+              })}
+            </div>
+          </div>
+
+          <p className="text-[10.5px] font-semibold uppercase tracking-[0.12em] text-[#1D4ED8]">
+            {SITE_INFO.tagline}
+          </p>
+
+          <p className="text-xs text-[#475569] leading-relaxed">{description}</p>
+        </div>
+
+        {/* Collapsible Services & Company Accordions (closed by default) */}
+        <div className="rounded-2xl bg-white/90 border border-[#D8E2F0] divide-y divide-[#E2E8F0] overflow-hidden shadow-2xs">
+          <MobileFooterAccordion
+            title="Services"
+            links={serviceLinks}
+            isOpen={openMobileSection === 'services'}
+            onToggle={() => toggleMobileSection('services')}
+            shouldReduceMotion={shouldReduceMotion}
+          />
+          <MobileFooterAccordion
+            title="Company"
+            links={companyLinks}
+            isOpen={openMobileSection === 'company'}
+            onToggle={() => toggleMobileSection('company')}
+            shouldReduceMotion={shouldReduceMotion}
+          />
+        </div>
+
+        {/* Compact Contact Card */}
+        <div className="rounded-2xl bg-white/85 border border-[#D8E2F0] p-3.5 shadow-2xs space-y-2.5 text-xs">
+          <p className="text-[10.5px] font-bold uppercase tracking-[0.12em] text-[#0B1F3A]">
+            Contact
+          </p>
+          <div className="flex items-start gap-2.5">
+            <span className="inline-flex items-center justify-center w-7 h-7 rounded-lg bg-[#EFF6FF] border border-[#DBEAFE] text-[#1D4ED8] shrink-0">
+              <MapPin className="w-3.5 h-3.5" aria-hidden="true" />
+            </span>
+            <span className="text-[#475569] leading-snug">{SITE_INFO.address}</span>
+          </div>
+          <div className="grid grid-cols-1 min-[380px]:grid-cols-2 gap-2 pt-0.5">
+            <a
+              href={SITE_INFO.phoneHref}
+              className="flex items-center gap-2 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] px-2.5 py-2 text-[#0B1F3A] hover:border-[#93C5FD] hover:text-[#1D4ED8] transition-colors"
+            >
+              <Phone className="w-3.5 h-3.5 text-[#1D4ED8] shrink-0" aria-hidden="true" />
+              <span className="font-medium truncate">{SITE_INFO.phoneDisplay}</span>
+            </a>
+            <a
+              href={`mailto:${SITE_INFO.email}`}
+              className="flex items-center gap-2 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] px-2.5 py-2 text-[#0B1F3A] hover:border-[#93C5FD] hover:text-[#1D4ED8] transition-colors min-w-0"
+            >
+              <Mail className="w-3.5 h-3.5 text-[#1D4ED8] shrink-0" aria-hidden="true" />
+              <span className="font-medium truncate">{SITE_INFO.email}</span>
+            </a>
+          </div>
+        </div>
+
+        {/* Compact Bottom Legal Bar */}
+        <div className="pt-2 border-t border-[#CBD5E1]/80 flex flex-col items-center gap-1.5 text-center text-[11.5px] text-[#475569]">
+          <p>
+            &copy; {year}{' '}
+            <span className="font-semibold text-[#0B1F3A]">{SITE_INFO.name}</span>. All rights
+            reserved.
+          </p>
+          <div className="flex items-center gap-3.5">
+            <a href="#privacy" className="hover:text-[#1D4ED8] font-medium py-1">
+              Privacy Policy
+            </a>
+            <span className="h-3 w-px bg-[#CBD5E1]" aria-hidden="true" />
+            <a href="#terms" className="hover:text-[#1D4ED8] font-medium py-1">
+              Terms
+            </a>
+          </div>
+        </div>
+      </div>
+
+      {/* Desktop / Tablet Enterprise Footer (>= 768px) — Unchanged */}
+      <div className="hidden md:block max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-16 pb-10 md:pt-20 md:pb-12">
         {/* Top 4-column enterprise grid */}
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-12 gap-10 lg:gap-8">
           {/* Column 1: Brand & Socials */}
