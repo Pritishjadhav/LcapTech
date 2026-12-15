@@ -35,6 +35,7 @@ export function createApp() {
           formAction: ["'self'"],
           frameAncestors: ["'self'"],
           imgSrc: ["'self'", 'data:', 'blob:', 'https:'],
+          frameSrc: ["'self'", 'https://www.google.com', 'https://maps.google.com'],
           objectSrc: ["'none'"],
           scriptSrc: ["'self'"],
           scriptSrcAttr: ["'none'"],

@@ -13,9 +13,9 @@ export const SITE_INFO = {
   address: 'Office no 237, The Capital, Pune Solapur Road, Hadapsar, Pune 411028',
   responseTime: 'Within 24 hours',
   mapEmbedUrl:
-    'https://www.google.com/maps?q=The+Capital,+Pune+Solapur+Road,+Hadapsar,+Pune+411028&output=embed',
+    'https://maps.google.com/maps?q=Office+No.+237,+The+Capital,+Pune+Solapur+Road,+Hadapsar,+Pune,+Maharashtra+411028,+India&t=&z=16&ie=UTF8&iwloc=&output=embed',
   mapExternalUrl:
-    'https://www.google.com/maps/search/?api=1&query=The+Capital,+Pune+Solapur+Road,+Hadapsar,+Pune+411028',
+    'https://www.google.com/maps/search/?api=1&query=Office+No.+237,+The+Capital,+Pune+Solapur+Road,+Hadapsar,+Pune,+Maharashtra+411028,+India',
 };
 
 export const NAV_LINKS = [
