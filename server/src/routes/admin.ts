@@ -1203,7 +1203,14 @@ router.delete('/employees/:id', async (req, res, next) => {
       where: { id: req.params.id },
       include: {
         _count: {
-          select: { workLogs: true, payrollRecords: true, payments: true },
+          select: {
+            workLogs: true,
+            payrollRecords: true,
+            payments: true,
+            salarySlips: true,
+            leaveRequests: true,
+            managerAssignments: true,
+          },
         },
       },
     });
@@ -1212,10 +1219,26 @@ router.delete('/employees/:id', async (req, res, next) => {
       return;
     }
 
-    const hasFinancialOrWorkHistory =
-      emp._count.workLogs > 0 || emp._count.payrollRecords > 0 || emp._count.payments > 0;
+    const expectedPhrase = `DELETE ${emp.employeeCode}`;
+    const providedPhrase = String(
+      req.body?.confirmationPhrase ?? req.query?.confirmationPhrase ?? ''
+    ).trim();
+    if (providedPhrase !== expectedPhrase) {
+      res.status(400).json({
+        error: `Confirmation phrase mismatch. Please enter "${expectedPhrase}" exactly to confirm removal.`,
+      });
+      return;
+    }
 
-    if (hasFinancialOrWorkHistory) {
+    const hasHistoricalRecords =
+      emp._count.workLogs > 0 ||
+      emp._count.payrollRecords > 0 ||
+      emp._count.payments > 0 ||
+      emp._count.salarySlips > 0 ||
+      emp._count.leaveRequests > 0 ||
+      emp._count.managerAssignments > 0;
+
+    if (hasHistoricalRecords) {
       // Soft archive cleanly instead of deleting payroll/audit trail
       await prisma.$transaction(async (tx) => {
         await tx.user.update({
@@ -1231,21 +1254,38 @@ router.delete('/employees/:id', async (req, res, next) => {
           action: 'EMPLOYEE_ARCHIVED',
           entityType: 'EMPLOYEE_PROFILE',
           entityId: emp.id,
+          newValue: { employeeCode: emp.employeeCode, mode: 'archived' },
           ipAddress: req.ip,
           tx,
         });
       });
 
+      publishPortalEvent({
+        type: 'account.updated',
+        employeeId: emp.id,
+        targetUserId: emp.userId,
+      });
+
       res.json({
         mode: 'archived',
-        message: 'Employee archived safely because work log or payroll history exists.',
+        message: `${emp.fullName} (${emp.employeeCode}) archived safely while preserving work logs, salary records, and audit history.`,
       });
       return;
     }
 
     await prisma.$transaction(async (tx) => {
+      await tx.leaveBalanceTransaction.deleteMany({ where: { employeeId: emp.id } });
+      await tx.monthlyLeaveAllocation.deleteMany({ where: { employeeId: emp.id } });
+      await tx.employeeLeaveConfig.deleteMany({ where: { employeeId: emp.id } });
       await tx.salaryRate.deleteMany({ where: { employeeId: emp.id } });
+      await tx.salaryStructure.deleteMany({ where: { employeeId: emp.id } });
       await tx.employeeBankDetail.deleteMany({ where: { employeeId: emp.id } });
+      await tx.profileChangeRequest.deleteMany({ where: { employeeId: emp.id } });
+      await tx.notification.deleteMany({ where: { userId: emp.userId } });
+      await tx.session.deleteMany({ where: { userId: emp.userId } });
+      await tx.emailVerificationToken.deleteMany({ where: { userId: emp.userId } });
+      await tx.passwordResetToken.deleteMany({ where: { userId: emp.userId } });
+      await tx.passwordResetChallenge.deleteMany({ where: { userId: emp.userId } });
       await tx.employeeProfile.delete({ where: { id: emp.id } });
       await tx.user.delete({ where: { id: emp.userId } });
       await recordAuditLog({
@@ -1253,12 +1293,22 @@ router.delete('/employees/:id', async (req, res, next) => {
         action: 'EMPLOYEE_PERMANENTLY_DELETED',
         entityType: 'EMPLOYEE_PROFILE',
         entityId: emp.id,
+        newValue: { employeeCode: emp.employeeCode, fullName: emp.fullName },
         ipAddress: req.ip,
         tx,
       });
     });
 
-    res.json({ mode: 'deleted', message: 'Employee permanently removed.' });
+    publishPortalEvent({
+      type: 'account.updated',
+      employeeId: emp.id,
+      targetUserId: emp.userId,
+    });
+
+    res.json({
+      mode: 'deleted',
+      message: `${emp.fullName} (${emp.employeeCode}) removed successfully.`,
+    });
   } catch (err) {
     next(err);
   }
@@ -1581,26 +1631,48 @@ router.post('/bank/:employeeId/verify', async (req, res, next) => {
  */
 router.get('/managers', async (_req, res, next) => {
   try {
-    const managers = await prisma.managerProfile.findMany({
-      where: { user: { deletedAt: null } },
-      include: {
-        user: {
-          select: {
-            id: true,
-            email: true,
-            accountStatus: true,
-            failedLoginAttempts: true,
-            lockedUntil: true,
+    const [managers, pendingCounts] = await Promise.all([
+      prisma.managerProfile.findMany({
+        where: { user: { deletedAt: null } },
+        include: {
+          user: {
+            select: {
+              id: true,
+              email: true,
+              accountStatus: true,
+              failedLoginAttempts: true,
+              lockedUntil: true,
+            },
           },
+          assignedEmployees: {
+            where: { user: { deletedAt: null } },
+            select: {
+              id: true,
+              employeeCode: true,
+              fullName: true,
+              user: { select: { accountStatus: true } },
+            },
+          },
+          _count: { select: { workLogs: true } },
         },
-        assignedEmployees: {
-          where: { user: { deletedAt: null } },
-          select: { id: true, employeeCode: true, fullName: true },
+        orderBy: { createdAt: 'desc' },
+      }),
+      prisma.workLog.groupBy({
+        by: ['reportingManagerId'],
+        where: {
+          reportingManagerId: { not: null },
+          approvalStatus: WorkLogApprovalStatus.PENDING_MANAGER_APPROVAL,
         },
-        _count: { select: { workLogs: true } },
-      },
-      orderBy: { createdAt: 'desc' },
-    });
+        _count: { _all: true },
+      }),
+    ]);
+
+    const pendingMap = new Map<string, number>();
+    for (const row of pendingCounts) {
+      if (row.reportingManagerId) {
+        pendingMap.set(row.reportingManagerId, row._count._all);
+      }
+    }
 
     res.json({
       managers: managers.map((m) => ({
@@ -1617,7 +1689,13 @@ router.get('/managers', async (_req, res, next) => {
         department: m.department,
         designation: m.designation,
         dateOfJoining: formatDateISO(m.dateOfJoining),
-        assignedEmployees: m.assignedEmployees,
+        assignedEmployees: m.assignedEmployees.map((e) => ({
+          id: e.id,
+          employeeCode: e.employeeCode,
+          fullName: e.fullName,
+          accountStatus: e.user.accountStatus,
+        })),
+        pendingApprovalCount: pendingMap.get(m.id) || 0,
         workLogReviewCount: m._count.workLogs,
       })),
     });
@@ -1885,6 +1963,121 @@ router.get('/managers/:id', async (req, res, next) => {
   }
 });
 
+/**
+ * Shared atomic helper to resolve a manager's assigned employees and pending approvals
+ * before deactivation or archival.
+ */
+async function resolveManagerDependenciesInTx(
+  tx: Prisma.TransactionClient,
+  opts: {
+    sourceManagerId: string;
+    sourceManagerName: string;
+    resolutionMode: 'TRANSFER' | 'UNASSIGN_TO_ADMIN';
+    targetManager?: { id: string; fullName: string } | null;
+    adminUserId: string;
+    ipAddress?: string;
+    reasonLabel: string;
+  }
+) {
+  const assigned = await tx.employeeProfile.findMany({
+    where: { reportingManagerId: opts.sourceManagerId, user: { deletedAt: null } },
+    select: { id: true, userId: true, fullName: true, employeeCode: true },
+  });
+
+  await tx.managerAssignment.updateMany({
+    where: { managerId: opts.sourceManagerId, effectiveTo: null },
+    data: { effectiveTo: new Date() },
+  });
+
+  if (opts.resolutionMode === 'TRANSFER' && opts.targetManager) {
+    for (const emp of assigned) {
+      await tx.managerAssignment.create({
+        data: {
+          employeeId: emp.id,
+          managerId: opts.targetManager.id,
+          assignedBy: opts.adminUserId,
+        },
+      });
+      await createNotification({
+        userId: emp.userId,
+        notificationType: 'REPORTING_MANAGER_ASSIGNED',
+        title: 'Reporting Manager Transferred',
+        message: `You have been transferred from ${opts.sourceManagerName} to ${opts.targetManager.fullName}.`,
+        linkPath: '/employee/dashboard?tab=profile',
+        tx,
+      });
+    }
+
+    await tx.employeeProfile.updateMany({
+      where: { reportingManagerId: opts.sourceManagerId },
+      data: { reportingManagerId: opts.targetManager.id, pendingReportingManagerId: null },
+    });
+
+    await tx.workLog.updateMany({
+      where: {
+        reportingManagerId: opts.sourceManagerId,
+        approvalStatus: WorkLogApprovalStatus.PENDING_MANAGER_APPROVAL,
+      },
+      data: { reportingManagerId: opts.targetManager.id },
+    });
+
+    await recordAuditLog({
+      performedBy: opts.adminUserId,
+      action: 'MANAGER_TEAM_TRANSFERRED',
+      entityType: 'MANAGER_PROFILE',
+      entityId: opts.sourceManagerId,
+      newValue: {
+        targetManagerId: opts.targetManager.id,
+        employeeCount: assigned.length,
+        reason: opts.reasonLabel,
+      },
+      ipAddress: opts.ipAddress,
+      tx,
+    });
+  } else {
+    for (const emp of assigned) {
+      await createNotification({
+        userId: emp.userId,
+        notificationType: 'REPORTING_MANAGER_ASSIGNED',
+        title: 'Reporting Manager Temporarily Unassigned',
+        message: `Your reporting manager (${opts.sourceManagerName}) is no longer active. Pending work log approvals have been routed to Admin.`,
+        linkPath: '/employee/dashboard?tab=profile',
+        tx,
+      });
+    }
+
+    await tx.employeeProfile.updateMany({
+      where: { reportingManagerId: opts.sourceManagerId },
+      data: { reportingManagerId: null, pendingReportingManagerId: null },
+    });
+
+    await tx.workLog.updateMany({
+      where: {
+        reportingManagerId: opts.sourceManagerId,
+        approvalStatus: WorkLogApprovalStatus.PENDING_MANAGER_APPROVAL,
+      },
+      data: {
+        reportingManagerId: null,
+        approvalStatus: WorkLogApprovalStatus.PENDING_ADMIN_APPROVAL,
+        managerRemarks: `Routed to Admin (${opts.reasonLabel})`,
+      },
+    });
+
+    await recordAuditLog({
+      performedBy: opts.adminUserId,
+      action: 'MANAGER_TEAM_UNASSIGNED_TO_ADMIN',
+      entityType: 'MANAGER_PROFILE',
+      entityId: opts.sourceManagerId,
+      newValue: {
+        employeeCount: assigned.length,
+        reason: opts.reasonLabel,
+      },
+      ipAddress: opts.ipAddress,
+      tx,
+    });
+  }
+}
+
 router.put('/managers/:id', async (req, res, next) => {
   try {
     const mgr = await prisma.managerProfile.findUnique({
@@ -1892,7 +2085,13 @@ router.put('/managers/:id', async (req, res, next) => {
       include: {
         user: true,
         assignedEmployees: {
-          where: { user: { deletedAt: null, accountStatus: AccountStatus.ACTIVE } },
+          where: { user: { deletedAt: null } },
+          select: {
+            id: true,
+            employeeCode: true,
+            fullName: true,
+            user: { select: { accountStatus: true } },
+          },
         },
       },
     });
@@ -1901,8 +2100,17 @@ router.put('/managers/:id', async (req, res, next) => {
       return;
     }
 
-    const { fullName, email, phoneNumber, department, designation, dateOfJoining, accountStatus } =
-      req.body;
+    const {
+      fullName,
+      email,
+      phoneNumber,
+      department,
+      designation,
+      dateOfJoining,
+      accountStatus,
+      resolutionMode,
+      targetManagerId,
+    } = req.body;
     const normalizedEmail =
       email !== undefined ? String(email).trim().toLowerCase() : undefined;
     let parsedJoiningDate: Date | undefined;
@@ -1927,26 +2135,69 @@ router.put('/managers/:id', async (req, res, next) => {
       }
     }
 
-    if (
+    const deactivating =
       accountStatus &&
       accountStatus !== AccountStatus.ACTIVE &&
-      accountStatus !== mgr.user.accountStatus
-    ) {
+      accountStatus !== mgr.user.accountStatus;
+
+    let targetMgrRecord: { id: string; fullName: string } | null = null;
+    if (deactivating) {
       const pendingApprovals = await prisma.workLog.count({
         where: {
           reportingManagerId: mgr.id,
           approvalStatus: WorkLogApprovalStatus.PENDING_MANAGER_APPROVAL,
         },
       });
-      if (mgr.assignedEmployees.length > 0 || pendingApprovals > 0) {
+      if ((mgr.assignedEmployees.length > 0 || pendingApprovals > 0) && !resolutionMode) {
         res.status(409).json({
-          error: `Reassign ${mgr.assignedEmployees.length} active employee(s) and ${pendingApprovals} pending approval(s) before changing manager status.`,
+          error: `Manager has ${mgr.assignedEmployees.length} assigned employee(s) and ${pendingApprovals} pending approval(s). Choose how to resolve dependencies before changing status.`,
+          requiresResolution: true,
+          assignedEmployees: mgr.assignedEmployees.map((e) => ({
+            id: e.id,
+            employeeCode: e.employeeCode,
+            fullName: e.fullName,
+            accountStatus: e.user.accountStatus,
+          })),
+          pendingApprovalsCount: pendingApprovals,
         });
         return;
+      }
+      if (resolutionMode === 'TRANSFER') {
+        if (!targetManagerId || targetManagerId === mgr.id) {
+          res.status(400).json({ error: 'Select a valid different active target manager.' });
+          return;
+        }
+        const foundTarget = await prisma.managerProfile.findFirst({
+          where: {
+            id: String(targetManagerId),
+            user: { accountStatus: AccountStatus.ACTIVE, deletedAt: null },
+          },
+          select: { id: true, fullName: true },
+        });
+        if (!foundTarget) {
+          res.status(404).json({ error: 'Target active manager not found.' });
+          return;
+        }
+        targetMgrRecord = foundTarget;
       }
     }
 
     await prisma.$transaction(async (tx) => {
+      if (
+        deactivating &&
+        (resolutionMode === 'TRANSFER' || resolutionMode === 'UNASSIGN_TO_ADMIN')
+      ) {
+        await resolveManagerDependenciesInTx(tx, {
+          sourceManagerId: mgr.id,
+          sourceManagerName: mgr.fullName,
+          resolutionMode,
+          targetManager: targetMgrRecord,
+          adminUserId: req.auth!.userId,
+          ipAddress: req.ip,
+          reasonLabel: 'manager status change',
+        });
+      }
+
       const emailChanged = Boolean(normalizedEmail && normalizedEmail !== mgr.user.email);
       if (emailChanged || (accountStatus && Object.values(AccountStatus).includes(accountStatus))) {
         await tx.user.update({
@@ -1954,7 +2205,7 @@ router.put('/managers/:id', async (req, res, next) => {
           data: {
             ...(emailChanged ? { email: normalizedEmail } : {}),
             ...(accountStatus && Object.values(AccountStatus).includes(accountStatus)
-              ? { accountStatus }
+              ? { accountStatus, ...(accountStatus === AccountStatus.ACTIVE ? { deletedAt: null } : {}) }
               : {}),
           },
         });
@@ -1993,7 +2244,178 @@ router.put('/managers/:id', async (req, res, next) => {
       });
     });
 
+    publishPortalEvent({
+      type: 'account.updated',
+      targetUserId: mgr.userId,
+    });
+
     res.json({ message: 'Manager record updated successfully.' });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/managers/:id/activate', async (req, res, next) => {
+  try {
+    const mgr = await prisma.managerProfile.findUnique({
+      where: { id: req.params.id },
+      include: { user: { select: { id: true, email: true, accountStatus: true } } },
+    });
+    if (!mgr) {
+      res.status(404).json({ error: 'Manager not found.' });
+      return;
+    }
+
+    await prisma.$transaction(async (tx) => {
+      await tx.user.update({
+        where: { id: mgr.userId },
+        data: { accountStatus: AccountStatus.ACTIVE, deletedAt: null },
+      });
+      await recordAuditLog({
+        performedBy: req.auth!.userId,
+        action: 'ADMIN_ACTIVATED_MANAGER',
+        entityType: 'USER',
+        entityId: mgr.userId,
+        previousValue: { accountStatus: mgr.user.accountStatus },
+        newValue: { accountStatus: AccountStatus.ACTIVE },
+        ipAddress: req.ip,
+        tx,
+      });
+      await createNotification({
+        userId: mgr.userId,
+        notificationType: 'ACCOUNT_ACTIVATED',
+        title: 'Manager Account Activated',
+        message: 'Your LCAPTECH manager account has been activated by an Administrator.',
+        linkPath: '/manager/dashboard',
+        emailTo: mgr.user.email,
+        tx,
+      });
+    });
+
+    publishPortalEvent({
+      type: 'account.updated',
+      targetUserId: mgr.userId,
+    });
+
+    res.json({ message: `Manager account activated for ${mgr.fullName}.` });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/managers/:id/deactivate', async (req, res, next) => {
+  try {
+    const mgr = await prisma.managerProfile.findUnique({
+      where: { id: req.params.id },
+      include: {
+        user: { select: { id: true, email: true, accountStatus: true } },
+        assignedEmployees: {
+          where: { user: { deletedAt: null } },
+          select: {
+            id: true,
+            employeeCode: true,
+            fullName: true,
+            user: { select: { accountStatus: true } },
+          },
+        },
+      },
+    });
+    if (!mgr) {
+      res.status(404).json({ error: 'Manager not found.' });
+      return;
+    }
+
+    const resolutionMode = req.body?.resolutionMode as
+      | 'TRANSFER'
+      | 'UNASSIGN_TO_ADMIN'
+      | undefined;
+    const targetManagerId = req.body?.targetManagerId
+      ? String(req.body.targetManagerId)
+      : undefined;
+
+    const pendingApprovals = await prisma.workLog.count({
+      where: {
+        reportingManagerId: mgr.id,
+        approvalStatus: WorkLogApprovalStatus.PENDING_MANAGER_APPROVAL,
+      },
+    });
+
+    if ((mgr.assignedEmployees.length > 0 || pendingApprovals > 0) && !resolutionMode) {
+      res.status(409).json({
+        error: `Manager has ${mgr.assignedEmployees.length} assigned employee(s) and ${pendingApprovals} pending approval(s). Choose how to resolve dependencies before deactivation.`,
+        requiresResolution: true,
+        assignedEmployees: mgr.assignedEmployees.map((e) => ({
+          id: e.id,
+          employeeCode: e.employeeCode,
+          fullName: e.fullName,
+          accountStatus: e.user.accountStatus,
+        })),
+        pendingApprovalsCount: pendingApprovals,
+      });
+      return;
+    }
+
+    let targetMgrRecord: { id: string; fullName: string } | null = null;
+    if (resolutionMode === 'TRANSFER') {
+      if (!targetManagerId || targetManagerId === mgr.id) {
+        res.status(400).json({ error: 'Select a valid different active target manager.' });
+        return;
+      }
+      targetMgrRecord = await prisma.managerProfile.findFirst({
+        where: {
+          id: targetManagerId,
+          user: { accountStatus: AccountStatus.ACTIVE, deletedAt: null },
+        },
+        select: { id: true, fullName: true },
+      });
+      if (!targetMgrRecord) {
+        res.status(404).json({ error: 'Target active manager not found.' });
+        return;
+      }
+    }
+
+    await prisma.$transaction(async (tx) => {
+      if (resolutionMode === 'TRANSFER' || resolutionMode === 'UNASSIGN_TO_ADMIN') {
+        await resolveManagerDependenciesInTx(tx, {
+          sourceManagerId: mgr.id,
+          sourceManagerName: mgr.fullName,
+          resolutionMode,
+          targetManager: targetMgrRecord,
+          adminUserId: req.auth!.userId,
+          ipAddress: req.ip,
+          reasonLabel: 'manager deactivation',
+        });
+      }
+
+      await tx.user.update({
+        where: { id: mgr.userId },
+        data: { accountStatus: AccountStatus.INACTIVE },
+      });
+      await tx.session.updateMany({
+        where: { userId: mgr.userId, revokedAt: null },
+        data: { revokedAt: new Date() },
+      });
+      await recordAuditLog({
+        performedBy: req.auth!.userId,
+        action: 'ADMIN_DEACTIVATED_MANAGER',
+        entityType: 'USER',
+        entityId: mgr.userId,
+        previousValue: { accountStatus: mgr.user.accountStatus },
+        newValue: {
+          accountStatus: AccountStatus.INACTIVE,
+          resolutionMode: resolutionMode || 'NONE',
+        },
+        ipAddress: req.ip,
+        tx,
+      });
+    });
+
+    publishPortalEvent({
+      type: 'account.updated',
+      targetUserId: mgr.userId,
+    });
+
+    res.json({ message: `Manager account deactivated for ${mgr.fullName}.` });
   } catch (err) {
     next(err);
   }
@@ -2004,7 +2426,15 @@ router.delete('/managers/:id', async (req, res, next) => {
     const mgr = await prisma.managerProfile.findUnique({
       where: { id: req.params.id },
       include: {
-        assignedEmployees: { where: { user: { deletedAt: null } } },
+        assignedEmployees: {
+          where: { user: { deletedAt: null } },
+          select: {
+            id: true,
+            employeeCode: true,
+            fullName: true,
+            user: { select: { accountStatus: true } },
+          },
+        },
         _count: { select: { workLogs: true } },
       },
     });
@@ -2013,15 +2443,80 @@ router.delete('/managers/:id', async (req, res, next) => {
       return;
     }
 
-    if (mgr.assignedEmployees.length > 0) {
-      res.status(409).json({
-        error: 'Reassign or remove assigned employees before archiving this manager.',
+    const expectedPhrase = `DELETE ${mgr.managerCode}`;
+    const providedPhrase = String(
+      req.body?.confirmationPhrase ?? req.query?.confirmationPhrase ?? ''
+    ).trim();
+    if (providedPhrase !== expectedPhrase) {
+      res.status(400).json({
+        error: `Confirmation phrase mismatch. Please enter "${expectedPhrase}" exactly to confirm removal.`,
       });
       return;
     }
 
+    const resolutionMode = req.body?.resolutionMode as
+      | 'TRANSFER'
+      | 'UNASSIGN_TO_ADMIN'
+      | undefined;
+    const targetManagerId = req.body?.targetManagerId
+      ? String(req.body.targetManagerId)
+      : undefined;
+
+    const pendingApprovals = await prisma.workLog.count({
+      where: {
+        reportingManagerId: mgr.id,
+        approvalStatus: WorkLogApprovalStatus.PENDING_MANAGER_APPROVAL,
+      },
+    });
+
+    if ((mgr.assignedEmployees.length > 0 || pendingApprovals > 0) && !resolutionMode) {
+      res.status(409).json({
+        error: `Manager has ${mgr.assignedEmployees.length} assigned employee(s) and ${pendingApprovals} pending approval(s). Choose how to resolve dependencies before archiving.`,
+        requiresResolution: true,
+        assignedEmployees: mgr.assignedEmployees.map((e) => ({
+          id: e.id,
+          employeeCode: e.employeeCode,
+          fullName: e.fullName,
+          accountStatus: e.user.accountStatus,
+        })),
+        pendingApprovalsCount: pendingApprovals,
+      });
+      return;
+    }
+
+    let targetMgrRecord: { id: string; fullName: string } | null = null;
+    if (resolutionMode === 'TRANSFER') {
+      if (!targetManagerId || targetManagerId === mgr.id) {
+        res.status(400).json({ error: 'Select a valid different active target manager.' });
+        return;
+      }
+      targetMgrRecord = await prisma.managerProfile.findFirst({
+        where: {
+          id: targetManagerId,
+          user: { accountStatus: AccountStatus.ACTIVE, deletedAt: null },
+        },
+        select: { id: true, fullName: true },
+      });
+      if (!targetMgrRecord) {
+        res.status(404).json({ error: 'Target active manager not found.' });
+        return;
+      }
+    }
+
     // Preserve historical employee approval records permanently via soft archival
     await prisma.$transaction(async (tx) => {
+      if (resolutionMode === 'TRANSFER' || resolutionMode === 'UNASSIGN_TO_ADMIN') {
+        await resolveManagerDependenciesInTx(tx, {
+          sourceManagerId: mgr.id,
+          sourceManagerName: mgr.fullName,
+          resolutionMode,
+          targetManager: targetMgrRecord,
+          adminUserId: req.auth!.userId,
+          ipAddress: req.ip,
+          reasonLabel: 'manager removal',
+        });
+      }
+
       await tx.user.update({
         where: { id: mgr.userId },
         data: { accountStatus: AccountStatus.ARCHIVED, deletedAt: new Date() },
@@ -2035,13 +2530,22 @@ router.delete('/managers/:id', async (req, res, next) => {
         action: 'MANAGER_ARCHIVED',
         entityType: 'MANAGER_PROFILE',
         entityId: mgr.id,
+        newValue: {
+          managerCode: mgr.managerCode,
+          resolutionMode: resolutionMode || 'NONE',
+        },
         ipAddress: req.ip,
         tx,
       });
     });
 
+    publishPortalEvent({
+      type: 'account.updated',
+      targetUserId: mgr.userId,
+    });
+
     res.json({
-      message: 'Manager archived cleanly while preserving historical approval records.',
+      message: `${mgr.fullName} (${mgr.managerCode}) archived cleanly while preserving all historical approval and audit records.`,
     });
   } catch (err) {
     next(err);

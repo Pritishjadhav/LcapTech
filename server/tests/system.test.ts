@@ -2337,4 +2337,174 @@ describe('LCAPTECH Employee Management & Payroll System (E2E API + DB)', () => {
     });
     expect(admNotifs).toBeGreaterThanOrEqual(2);
   });
+
+  it('enforces confirmation phrase on deletion, resolves manager dependencies on deactivation/removal, and blocks deleted/deactivated login', async () => {
+    const admLogin = await request(app).post('/api/auth/login').send({
+      email: env.adminEmail,
+      password: process.env.ADMIN_SEED_PASSWORD,
+      expectedRole: 'ADMIN',
+    });
+    expect(admLogin.status).toBe(200);
+    const aCookie = extractSessionCookie(admLogin);
+
+    const empRec = await prisma.employeeProfile.findUniqueOrThrow({ where: { id: empProfileId } });
+    const mgrARec = await prisma.managerProfile.findFirstOrThrow({
+      where: { user: { email: mgrAEmail } },
+    });
+
+    // 1. Employee deactivation revokes active session & blocks login; reactivation restores login
+    const empLogin1 = await request(app).post('/api/auth/login').send({
+      email: empEmail,
+      password: 'EmpRecovered@2026',
+      expectedRole: 'EMPLOYEE',
+    });
+    expect(empLogin1.status).toBe(200);
+    const eCookie1 = extractSessionCookie(empLogin1);
+
+    const empDeact = await request(app)
+      .post(`/api/admin/employees/${empProfileId}/deactivate`)
+      .set('Cookie', aCookie)
+      .send({});
+    expect(empDeact.status).toBe(200);
+
+    const empMeBlocked = await request(app).get('/api/auth/me').set('Cookie', eCookie1);
+    expect(empMeBlocked.status).toBe(401);
+
+    const empLoginBlocked = await request(app).post('/api/auth/login').send({
+      email: empEmail,
+      password: 'EmpRecovered@2026',
+      expectedRole: 'EMPLOYEE',
+    });
+    expect(empLoginBlocked.status).toBe(403);
+
+    const empReact = await request(app)
+      .post(`/api/admin/employees/${empProfileId}/activate`)
+      .set('Cookie', aCookie)
+      .send({});
+    expect(empReact.status).toBe(200);
+
+    const empLoginRestored = await request(app).post('/api/auth/login').send({
+      email: empEmail,
+      password: 'EmpRecovered@2026',
+      expectedRole: 'EMPLOYEE',
+    });
+    expect(empLoginRestored.status).toBe(200);
+    const eCookie2 = extractSessionCookie(empLoginRestored);
+
+    // 2. Manager deactivation without resolutionMode returns 409 with dependency details
+    const mgrLogin1 = await request(app).post('/api/auth/login').send({
+      email: mgrAEmail,
+      password: 'MgrRecovered@2026',
+      expectedRole: 'MANAGER',
+    });
+    expect(mgrLogin1.status).toBe(200);
+    const mCookie1 = extractSessionCookie(mgrLogin1);
+
+    const mgrDeactBlocked = await request(app)
+      .post(`/api/admin/managers/${mgrARec.id}/deactivate`)
+      .set('Cookie', aCookie)
+      .send({});
+    expect(mgrDeactBlocked.status).toBe(409);
+    expect(mgrDeactBlocked.body.requiresResolution).toBe(true);
+    expect(mgrDeactBlocked.body.assignedEmployees.length).toBeGreaterThanOrEqual(1);
+    expect(mgrDeactBlocked.body.pendingApprovalsCount).toBeGreaterThanOrEqual(1);
+
+    // 3. Manager deactivation with UNASSIGN_TO_ADMIN unassigns employee, routes pending approvals to Admin, and blocks manager login
+    const mgrDeactResolved = await request(app)
+      .post(`/api/admin/managers/${mgrARec.id}/deactivate`)
+      .set('Cookie', aCookie)
+      .send({ resolutionMode: 'UNASSIGN_TO_ADMIN' });
+    expect(mgrDeactResolved.status).toBe(200);
+
+    const mgrSessionRevoked = await request(app).get('/api/auth/me').set('Cookie', mCookie1);
+    expect(mgrSessionRevoked.status).toBe(401);
+
+    const mgrLoginBlocked = await request(app).post('/api/auth/login').send({
+      email: mgrAEmail,
+      password: 'MgrRecovered@2026',
+      expectedRole: 'MANAGER',
+    });
+    expect(mgrLoginBlocked.status).toBe(403);
+
+    const empAfterUnassign = await prisma.employeeProfile.findUniqueOrThrow({
+      where: { id: empProfileId },
+    });
+    expect(empAfterUnassign.reportingManagerId).toBeNull();
+
+    // 4. Reactivate manager and restore login, then reassign employee to mgrA
+    const mgrReact = await request(app)
+      .post(`/api/admin/managers/${mgrARec.id}/activate`)
+      .set('Cookie', aCookie)
+      .send({});
+    expect(mgrReact.status).toBe(200);
+
+    const mgrLoginRestored = await request(app).post('/api/auth/login').send({
+      email: mgrAEmail,
+      password: 'MgrRecovered@2026',
+      expectedRole: 'MANAGER',
+    });
+    expect(mgrLoginRestored.status).toBe(200);
+
+    const reassignRes = await request(app)
+      .post('/api/admin/assign-manager')
+      .set('Cookie', aCookie)
+      .send({ employeeId: empProfileId, managerId: mgrARec.id });
+    expect(reassignRes.status).toBe(200);
+
+    // 5. Manager deletion rejects incorrect confirmation phrase, then succeeds with TRANSFER + exact phrase
+    const mgrDelWrong = await request(app)
+      .delete(`/api/admin/managers/${mgrARec.id}`)
+      .set('Cookie', aCookie)
+      .send({ confirmationPhrase: 'DELETE WRONG', resolutionMode: 'TRANSFER', targetManagerId: mgrBProfileId });
+    expect(mgrDelWrong.status).toBe(400);
+
+    const mgrDelOk = await request(app)
+      .delete(`/api/admin/managers/${mgrARec.id}`)
+      .set('Cookie', aCookie)
+      .send({
+        confirmationPhrase: `DELETE ${mgrARec.managerCode}`,
+        resolutionMode: 'TRANSFER',
+        targetManagerId: mgrBProfileId,
+      });
+    expect(mgrDelOk.status).toBe(200);
+
+    const empTransferred = await prisma.employeeProfile.findUniqueOrThrow({
+      where: { id: empProfileId },
+    });
+    expect(empTransferred.reportingManagerId).toBe(mgrBProfileId);
+
+    const mgrDeletedLogin = await request(app).post('/api/auth/login').send({
+      email: mgrAEmail,
+      password: 'MgrRecovered@2026',
+      expectedRole: 'MANAGER',
+    });
+    expect(mgrDeletedLogin.status).toBe(401);
+
+    // 6. Employee deletion rejects incorrect phrase, then soft-archives with exact phrase & preserves work/salary history
+    const empDelWrong = await request(app)
+      .delete(`/api/admin/employees/${empProfileId}`)
+      .set('Cookie', aCookie)
+      .send({ confirmationPhrase: 'DELETE WRONG' });
+    expect(empDelWrong.status).toBe(400);
+
+    const empDelOk = await request(app)
+      .delete(`/api/admin/employees/${empProfileId}`)
+      .set('Cookie', aCookie)
+      .send({ confirmationPhrase: `DELETE ${empRec.employeeCode}` });
+    expect(empDelOk.status).toBe(200);
+    expect(empDelOk.body.mode).toBe('archived');
+
+    const empSessionRevoked = await request(app).get('/api/auth/me').set('Cookie', eCookie2);
+    expect(empSessionRevoked.status).toBe(401);
+
+    const empDeletedLogin = await request(app).post('/api/auth/login').send({
+      email: empEmail,
+      password: 'EmpRecovered@2026',
+      expectedRole: 'EMPLOYEE',
+    });
+    expect(empDeletedLogin.status).toBe(401);
+
+    const preservedWorkLogs = await prisma.workLog.count({ where: { employeeId: empProfileId } });
+    expect(preservedWorkLogs).toBeGreaterThan(0);
+  });
 });

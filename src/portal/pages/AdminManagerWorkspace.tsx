@@ -20,6 +20,7 @@ import {
   PanelLeftOpen,
   RefreshCw,
   Shield,
+  Trash2,
   Unlock,
   User,
   UserCheck,
@@ -31,6 +32,7 @@ import {
   X,
 } from 'lucide-react';
 import { apiRequest } from '../api/client';
+import { AccountRemovalModal, AccountTarget } from '../components/AccountRemovalModal';
 import { PortalFooter } from '../components/PortalFooter';
 import { useRealtimeSync } from '../hooks/useRealtimeSync';
 
@@ -172,6 +174,7 @@ export function AdminManagerWorkspace() {
   const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [savingPassword, setSavingPassword] = useState(false);
+  const [removalTarget, setRemovalTarget] = useState<AccountTarget | null>(null);
 
   const syncFormsFromManager = useCallback((mgr: any) => {
     setPersonalForm({
@@ -387,28 +390,36 @@ export function AdminManagerWorkspace() {
     }
   };
 
-  const handleToggleAccountStatus = async (nextStatus: 'ACTIVE' | 'INACTIVE') => {
+  const handleActivateManager = async () => {
     if (!managerId) return;
     setBannerErr('');
     setBannerMsg('');
     setSecurityBusy(true);
     try {
-      const res = await apiRequest<{ message: string }>(`/api/admin/managers/${managerId}`, {
-        method: 'PUT',
-        body: { accountStatus: nextStatus },
-      });
-      setBannerMsg(
-        res.message ||
-          (nextStatus === 'ACTIVE'
-            ? 'Manager account activated.'
-            : 'Manager account deactivated.')
+      const res = await apiRequest<{ message: string }>(
+        `/api/admin/managers/${managerId}/activate`,
+        { method: 'POST', body: {} }
       );
+      setBannerMsg(res.message || 'Manager account activated.');
       await loadWorkspaceData(true);
     } catch (err: any) {
-      setBannerErr(err.message || 'Unable to update manager status.');
+      setBannerErr(err.message || 'Unable to activate manager account.');
     } finally {
       setSecurityBusy(false);
     }
+  };
+
+  const openManagerLifecycleModal = (action: 'deactivate' | 'delete') => {
+    if (!manager) return;
+    setRemovalTarget({
+      type: 'manager',
+      action,
+      id: manager.id,
+      fullName: manager.fullName,
+      code: manager.managerCode,
+      assignedEmployees: manager.assignedEmployees || [],
+      pendingApprovalsCount: manager.stats?.pendingApprovalCount || 0,
+    });
   };
 
   const handleUnlockAccount = async () => {
@@ -1568,7 +1579,7 @@ export function AdminManagerWorkspace() {
                           <button
                             type="button"
                             disabled={securityBusy}
-                            onClick={() => handleToggleAccountStatus('INACTIVE')}
+                            onClick={() => openManagerLifecycleModal('deactivate')}
                             className="inline-flex items-center gap-1.5 rounded-xl border border-amber-200 bg-amber-50 hover:bg-amber-100 px-4 py-2 font-semibold text-amber-800 disabled:opacity-60"
                           >
                             <UserX className="h-3.5 w-3.5" />
@@ -1578,7 +1589,7 @@ export function AdminManagerWorkspace() {
                           <button
                             type="button"
                             disabled={securityBusy}
-                            onClick={() => handleToggleAccountStatus('ACTIVE')}
+                            onClick={handleActivateManager}
                             className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 px-4 py-2 font-semibold text-white disabled:opacity-60"
                           >
                             <UserCheck className="h-3.5 w-3.5" />
@@ -1601,6 +1612,16 @@ export function AdminManagerWorkspace() {
                             <Lock className="h-3.5 w-3.5" />
                           )}
                           Unlock Account &amp; Reset Attempts
+                        </button>
+
+                        <button
+                          type="button"
+                          disabled={securityBusy}
+                          onClick={() => openManagerLifecycleModal('delete')}
+                          className="inline-flex items-center gap-1.5 rounded-xl border border-[#F5C2CC] bg-[#FFF5F7] hover:bg-[#FFE4E9] px-4 py-2 font-semibold text-[#BE123C] disabled:opacity-60"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                          Remove / Archive Manager
                         </button>
                       </div>
                     </div>
@@ -1753,6 +1774,20 @@ export function AdminManagerWorkspace() {
 
         <PortalFooter />
       </div>
+
+      <AccountRemovalModal
+        target={removalTarget}
+        activeManagers={allManagers}
+        onClose={() => setRemovalTarget(null)}
+        onSuccess={async (msg) => {
+          if (removalTarget?.action === 'delete') {
+            navigate('/admin/dashboard?tab=managers', { replace: true });
+            return;
+          }
+          setBannerMsg(msg);
+          await loadWorkspaceData(true);
+        }}
+      />
     </div>
   );
 }
