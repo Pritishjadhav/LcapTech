@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion, useInView, useReducedMotion } from 'framer-motion';
 import { ArrowDown, ArrowUpRight, Check, ChevronDown } from 'lucide-react';
 import { SERVICES_CONTENT } from '../data/content';
@@ -15,7 +15,7 @@ function ServiceRow({ service, index, isExpanded, onToggle, isSectionInView, sho
   const triggerId = `service-trigger-${service.id}`;
 
   return (
-    <div className="border-b border-[#E2E8F0]">
+    <div className="border-b border-[#E2E8F0] scroll-mt-24">
       <button
         id={triggerId}
         type="button"
@@ -120,7 +120,7 @@ function ServiceRow({ service, index, isExpanded, onToggle, isSectionInView, sho
                 : { opacity: 0, height: 0 }
             }
             transition={{
-              duration: shouldReduceMotion ? 0 : 0.55,
+              duration: shouldReduceMotion ? 0 : 0.34,
               ease: CATALOGUE_EASE,
             }}
             className="overflow-hidden bg-[#F5F8FF]"
@@ -219,11 +219,54 @@ export function Services() {
   const { eyebrow, headingLine1, headingLine2, subtitle, ctaLabel, items } = SERVICES_CONTENT;
   const [expandedId, setExpandedId] = useState(items[0]?.id ?? 'power-bi');
   const sectionRef = useRef(null);
+  const scrollTimerRef = useRef(null);
   const isSectionInView = useInView(sectionRef, { amount: 0.08 });
   const shouldReduceMotion = useReducedMotion();
 
+  useEffect(() => {
+    return () => {
+      if (scrollTimerRef.current !== null) {
+        window.clearTimeout(scrollTimerRef.current);
+      }
+    };
+  }, []);
+
+  const scrollToServiceHeader = (id) => {
+    window.requestAnimationFrame(() => {
+      const triggerEl = document.getElementById(`service-trigger-${id}`);
+      if (!triggerEl) return;
+      const headerEl = document.querySelector('header');
+      const navbarHeight = headerEl ? headerEl.getBoundingClientRect().height : 72;
+      const offset = 12; // 8–16px breathing room below fixed navbar
+      const targetTop =
+        triggerEl.getBoundingClientRect().top + window.scrollY - navbarHeight - offset;
+      window.scrollTo({
+        top: Math.max(0, targetTop),
+        behavior: shouldReduceMotion ? 'auto' : 'smooth',
+      });
+    });
+  };
+
   const handleToggle = (id) => {
-    setExpandedId((prev) => (prev === id ? null : id));
+    if (scrollTimerRef.current !== null) {
+      window.clearTimeout(scrollTimerRef.current);
+      scrollTimerRef.current = null;
+    }
+
+    if (expandedId === id) {
+      setExpandedId(null);
+      return;
+    }
+
+    const hadPreviousOpen = expandedId !== null;
+    setExpandedId(id);
+
+    // Wait for the previous accordion panel collapse + new panel layout update to settle
+    const delayMs = shouldReduceMotion ? 16 : hadPreviousOpen ? 360 : 80;
+    scrollTimerRef.current = window.setTimeout(() => {
+      scrollTimerRef.current = null;
+      scrollToServiceHeader(id);
+    }, delayMs);
   };
 
   return (
