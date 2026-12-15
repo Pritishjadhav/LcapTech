@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { AnimatePresence, motion, useInView, useReducedMotion } from 'framer-motion';
 import {
   AlertCircle,
@@ -8,9 +8,7 @@ import {
   CheckCircle2,
   ExternalLink,
   Loader2,
-  Lock,
   Mail,
-  MapPin,
   MessageSquareText,
   Navigation,
   Phone,
@@ -27,6 +25,7 @@ import {
   Phone3DIcon,
   WhatsAppOfficialIcon,
 } from './contact/ContactIcons';
+import { OfficeGoogleMap } from './contact/OfficeGoogleMap';
 import { ServiceSelectDropdown } from './contact/ServiceSelectDropdown';
 
 const CONTACT_EASE = [0.22, 1, 0.36, 1];
@@ -38,9 +37,9 @@ const WHATSAPP_PREFILL = encodeURIComponent(
   "Hello LCAPTECH team, I'd like to discuss a project enquiry."
 );
 const WHATSAPP_URL = `https://wa.me/917507774878?text=${WHATSAPP_PREFILL}`;
-const DIRECTIONS_URL = `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(
-  SITE_INFO.address
-)}`;
+const DIRECTIONS_URL =
+  SITE_INFO.mapDirectionsUrl ||
+  'https://www.google.com/maps/dir/?api=1&destination=18.50326,73.9252228';
 
 const INITIAL_VALUES = {
   name: '',
@@ -180,17 +179,6 @@ export function Contact() {
 
   const [emailHovered, setEmailHovered] = useState(false);
   const [messageFocused, setMessageFocused] = useState(false);
-  const [mapLoaded, setMapLoaded] = useState(false);
-  const [mapError, setMapError] = useState(false);
-  const [mapMobileInteractive, setMapMobileInteractive] = useState(false);
-
-  useEffect(() => {
-    if (mapLoaded || mapError) return undefined;
-    const timer = window.setTimeout(() => {
-      setMapError(true);
-    }, 12000);
-    return () => window.clearTimeout(timer);
-  }, [mapLoaded, mapError]);
 
   const sectionRef = useRef(null);
   const formRef = useRef(null);
@@ -878,87 +866,7 @@ export function Contact() {
               </div>
 
               {/* Rounded Interactive Google Map */}
-              <div className="relative flex-1 min-h-[240px] sm:min-h-[260px] rounded-2xl overflow-hidden border border-[#DBEAFE] bg-[#F8FAFC] shadow-2xs">
-                {!mapLoaded && !mapError && (
-                  <div
-                    aria-hidden="true"
-                    className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-2 bg-gradient-to-br from-[#F8FAFC] to-[#EFF6FF] text-xs font-medium text-[#64748B]"
-                  >
-                    <Loader2 className="w-5 h-5 animate-spin text-[#1D4ED8]" />
-                    <span>Loading interactive map...</span>
-                  </div>
-                )}
-
-                {mapError ? (
-                  <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-3 p-5 text-center bg-gradient-to-br from-[#F8FAFC] to-[#EFF6FF]">
-                    <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-white border border-[#DBEAFE] text-[#1D4ED8] shadow-2xs">
-                      <MapPin className="w-5 h-5" aria-hidden="true" />
-                    </div>
-                    <div className="space-y-1 max-w-xs">
-                      <p className="text-xs font-bold text-[#0F172A]">
-                        LCAPTECH Head Office · Hadapsar, Pune
-                      </p>
-                      <p className="text-[11.5px] text-[#475569] leading-snug">
-                        Office No. 237, The Capital, Pune Solapur Road, Hadapsar, Pune 411028
-                      </p>
-                    </div>
-                    <a
-                      href={SITE_INFO.mapExternalUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1.5 rounded-full bg-[#1D4ED8] hover:bg-[#1E40AF] px-4 py-2 text-xs font-semibold text-white shadow-xs transition-colors"
-                    >
-                      <span>Open in Google Maps</span>
-                      <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
-                    </a>
-                  </div>
-                ) : (
-                  <>
-                    <iframe
-                      title="LCAPTECH Head Office Location in Hadapsar, Pune"
-                      src={SITE_INFO.mapEmbedUrl}
-                      loading="lazy"
-                      allowFullScreen
-                      referrerPolicy="no-referrer-when-downgrade"
-                      onLoad={() => setMapLoaded(true)}
-                      onError={() => setMapError(true)}
-                      className={`w-full h-full min-h-[240px] sm:min-h-[260px] border-0 block transition-opacity duration-300 ${
-                        mapLoaded ? 'opacity-100' : 'opacity-0'
-                      } ${
-                        mapMobileInteractive
-                          ? 'pointer-events-auto'
-                          : 'pointer-events-none md:pointer-events-auto'
-                      }`}
-                    />
-
-                    {/* Mobile scroll-protection overlay & toggle */}
-                    <div className="md:hidden">
-                      {!mapMobileInteractive ? (
-                        <button
-                          type="button"
-                          onClick={() => setMapMobileInteractive(true)}
-                          className="absolute inset-0 z-10 flex items-end justify-center pb-3 bg-transparent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1D4ED8]"
-                          aria-label="Tap to interact with map"
-                        >
-                          <span className="inline-flex items-center gap-1.5 rounded-full bg-white/95 border border-[#BFDBFE] px-3 py-1.5 text-[11px] font-semibold text-[#1D4ED8] shadow-sm">
-                            <MapPin className="w-3 h-3" aria-hidden="true" />
-                            <span>Tap to zoom &amp; explore map</span>
-                          </span>
-                        </button>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => setMapMobileInteractive(false)}
-                          className="absolute top-2.5 right-2.5 z-10 inline-flex items-center gap-1 rounded-full bg-white/95 border border-[#CBD5E1] px-2.5 py-1 text-[11px] font-semibold text-[#0F172A] shadow-sm"
-                        >
-                          <Lock className="w-3 h-3 text-[#1D4ED8]" aria-hidden="true" />
-                          <span>Lock scroll</span>
-                        </button>
-                      )}
-                    </div>
-                  </>
-                )}
-              </div>
+              <OfficeGoogleMap />
 
               {/* Functional Map Actions Bar */}
               <div className="flex flex-wrap items-center justify-between gap-2.5 pt-1">

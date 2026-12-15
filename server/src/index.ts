@@ -37,7 +37,7 @@ export function createApp() {
           imgSrc: ["'self'", 'data:', 'blob:', 'https:'],
           frameSrc: ["'self'", 'https://www.google.com', 'https://maps.google.com'],
           objectSrc: ["'none'"],
-          scriptSrc: ["'self'"],
+          scriptSrc: ["'self'", 'https://maps.googleapis.com', 'https://maps.gstatic.com'],
           scriptSrcAttr: ["'none'"],
           styleSrc: ["'self'", 'https:', "'unsafe-inline'"],
           connectSrc: ["'self'", 'https:'],

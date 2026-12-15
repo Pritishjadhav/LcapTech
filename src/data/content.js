@@ -11,11 +11,15 @@ export const SITE_INFO = {
   phoneDisplay: '+91 7507774878',
   phoneHref: 'tel:+917507774878',
   address: 'Office no 237, The Capital, Pune Solapur Road, Hadapsar, Pune 411028',
+  officeCoordinates: {
+    lat: 18.50326,
+    lng: 73.9252228,
+  },
   responseTime: 'Within 24 hours',
   mapEmbedUrl:
-    'https://maps.google.com/maps?q=Office+No.+237,+The+Capital,+Pune+Solapur+Road,+Hadapsar,+Pune,+Maharashtra+411028,+India&t=&z=16&ie=UTF8&iwloc=&output=embed',
-  mapExternalUrl:
-    'https://www.google.com/maps/search/?api=1&query=Office+No.+237,+The+Capital,+Pune+Solapur+Road,+Hadapsar,+Pune,+Maharashtra+411028,+India',
+    'https://maps.google.com/maps?q=18.50326,73.9252228&ll=18.50326,73.9252228&z=17&output=embed',
+  mapExternalUrl: 'https://www.google.com/maps/search/?api=1&query=18.50326,73.9252228',
+  mapDirectionsUrl: 'https://www.google.com/maps/dir/?api=1&destination=18.50326,73.9252228',
 };
 
 export const NAV_LINKS = [
