@@ -308,19 +308,19 @@ export function Navbar() {
           <AnimatePresence>
             {drawerOpen && (
               <div className="lg:hidden fixed inset-0 z-50">
-                {/* Backdrop Overlay */}
+                {/* Soft Frosted-Glass Light Backdrop Overlay */}
                 <motion.div
                   key="mobile-nav-backdrop"
                   initial={{ opacity: 0 }}
                   animate={{ opacity: 1 }}
                   exit={{ opacity: 0 }}
-                  transition={{ duration: 0.25, ease: 'easeOut' }}
+                  transition={{ duration: shouldReduceMotion ? 0 : 0.22, ease: 'easeOut' }}
                   onClick={() => closeDrawer(true)}
                   aria-hidden="true"
-                  className="fixed inset-0 bg-[#0F172A]/45 backdrop-blur-[2px]"
+                  className="fixed inset-0 bg-[#F1F5F9]/65 backdrop-blur-[6px]"
                 />
 
-                {/* Left-Side Navigation Drawer */}
+                {/* Left-Side Navigation Drawer (70–75% width, light enterprise theme) */}
                 <motion.aside
                   key="mobile-nav-drawer"
                   ref={drawerRef}
@@ -328,107 +328,138 @@ export function Navbar() {
                   role="dialog"
                   aria-modal="true"
                   aria-label="Mobile navigation"
-                  initial={{ x: '-100%' }}
-                  animate={{ x: 0 }}
-                  exit={{ x: '-100%' }}
-                  transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
-                  className="fixed top-0 left-0 w-[70vw] min-w-[244px] max-w-[360px] h-screen h-[100dvh] bg-gradient-to-b from-white to-[#F8FAFC] border-r border-line shadow-[12px_0_32px_-8px_rgba(15,23,42,0.18)] flex flex-col overscroll-contain pl-[env(safe-area-inset-left)] pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]"
+                  initial={shouldReduceMotion ? { x: 0, opacity: 1 } : { x: '-100%' }}
+                  animate={{ x: 0, opacity: 1 }}
+                  exit={shouldReduceMotion ? { opacity: 0 } : { x: '-100%' }}
+                  transition={{ duration: shouldReduceMotion ? 0 : 0.28, ease: [0.22, 1, 0.36, 1] }}
+                  className="fixed top-0 left-0 w-[74vw] min-w-[260px] max-w-[330px] h-[100dvh] bg-gradient-to-b from-[#FFFFFF] via-[#FFFFFF] to-[#F8FAFC] border-r border-[#E2E8F0] shadow-[16px_0_40px_-12px_rgba(15,23,42,0.14)] flex flex-col overscroll-contain overflow-x-hidden pl-[env(safe-area-inset-left)] pt-[env(safe-area-inset-top)]"
                 >
-                  {/* Top Header */}
-                  <div className="flex items-center justify-between gap-2 px-3.5 sm:px-5 h-[60px] border-b border-line shrink-0">
+                  {/* Aligned Top Header */}
+                  <div className="flex items-center justify-between gap-2 px-4 h-[60px] border-b border-[#E2E8F0] bg-[#FFFFFF] shrink-0">
                     <a
                       href="#home"
                       onClick={() => closeDrawer(false)}
                       aria-label={`${SITE_INFO.name} Home`}
-                      className="inline-flex items-center min-h-[44px] rounded-lg"
+                      className="inline-flex items-center min-h-[40px] rounded-lg"
                     >
                       <Logo compact />
                     </a>
-                    <button
+                    <motion.button
                       ref={closeBtnRef}
                       type="button"
                       onClick={() => closeDrawer(true)}
                       aria-label="Close navigation menu"
-                      className="inline-flex items-center justify-center w-11 h-11 rounded-lg text-navy hover:bg-surface-alt hover:text-brand-blue border border-line transition-colors shrink-0"
+                      whileHover={shouldReduceMotion ? undefined : { rotate: 90 }}
+                      whileTap={shouldReduceMotion ? undefined : { scale: 0.92 }}
+                      transition={{ duration: 0.2 }}
+                      className="inline-flex items-center justify-center w-9 h-9 rounded-xl text-[#475569] bg-[#F8FAFC] hover:bg-[#EFF6FF] hover:text-[#1D4ED8] border border-[#E2E8F0] hover:border-[#BFDBFE] transition-colors shrink-0"
                     >
-                      <X className="w-5 h-5" aria-hidden="true" />
-                    </button>
+                      <X className="w-4 h-4" aria-hidden="true" />
+                    </motion.button>
                   </div>
 
                   {/* Independently Scrollable Navigation Links */}
                   <nav
                     aria-label="Mobile primary"
-                    className="flex-1 overflow-y-auto px-3 py-3"
+                    className="flex-1 overflow-y-auto overscroll-contain px-3 py-3"
                   >
+                    <p className="px-2.5 pb-1.5 text-[10.5px] font-bold uppercase tracking-[0.14em] text-[#64748B]">
+                      Navigation
+                    </p>
                     <ul className="space-y-1">
-                      {NAV_LINKS.map((link) => {
+                      {NAV_LINKS.map((link, idx) => {
                         const isActive = activeId === link.id;
                         const Icon = NAV_ICON_MAP[link.id] || Layers;
 
                         return (
-                          <li key={link.id}>
+                          <motion.li
+                            key={link.id}
+                            initial={
+                              shouldReduceMotion ? { opacity: 1, x: 0 } : { opacity: 0, x: -10 }
+                            }
+                            animate={{ opacity: 1, x: 0 }}
+                            transition={{
+                              duration: shouldReduceMotion ? 0 : 0.22,
+                              delay: shouldReduceMotion ? 0 : 0.04 + idx * 0.032,
+                              ease: [0.22, 1, 0.36, 1],
+                            }}
+                          >
                             <a
                               href={link.href}
                               onClick={() => closeDrawer(false)}
                               aria-current={isActive ? 'location' : undefined}
                               className={[
-                                'relative flex items-center gap-3 px-3.5 py-2.5 rounded-lg text-[16px] leading-snug font-medium min-h-[44px] transition-colors duration-150',
+                                'relative flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-[14.5px] leading-snug min-h-[42px] transition-all duration-150',
                                 isActive
-                                  ? 'bg-brand-soft text-brand-blue font-semibold'
-                                  : 'text-navy hover:bg-surface-alt hover:text-brand-blue active:bg-brand-soft',
+                                  ? 'bg-[#EFF6FF] text-[#1D4ED8] font-semibold border border-[#BFDBFE]/80 shadow-[0_1px_3px_rgba(29,78,216,0.08)]'
+                                  : 'text-[#334155] font-medium border border-transparent hover:bg-[#F8FAFC] hover:text-[#1D4ED8] active:bg-[#EFF6FF]',
                               ].join(' ')}
                             >
                               {isActive && (
                                 <span
-                                  className="absolute left-0 top-2 bottom-2 w-[3px] rounded-r-full bg-brand-blue"
+                                  className="absolute left-0 top-2 bottom-2 w-[3px] rounded-r-full bg-[#1D4ED8]"
                                   aria-hidden="true"
                                 />
                               )}
-                              <Icon
+                              <span
                                 className={[
-                                  'w-5 h-5 shrink-0',
-                                  isActive ? 'text-brand-blue' : 'text-ink-body',
+                                  'inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition-colors',
+                                  isActive
+                                    ? 'bg-[#DBEAFE]/70 text-[#1D4ED8]'
+                                    : 'bg-[#F8FAFC] text-[#64748B]',
                                 ].join(' ')}
-                                strokeWidth={1.85}
                                 aria-hidden="true"
-                              />
+                              >
+                                <Icon className="w-4 h-4" strokeWidth={1.9} />
+                              </span>
                               <span className="truncate">{link.label}</span>
                             </a>
-                          </li>
+                          </motion.li>
                         );
                       })}
                     </ul>
                   </nav>
 
-                  {/* Compact Pinned Bottom CTA */}
-                  <div className="px-4 py-3.5 border-t border-line bg-[#F8FAFC] space-y-2.5 shrink-0">
+                  {/* Dedicated Bottom Section with Generous Safe-Area Spacing */}
+                  <div className="px-4 pt-3.5 pb-[calc(1.5rem+env(safe-area-inset-bottom))] border-t border-[#E2E8F0] bg-[#FFFFFF] space-y-2.5 shrink-0 shadow-[0_-4px_16px_-8px_rgba(15,23,42,0.06)]">
+                    <a
+                      href="#contact"
+                      onClick={() => closeDrawer(false)}
+                      className="flex w-full items-center justify-between rounded-xl border border-[#CBD5E1] bg-[#F8FAFC] hover:bg-[#EFF6FF] hover:border-[#93C5FD] px-3.5 h-[42px] text-[13.5px] font-semibold text-[#0F172A] hover:text-[#1D4ED8] transition-colors"
+                    >
+                      <span>Let&apos;s Connect</span>
+                      <ArrowUpRight className="w-4 h-4 text-[#1D4ED8]" aria-hidden="true" />
+                    </a>
+
                     {user ? (
                       <ProfileMenu variant="sidebar" />
                     ) : (
-                      <button
+                      <motion.button
                         type="button"
                         onClick={() => {
                           closeDrawer(false);
                           setLoginModalOpen(true);
                         }}
-                        className="w-full inline-flex items-center justify-center gap-2 rounded-full border border-[#BFDBFE] bg-[#EFF6FF] hover:bg-[#DBEAFE] px-4 py-2.5 text-[14px] font-semibold text-[#1D4ED8] transition-colors"
+                        whileHover={shouldReduceMotion ? undefined : { y: -1 }}
+                        whileTap={shouldReduceMotion ? undefined : { scale: 0.985 }}
+                        className="group flex w-full items-center justify-between rounded-2xl bg-gradient-to-r from-[#1D4ED8] to-[#2563EB] hover:from-[#1E40AF] hover:to-[#1D4ED8] px-4 h-[46px] text-[14.5px] font-semibold text-white shadow-[0_8px_20px_-6px_rgba(29,78,216,0.45)] transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1D4ED8] focus-visible:ring-offset-2"
                       >
-                        <LogIn className="w-4 h-4" />
-                        <span>Login</span>
-                      </button>
+                        <span className="inline-flex items-center gap-2.5">
+                          <LogIn className="w-4 h-4" aria-hidden="true" />
+                          <span>Login to Portal</span>
+                        </span>
+                        <span
+                          aria-hidden="true"
+                          className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-white/20 border border-white/25 transition-transform duration-200 motion-safe:group-hover:translate-x-0.5"
+                        >
+                          <ArrowUpRight className="w-3.5 h-3.5 text-white" />
+                        </span>
+                      </motion.button>
                     )}
-                    <ConnectPillButton
-                      fullWidth
-                      onClick={() => closeDrawer(false)}
-                    />
-                    <div className="text-center space-y-0.5">
-                      <p className="text-xs font-semibold text-navy">
-                        {SITE_INFO.tagline}
-                      </p>
-                      <p className="text-[11px] text-ink-body truncate">
-                        {SITE_INFO.email} &bull; {SITE_INFO.phoneDisplay}
-                      </p>
-                    </div>
+
+                    <p className="text-center text-[11px] font-medium text-[#64748B] pt-0.5 truncate">
+                      {SITE_INFO.tagline}
+                    </p>
                   </div>
                 </motion.aside>
               </div>
@@ -551,18 +582,26 @@ export function Navbar() {
                 aria-expanded={drawerOpen}
                 aria-controls="mobile-nav-drawer"
                 aria-label="Open navigation menu"
+                whileTap={shouldReduceMotion ? undefined : { scale: 0.94 }}
                 style={{
                   color: hamburgerColor,
                   borderColor: hamburgerBorder,
                 }}
                 className={[
-                  'lg:hidden inline-flex items-center justify-center w-11 h-11 rounded-lg border',
+                  'lg:hidden inline-flex items-center justify-center w-10 h-10 rounded-xl border transition-colors',
                   isPastHero
                     ? 'hover:bg-surface-subtle focus-visible:outline-[#1D4ED8]'
                     : 'hover:bg-white/10 focus-visible:outline-brand-cyan',
                 ].join(' ')}
               >
-                <Menu className="w-5 h-5" aria-hidden="true" />
+                <motion.span
+                  animate={{ rotate: drawerOpen ? 90 : 0, opacity: drawerOpen ? 0 : 1 }}
+                  transition={{ duration: shouldReduceMotion ? 0 : 0.2 }}
+                  className="inline-flex"
+                  aria-hidden="true"
+                >
+                  <Menu className="w-5 h-5" />
+                </motion.span>
               </motion.button>
             </div>
           </div>
