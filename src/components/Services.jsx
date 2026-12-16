@@ -19,7 +19,7 @@ function ServiceBrandMark({ service, isExpanded }) {
   if (OfficialLogo) {
     return (
       <div
-        className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border transition-colors duration-200 ${
+        className={`flex h-9 w-9 sm:h-11 sm:w-11 shrink-0 items-center justify-center rounded-xl border transition-colors duration-200 ${
           isExpanded
             ? 'border-[#93C5FD] bg-white shadow-2xs'
             : 'border-[#E2E8F0] bg-[#F8FAFC] group-hover:border-[#BFDBFE] group-hover:bg-white'
@@ -32,13 +32,13 @@ function ServiceBrandMark({ service, isExpanded }) {
 
   return (
     <div
-      className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border transition-colors duration-200 ${
+      className={`flex h-9 w-9 sm:h-11 sm:w-11 shrink-0 items-center justify-center rounded-xl border transition-colors duration-200 ${
         isExpanded
           ? 'border-[#93C5FD] bg-[#DBEAFE]/70 text-[#1D4ED8]'
           : 'border-[#DBEAFE] bg-[#EFF6FF] text-[#1D4ED8] group-hover:bg-[#DBEAFE]/70'
       }`}
     >
-      <Icon className="w-5 h-5" strokeWidth={1.85} aria-hidden="true" />
+      <Icon className="w-[18px] h-[18px] sm:w-5 sm:h-5" strokeWidth={1.85} aria-hidden="true" />
     </div>
   );
 }
@@ -72,7 +72,7 @@ function ServiceCard({
       whileHover={shouldReduceMotion ? undefined : { y: -3 }}
       whileTap={shouldReduceMotion ? undefined : { scale: 0.99 }}
       className={[
-        'group relative flex h-full w-full flex-col justify-between overflow-hidden rounded-2xl border p-5 text-left transition-colors duration-200',
+        'group relative flex h-full w-full flex-col justify-between overflow-hidden rounded-2xl border p-3 sm:p-5 text-left transition-colors duration-200 min-h-[106px] sm:min-h-0',
         'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1D4ED8] focus-visible:ring-offset-2',
         isExpanded
           ? 'border-[#1D4ED8] bg-gradient-to-br from-[#EFF6FF] via-[#FFFFFF] to-[#F8FAFC] ring-2 ring-[#1D4ED8]/15 shadow-[0_14px_32px_-14px_rgba(29,78,216,0.24)]'
@@ -86,7 +86,7 @@ function ServiceCard({
         height="88"
         viewBox="0 0 88 88"
         fill="none"
-        className="pointer-events-none absolute -right-2 -top-2 opacity-60 transition-opacity duration-200 group-hover:opacity-90"
+        className="pointer-events-none absolute -right-2 -top-2 opacity-45 sm:opacity-60 transition-opacity duration-200 group-hover:opacity-90"
       >
         <pattern
           id={`svc-grid-${service.id}`}
@@ -99,14 +99,14 @@ function ServiceCard({
         <rect width="88" height="88" fill={`url(#svc-grid-${service.id})`} />
       </svg>
 
-      <div className="relative z-10 space-y-3.5">
+      <div className="relative z-10 space-y-2.5 sm:space-y-3.5">
         {/* Top Row: Official Logo/Icon + Number + Animated Arrow */}
-        <div className="flex items-start justify-between gap-3">
+        <div className="flex items-start justify-between gap-2 sm:gap-3">
           <ServiceBrandMark service={service} isExpanded={isExpanded} />
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5 sm:gap-2">
             <span
-              className={`font-heading text-xs font-bold tracking-wider tabular-nums ${
+              className={`font-heading text-[11px] sm:text-xs font-bold tracking-wider tabular-nums ${
                 isExpanded ? 'text-[#1D4ED8]' : 'text-[#475569]'
               }`}
             >
@@ -114,14 +114,14 @@ function ServiceCard({
             </span>
             <span
               aria-hidden="true"
-              className={`inline-flex h-7 w-7 items-center justify-center rounded-full border transition-all duration-200 ${
+              className={`inline-flex h-6 w-6 sm:h-7 sm:w-7 items-center justify-center rounded-full border transition-all duration-200 ${
                 isExpanded
                   ? 'border-[#1D4ED8] bg-[#1D4ED8] text-white'
                   : 'border-[#E2E8F0] bg-[#F8FAFC] text-[#475569] group-hover:border-[#93C5FD] group-hover:bg-[#EFF6FF] group-hover:text-[#1D4ED8]'
               }`}
             >
               <ArrowUpRight
-                className={`h-3.5 w-3.5 transition-transform duration-200 ${
+                className={`h-3 w-3 sm:h-3.5 sm:w-3.5 transition-transform duration-200 ${
                   isExpanded
                     ? 'rotate-90'
                     : 'motion-safe:group-hover:translate-x-0.5 motion-safe:group-hover:-translate-y-0.5'
@@ -131,23 +131,23 @@ function ServiceCard({
           </div>
         </div>
 
-        {/* Title & Full Readable Description */}
+        {/* Title & Full Readable Description (hidden on collapsed mobile cards for compact height) */}
         <div>
           <h3
-            className={`font-heading text-[16.5px] font-bold tracking-tight leading-snug transition-colors duration-200 ${
+            className={`font-heading text-[13.5px] sm:text-[16.5px] font-bold tracking-tight leading-snug break-words transition-colors duration-200 ${
               isExpanded ? 'text-[#1D4ED8]' : 'text-[#0F172A] group-hover:text-[#1D4ED8]'
             }`}
           >
             {service.title}
           </h3>
-          <p className="mt-1.5 text-[13px] leading-relaxed text-[#475569]">
+          <p className="hidden sm:block mt-1.5 text-[13px] leading-relaxed text-[#475569]">
             {service.description}
           </p>
         </div>
       </div>
 
-      {/* Bottom Row: Two Key Capability Tags */}
-      <div className="relative z-10 mt-4 pt-3 border-t border-[#F1F5F9] flex flex-wrap gap-1.5">
+      {/* Bottom Row: Two Key Capability Tags (desktop & tablet only) */}
+      <div className="hidden sm:flex relative z-10 mt-4 pt-3 border-t border-[#F1F5F9] flex-wrap gap-1.5">
         {service.bullets.slice(0, 2).map((bullet) => (
           <span
             key={bullet}
@@ -276,14 +276,14 @@ function useGridColumns() {
   const [cols, setCols] = useState(() => {
     if (typeof window === 'undefined') return 4;
     if (window.innerWidth >= 1024) return 4;
-    if (window.innerWidth >= 640) return 2;
+    if (window.innerWidth >= 340) return 2;
     return 1;
   });
 
   useEffect(() => {
     const update = () => {
       if (window.innerWidth >= 1024) setCols(4);
-      else if (window.innerWidth >= 640) setCols(2);
+      else if (window.innerWidth >= 340) setCols(2);
       else setCols(1);
     };
     update();
@@ -296,7 +296,12 @@ function useGridColumns() {
 
 export function Services() {
   const { eyebrow, headingLine1, headingLine2, subtitle, items } = SERVICES_CONTENT;
-  const [expandedId, setExpandedId] = useState(items[0]?.id ?? 'power-bi');
+  const [expandedId, setExpandedId] = useState(() => {
+    if (typeof window !== 'undefined' && window.innerWidth < 640) {
+      return null;
+    }
+    return items[0]?.id ?? 'power-bi';
+  });
   const sectionRef = useRef(null);
   const scrollTimerRef = useRef(null);
   const isSectionInView = useInView(sectionRef, { amount: 0.05 });
@@ -361,7 +366,7 @@ export function Services() {
       id="services"
       ref={sectionRef}
       aria-labelledby="services-heading"
-      className="relative bg-gradient-to-b from-[#FFFFFF] via-[#F8FAFF] to-[#FFFFFF] py-14 sm:py-18 md:py-24 border-t border-[#E2E8F0]/70 overflow-x-clip"
+      className="relative bg-gradient-to-b from-[#FFFFFF] via-[#F8FAFF] to-[#FFFFFF] py-10 sm:py-16 md:py-24 border-t border-[#E2E8F0]/70 overflow-x-clip"
     >
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         {/* Redesigned Editorial Section Header */}
@@ -369,31 +374,31 @@ export function Services() {
           initial={shouldReduceMotion ? { opacity: 1, y: 0 } : { opacity: 0, y: 12 }}
           animate={isSectionInView ? { opacity: 1, y: 0 } : { opacity: 0, y: 12 }}
           transition={{ duration: shouldReduceMotion ? 0 : 0.45, ease: CATALOGUE_EASE }}
-          className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-12 items-end pb-10 md:pb-12"
+          className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-6 lg:gap-12 items-end pb-6 sm:pb-10 md:pb-12"
         >
           <div className="lg:col-span-7">
-            <div className="inline-flex items-center gap-2 rounded-full border border-[#BFDBFE] bg-[#EFF6FF] px-3.5 py-1 text-[11px] font-bold uppercase tracking-[0.16em] text-[#1D4ED8] mb-4">
+            <div className="inline-flex items-center gap-2 rounded-full border border-[#BFDBFE] bg-[#EFF6FF] px-3 py-1 text-[10.5px] sm:text-[11px] font-bold uppercase tracking-[0.16em] text-[#1D4ED8] mb-3 sm:mb-4">
               <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
               <span>{eyebrow}</span>
             </div>
             <h2
               id="services-heading"
-              className="font-heading text-3xl sm:text-4xl lg:text-[44px] font-extrabold tracking-tight text-[#0F172A] leading-[1.12]"
+              className="font-heading text-[27px] sm:text-4xl lg:text-[44px] font-extrabold tracking-tight text-[#0F172A] leading-[1.12]"
             >
               <span>{headingLine1}</span>
-              <span className="block mt-1 bg-gradient-to-r from-[#1D4ED8] to-[#2563EB] bg-clip-text text-transparent">
+              <span className="block mt-0.5 sm:mt-1 bg-gradient-to-r from-[#1D4ED8] to-[#2563EB] bg-clip-text text-transparent">
                 {headingLine2}
               </span>
             </h2>
           </div>
 
           <div className="lg:col-span-5 lg:pb-1">
-            <p className="text-base leading-relaxed text-[#475569]">{subtitle}</p>
+            <p className="text-sm sm:text-base leading-relaxed text-[#475569]">{subtitle}</p>
           </div>
         </motion.div>
 
         {/* Interactive Enterprise Service Card Grid with Row-Synced Details Panel */}
-        <div id="services-catalogue" className="space-y-4 sm:space-y-5 scroll-mt-24">
+        <div id="services-catalogue" className="space-y-2.5 sm:space-y-5 scroll-mt-24">
           {rows.map((rowItems, rowIndex) => {
             const expandedInRow = rowItems.find((s) => s.id === expandedId) || null;
             const expandedGlobalIndex = expandedInRow
@@ -402,7 +407,7 @@ export function Services() {
 
             return (
               <div key={`svc-row-${rowIndex}`}>
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-5 items-stretch">
+                <div className="grid grid-cols-1 min-[340px]:grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-5 items-stretch">
                   {rowItems.map((service) => {
                     const globalIdx = items.findIndex((s) => s.id === service.id);
                     return (
