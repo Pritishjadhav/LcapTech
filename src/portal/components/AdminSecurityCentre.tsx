@@ -25,8 +25,65 @@ import {
 } from 'lucide-react';
 import { apiRequest } from '../api/client';
 import { useAuth } from '../context/AuthContext';
+import { useRealtimeSync } from '../hooks/useRealtimeSync';
 
 type LoginPeriod = 'today' | '7d' | 'month' | 'all' | 'custom';
+
+function formatRelativeActivity(
+  lastActiveISO: string,
+  status: string,
+  adjustedNowMs: number
+): { label: string; isActiveNow: boolean; isInactive: boolean; isTerminated: boolean } {
+  if (status === 'REVOKED') {
+    return { label: 'Revoked', isActiveNow: false, isInactive: true, isTerminated: true };
+  }
+  if (status === 'EXPIRED') {
+    return { label: 'Expired', isActiveNow: false, isInactive: true, isTerminated: true };
+  }
+
+  const lastMs = Date.parse(lastActiveISO);
+  if (!Number.isFinite(lastMs)) {
+    return { label: 'Unknown', isActiveNow: false, isInactive: true, isTerminated: false };
+  }
+
+  const diffSec = Math.max(0, Math.floor((adjustedNowMs - lastMs) / 1000));
+  if (diffSec < 20) {
+    return { label: 'Active now', isActiveNow: true, isInactive: false, isTerminated: false };
+  }
+  if (diffSec < 60) {
+    return {
+      label: `${diffSec} second${diffSec === 1 ? '' : 's'} ago`,
+      isActiveNow: false,
+      isInactive: false,
+      isTerminated: false,
+    };
+  }
+  const mins = Math.floor(diffSec / 60);
+  if (mins < 60) {
+    return {
+      label: `${mins} minute${mins === 1 ? '' : 's'} ago`,
+      isActiveNow: false,
+      isInactive: mins >= 5,
+      isTerminated: false,
+    };
+  }
+  const hrs = Math.floor(mins / 60);
+  if (hrs < 24) {
+    return {
+      label: `${hrs} hour${hrs === 1 ? '' : 's'} ago`,
+      isActiveNow: false,
+      isInactive: true,
+      isTerminated: false,
+    };
+  }
+  const days = Math.floor(hrs / 24);
+  return {
+    label: `${days} day${days === 1 ? '' : 's'} ago`,
+    isActiveNow: false,
+    isInactive: true,
+    isTerminated: false,
+  };
+}
 
 export function AdminSecurityCentre() {
   const { refreshUser } = useAuth();
@@ -34,6 +91,8 @@ export function AdminSecurityCentre() {
 
   const [overview, setOverview] = useState<any>(null);
   const [sessions, setSessions] = useState<any[]>([]);
+  const [serverOffsetMs, setServerOffsetMs] = useState(0);
+  const [nowMs, setNowMs] = useState(() => Date.now());
   const [loginActivity, setLoginActivity] = useState<any>(null);
   const [loading, setLoading] = useState(true);
 
@@ -90,17 +149,70 @@ export function AdminSecurityCentre() {
     try {
       const [ov, sess] = await Promise.all([
         apiRequest<any>('/api/admin/security/overview'),
-        apiRequest<{ sessions: any[] }>('/api/admin/security/sessions'),
+        apiRequest<{ sessions: any[]; serverTime?: string }>('/api/admin/security/sessions'),
       ]);
       setOverview(ov);
       setAlertPrefs(ov.alerts || {});
       setSessions(sess.sessions || []);
+      if (sess.serverTime) {
+        const srv = Date.parse(sess.serverTime);
+        if (Number.isFinite(srv)) setServerOffsetMs(srv - Date.now());
+      }
     } catch (err: any) {
       setBannerErr(err?.message || 'Failed to load security overview.');
     } finally {
       setLoading(false);
     }
   }, []);
+
+  const refreshSessionsQuietly = useCallback(async () => {
+    if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+    try {
+      const sess = await apiRequest<{ sessions: any[]; serverTime?: string }>(
+        '/api/admin/security/sessions'
+      );
+      setSessions(sess.sessions || []);
+      if (sess.serverTime) {
+        const srv = Date.parse(sess.serverTime);
+        if (Number.isFinite(srv)) setServerOffsetMs(srv - Date.now());
+      }
+    } catch {
+      // Non-blocking
+    }
+  }, []);
+
+  useRealtimeSync(true, (evt) => {
+    if (evt.type === 'session.updated') {
+      refreshSessionsQuietly();
+    }
+  });
+
+  // Update relative time strings every second in-memory (zero API calls)
+  useEffect(() => {
+    const id = window.setInterval(() => setNowMs(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  // Poll sessions every 15s while tab is visible to keep cross-device activity in sync
+  useEffect(() => {
+    let timerId: number | null = null;
+    const syncVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        if (timerId === null) {
+          timerId = window.setInterval(refreshSessionsQuietly, 15000);
+        }
+      } else if (timerId !== null) {
+        window.clearInterval(timerId);
+        timerId = null;
+      }
+    };
+    syncVisibility();
+    document.addEventListener('visibilitychange', syncVisibility);
+    return () => {
+      if (timerId !== null) window.clearInterval(timerId);
+      document.removeEventListener('visibilitychange', syncVisibility);
+    };
+  }, [refreshSessionsQuietly]);
 
   const loadLoginActivity = useCallback(async () => {
     if (loginPeriod === 'custom' && (!loginFrom || !loginTo || loginFrom > loginTo)) return;
@@ -683,14 +795,15 @@ export function AdminSecurityCentre() {
             <MonitorSmartphone className="h-4 w-4 text-[#1D4ED8]" />
             <div>
               <h3 className="text-[14.5px] font-bold text-[#0F172A]">
-                Active Sessions &amp; Devices ({sessions.length})
+                Active Sessions &amp; Devices (
+                {sessions.filter((s) => s.status !== 'REVOKED' && s.status !== 'EXPIRED').length})
               </h3>
               <p className="text-[11.5px] text-[#64748B]">
-                Revoked sessions lose API access immediately.
+                Live activity updates every second · Revoked sessions lose API access immediately.
               </p>
             </div>
           </div>
-          {sessions.length > 1 && (
+          {sessions.filter((s) => s.status !== 'REVOKED' && s.status !== 'EXPIRED').length > 1 && (
             <button
               type="button"
               onClick={() =>
@@ -720,45 +833,96 @@ export function AdminSecurityCentre() {
               </tr>
             </thead>
             <tbody className="divide-y divide-[#F1F5F9]">
-              {sessions.map((s) => (
-                <tr key={s.id} className="hover:bg-[#F8FAFC]">
-                  <td className="px-3 py-2.5 font-semibold text-[#0F172A]">
-                    <span className="inline-flex items-center gap-1.5">
-                      <Laptop className="h-3.5 w-3.5 text-[#1D4ED8]" />
-                      {s.deviceName} ({s.os})
-                    </span>
-                  </td>
-                  <td className="px-3 py-2.5 text-[#475569]">{s.browser}</td>
-                  <td className="px-3 py-2.5 font-mono">{s.ipAddress}</td>
-                  <td className="px-3 py-2.5 text-[#64748B] whitespace-nowrap">
-                    {new Date(s.createdAt).toLocaleString('en-IN')}
-                  </td>
-                  <td className="px-3 py-2.5 text-[#64748B] whitespace-nowrap">
-                    {new Date(s.lastActiveAt).toLocaleString('en-IN')}
-                  </td>
-                  <td className="px-3 py-2.5 text-right whitespace-nowrap">
-                    {s.isCurrent ? (
-                      <span className="rounded-full border border-[#BFDBFE] bg-[#EFF6FF] px-2.5 py-0.5 text-[10.5px] font-semibold text-[#1D4ED8]">
-                        Current Session
+              {sessions.map((s) => {
+                const rel = formatRelativeActivity(s.lastActiveAt, s.status, nowMs + serverOffsetMs);
+                const exactTooltip = `Exact last active: ${new Date(s.lastActiveAt).toLocaleString('en-IN')}`;
+                const isTerminated = s.status === 'REVOKED' || s.status === 'EXPIRED';
+                return (
+                  <tr
+                    key={s.id}
+                    className={isTerminated ? 'bg-[#F8FAFC]/60 opacity-75' : 'hover:bg-[#F8FAFC]'}
+                  >
+                    <td className="px-3 py-2.5 font-semibold text-[#0F172A]">
+                      <span className="inline-flex items-center gap-1.5">
+                        <Laptop className="h-3.5 w-3.5 text-[#1D4ED8]" />
+                        {s.deviceName} ({s.os})
                       </span>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setSessionConfirm({
-                            mode: 'single',
-                            sessionId: s.id,
-                            label: `Revoke session on ${s.deviceName} (${s.ipAddress})?`,
-                          })
-                        }
-                        className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-2.5 py-1 text-[11px] font-semibold text-red-700 hover:bg-red-100"
+                    </td>
+                    <td className="px-3 py-2.5 text-[#475569]">{s.browser}</td>
+                    <td className="px-3 py-2.5 font-mono">{s.ipAddress}</td>
+                    <td className="px-3 py-2.5 text-[#64748B] whitespace-nowrap">
+                      {new Date(s.createdAt).toLocaleString('en-IN')}
+                    </td>
+                    <td className="px-3 py-2.5 whitespace-nowrap">
+                      <span
+                        title={exactTooltip}
+                        className="inline-flex items-center gap-1.5 cursor-help"
                       >
-                        <Trash2 className="h-3 w-3" /> Revoke
-                      </button>
-                    )}
-                  </td>
-                </tr>
-              ))}
+                        {rel.isActiveNow ? (
+                          <>
+                            <span className="relative flex h-2.5 w-2.5">
+                              {!shouldReduceMotion && (
+                                <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
+                              )}
+                              <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-emerald-500" />
+                            </span>
+                            <span className="font-semibold text-emerald-700">Active now</span>
+                          </>
+                        ) : rel.isTerminated ? (
+                          <span
+                            className={`rounded-full border px-2 py-0.5 text-[10.5px] font-semibold ${
+                              s.status === 'REVOKED'
+                                ? 'border-red-200 bg-red-50 text-red-700'
+                                : 'border-slate-200 bg-slate-100 text-slate-600'
+                            }`}
+                          >
+                            {rel.label}
+                          </span>
+                        ) : (
+                          <>
+                            <span
+                              className={`h-2 w-2 rounded-full ${
+                                rel.isInactive ? 'bg-slate-400' : 'bg-amber-400'
+                              }`}
+                            />
+                            <span className="font-medium text-[#334155] tabular-nums">
+                              {rel.label}
+                            </span>
+                            {rel.isInactive && (
+                              <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600">
+                                Inactive
+                              </span>
+                            )}
+                          </>
+                        )}
+                      </span>
+                    </td>
+                    <td className="px-3 py-2.5 text-right whitespace-nowrap">
+                      {s.isCurrent ? (
+                        <span className="rounded-full border border-[#BFDBFE] bg-[#EFF6FF] px-2.5 py-0.5 text-[10.5px] font-semibold text-[#1D4ED8]">
+                          Current Session
+                        </span>
+                      ) : isTerminated ? (
+                        <span className="text-[11px] text-[#94A3B8]">—</span>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setSessionConfirm({
+                              mode: 'single',
+                              sessionId: s.id,
+                              label: `Revoke session on ${s.deviceName} (${s.ipAddress})?`,
+                            })
+                          }
+                          className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-2.5 py-1 text-[11px] font-semibold text-red-700 hover:bg-red-100"
+                        >
+                          <Trash2 className="h-3 w-3" /> Revoke
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>

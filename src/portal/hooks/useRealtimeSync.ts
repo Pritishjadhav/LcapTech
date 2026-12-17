@@ -8,7 +8,8 @@ export interface RealtimePortalEvent {
     | 'payment.recorded'
     | 'account.updated'
     | 'rates.updated'
-    | 'notification.created';
+    | 'notification.created'
+    | 'session.updated';
   employeeId?: string;
   managerId?: string | null;
   targetUserId?: string;

@@ -8,7 +8,8 @@ export type PortalEventType =
   | 'payment.recorded'
   | 'account.updated'
   | 'rates.updated'
-  | 'notification.created';
+  | 'notification.created'
+  | 'session.updated';
 
 export interface PortalRealtimeEvent {
   type: PortalEventType;

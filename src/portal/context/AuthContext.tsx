@@ -53,6 +53,47 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     };
   }, [refreshUser]);
 
+  // Lightweight 15-second authenticated heartbeat when tab is visible
+  useEffect(() => {
+    if (!user || typeof window === 'undefined') return;
+    let lastSentMs = 0;
+    let timerId: number | null = null;
+
+    const sendHeartbeat = () => {
+      if (document.visibilityState !== 'visible') return;
+      const now = Date.now();
+      if (now - lastSentMs < 5000) return;
+      lastSentMs = now;
+      apiRequest('/api/auth/session/heartbeat', { method: 'POST' }).catch(() => {
+        // Ignore transient network errors; 401 triggers lcap:session-expired globally
+      });
+    };
+
+    const startTimer = () => {
+      if (timerId !== null) window.clearInterval(timerId);
+      if (document.visibilityState === 'visible') {
+        sendHeartbeat();
+        timerId = window.setInterval(sendHeartbeat, 15000);
+      }
+    };
+
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        startTimer();
+      } else if (timerId !== null) {
+        window.clearInterval(timerId);
+        timerId = null;
+      }
+    };
+
+    startTimer();
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      if (timerId !== null) window.clearInterval(timerId);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
+  }, [user]);
+
   const logout = useCallback(async (options?: { deferStateClear?: boolean }) => {
     await apiRequest('/api/auth/logout', { method: 'POST' });
     if (!options?.deferStateClear) {

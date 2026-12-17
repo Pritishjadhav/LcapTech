@@ -2966,11 +2966,21 @@ describe('LCAPTECH Employee Management & Payroll System (E2E API + DB)', () => {
     expect(ovRes.status).toBe(200);
     expect(ovRes.body.activeSessionsCount).toBeGreaterThanOrEqual(2);
 
+    const hbRes = await request(app)
+      .post('/api/auth/session/heartbeat')
+      .set('Cookie', aCookie1);
+    expect(hbRes.status).toBe(200);
+    expect(hbRes.body.ok).toBe(true);
+    expect(hbRes.body.lastActiveAt).toBeTruthy();
+
     const sessRes = await request(app).get('/api/admin/security/sessions').set('Cookie', aCookie1);
     expect(sessRes.status).toBe(200);
-    expect(sessRes.body.sessions.some((s: { isCurrent: boolean }) => s.isCurrent)).toBe(true);
+    expect(sessRes.body.serverTime).toBeTruthy();
+    const curSess = sessRes.body.sessions.find((s: { isCurrent: boolean }) => s.isCurrent);
+    expect(curSess).toBeDefined();
+    expect(curSess.status).toBe('ACTIVE_NOW');
 
-    // 2. Revoke other sessions immediately blocks aCookie2
+    // 2. Revoke other sessions immediately blocks aCookie2 (including heartbeat)
     const revokeOthers = await request(app)
       .post('/api/admin/security/sessions/revoke-others')
       .set('Cookie', aCookie1);
@@ -2978,6 +2988,10 @@ describe('LCAPTECH Employee Management & Payroll System (E2E API + DB)', () => {
 
     const revokedCheck = await request(app).get('/api/auth/me').set('Cookie', aCookie2);
     expect(revokedCheck.status).toBe(401);
+    const revokedHb = await request(app)
+      .post('/api/auth/session/heartbeat')
+      .set('Cookie', aCookie2);
+    expect(revokedHb.status).toBe(401);
 
     // 3. 2FA Setup (QR + encrypted secret) & Enable (recovery codes)
     const setupRes = await request(app)

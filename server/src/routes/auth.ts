@@ -18,6 +18,7 @@ import {
 import { recordAuditLog } from '../services/audit.js';
 import { sendMail } from '../services/mailer.js';
 import { createNotification } from '../services/notifications.js';
+import { publishPortalEvent } from '../services/realtime.js';
 import { getNumericSetting, getSettingValue } from '../services/settingsService.js';
 import {
   completePasswordResetWithToken,
@@ -1163,6 +1164,37 @@ router.get('/me', requireAuth, async (req, res, next) => {
         unreadNotifications: unreadCount,
       },
     });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/session/heartbeat', requireAuth, async (req, res, next) => {
+  try {
+    const auth = req.auth!;
+    const now = new Date();
+    const updated = await prisma.session.updateMany({
+      where: {
+        id: auth.sessionId,
+        userId: auth.userId,
+        revokedAt: null,
+        expiresAt: { gt: now },
+      },
+      data: { lastActiveAt: now },
+    });
+
+    if (updated.count === 0) {
+      res.status(401).json({ error: 'Session is no longer active.' });
+      return;
+    }
+
+    publishPortalEvent({
+      type: 'session.updated',
+      targetUserId: auth.userId,
+      entityId: auth.sessionId,
+    });
+
+    res.json({ ok: true, lastActiveAt: now.toISOString(), serverTime: now.toISOString() });
   } catch (err) {
     next(err);
   }

@@ -5,6 +5,7 @@ import { prisma } from '../config/prisma.js';
 import { requireAuth, requirePasswordChanged, requireRole } from '../middleware/auth.js';
 import { recordAuditLog } from '../services/audit.js';
 import { createNotification } from '../services/notifications.js';
+import { publishPortalEvent } from '../services/realtime.js';
 import { parseUserAgentSummary } from '../utils/crypto.js';
 import { getTodayKolkataISO, parseDateISO } from '../utils/dates.js';
 
@@ -103,26 +104,45 @@ router.get('/overview', async (req, res, next) => {
 router.get('/sessions', async (req, res, next) => {
   try {
     const auth = req.auth!;
-    // Touch current session's lastActiveAt
-    if (auth.sessionId) {
-      await prisma.session.updateMany({
-        where: { id: auth.sessionId, revokedAt: null },
-        data: { lastActiveAt: new Date() },
-      });
-    }
+    const now = new Date();
+    const recentWindowStart = new Date(now.getTime() - 24 * 3600 * 1000);
 
-    const sessions = await prisma.session.findMany({
-      where: {
-        userId: auth.userId,
-        revokedAt: null,
-        expiresAt: { gt: new Date() },
-      },
-      orderBy: { lastActiveAt: 'desc' },
-    });
+    const [activeSessions, recentClosedSessions] = await Promise.all([
+      prisma.session.findMany({
+        where: {
+          userId: auth.userId,
+          revokedAt: null,
+          expiresAt: { gt: now },
+        },
+        orderBy: { lastActiveAt: 'desc' },
+      }),
+      prisma.session.findMany({
+        where: {
+          userId: auth.userId,
+          createdAt: { gte: recentWindowStart },
+          OR: [{ revokedAt: { not: null } }, { expiresAt: { lte: now } }],
+        },
+        orderBy: { lastActiveAt: 'desc' },
+        take: 10,
+      }),
+    ]);
+
+    const sessions = [...activeSessions, ...recentClosedSessions];
 
     res.json({
+      serverTime: now.toISOString(),
       sessions: sessions.map((s) => {
         const ua = parseUserAgentSummary(s.userAgent);
+        const ageMs = Math.max(0, now.getTime() - s.lastActiveAt.getTime());
+        const status = s.revokedAt
+          ? 'REVOKED'
+          : s.expiresAt <= now
+            ? 'EXPIRED'
+            : ageMs <= 25_000
+              ? 'ACTIVE_NOW'
+              : ageMs <= 5 * 60_000
+                ? 'RECENTLY_ACTIVE'
+                : 'INACTIVE';
         return {
           id: s.id,
           deviceName: ua.deviceName,
@@ -133,6 +153,7 @@ router.get('/sessions', async (req, res, next) => {
           lastActiveAt: s.lastActiveAt.toISOString(),
           expiresAt: s.expiresAt.toISOString(),
           isCurrent: s.id === auth.sessionId,
+          status,
         };
       }),
     });
@@ -180,6 +201,12 @@ router.delete('/sessions/:sessionId', async (req, res, next) => {
       });
     });
 
+    publishPortalEvent({
+      type: 'session.updated',
+      targetUserId: auth.userId,
+      entityId: sessionId,
+    });
+
     res.json({ message: 'Session revoked successfully.' });
   } catch (err) {
     next(err);
@@ -210,6 +237,11 @@ router.post('/sessions/revoke-others', async (req, res, next) => {
       });
 
       return updated.count;
+    });
+
+    publishPortalEvent({
+      type: 'session.updated',
+      targetUserId: auth.userId,
     });
 
     res.json({
