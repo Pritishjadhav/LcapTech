@@ -54,6 +54,7 @@ function addDaysISO(dateISO: string, days: number): string {
 describe('LCAPTECH Employee Management & Payroll System (E2E API + DB)', () => {
   beforeAll(async () => {
     await prisma.otpUsageEvent.deleteMany({});
+    await prisma.auditLog.deleteMany({ where: { action: 'TEST_EMAIL_SENT' } });
     await prisma.systemSetting.deleteMany({
       where: {
         key: {
@@ -3105,5 +3106,152 @@ describe('LCAPTECH Employee Management & Payroll System (E2E API + DB)', () => {
       .get('/api/admin/security/overview')
       .set('Cookie', empCookie);
     expect([401, 403]).toContain(empSecBlocked.status);
+  });
+
+  it('tracks organisation-wide Employee, Manager, and Admin sessions, 12h login activity, logout, and revocation', async () => {
+    // 0. Fresh Admin login (prior test rotated password and revoked older adminCookie)
+    const admLoginRes = await request(app)
+      .post('/api/auth/login')
+      .set('User-Agent', 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Safari/537.36')
+      .send({
+        email: env.adminEmail,
+        password: process.env.ADMIN_SEED_PASSWORD!,
+        expectedRole: 'ADMIN',
+      });
+    expect(admLoginRes.status).toBe(200);
+    const freshAdminCookie = extractSessionCookie(admLoginRes);
+
+    // 1. Create a fresh active Employee and Manager in DB so the test is self-contained
+    const tag = Date.now();
+    const secEmpEmail = `sec.emp.${tag}@lcaptech.test`;
+    const secEmpPass = 'SecEmp@2026!';
+    const secEmpHash = await bcrypt.hash(secEmpPass, 10);
+    await prisma.user.create({
+      data: {
+        email: secEmpEmail,
+        passwordHash: secEmpHash,
+        role: Role.EMPLOYEE,
+        accountStatus: AccountStatus.ACTIVE,
+        emailVerifiedAt: new Date(),
+        employeeProfile: {
+          create: {
+            employeeCode: `LCAP-EMP-SEC${String(tag).slice(-4)}`,
+            fullName: 'Security Test Employee',
+            designation: 'Software Engineer',
+            department: 'Engineering',
+            profileCompletionPercent: 100,
+          },
+        },
+      },
+    });
+
+    const secMgrEmail = `sec.mgr.${tag}@lcaptech.test`;
+    const secMgrPass = 'SecMgr@2026!';
+    const secMgrHash = await bcrypt.hash(secMgrPass, 10);
+    await prisma.user.create({
+      data: {
+        email: secMgrEmail,
+        passwordHash: secMgrHash,
+        role: Role.MANAGER,
+        accountStatus: AccountStatus.ACTIVE,
+        emailVerifiedAt: new Date(),
+        managerProfile: {
+          create: {
+            managerCode: `LCAP-MGR-SEC${String(tag).slice(-4)}`,
+            fullName: 'Security Test Manager',
+            phoneNumber: '9876543210',
+            department: 'Engineering',
+            designation: 'Engineering Manager',
+            dateOfJoining: new Date('2025-01-01'),
+          },
+        },
+      },
+    });
+
+    // 2. Fresh Employee and Manager logins with distinct User-Agents
+    const empLogin = await request(app)
+      .post('/api/auth/login')
+      .set('User-Agent', 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Chrome/120.0.0.0')
+      .send({ email: secEmpEmail, password: secEmpPass, expectedRole: 'EMPLOYEE' });
+    expect(empLogin.status).toBe(200);
+    const empTestCookie = extractSessionCookie(empLogin);
+
+    const mgrLogin = await request(app)
+      .post('/api/auth/login')
+      .set('User-Agent', 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Firefox/121.0')
+      .send({ email: secMgrEmail, password: secMgrPass, expectedRole: 'MANAGER' });
+    expect(mgrLogin.status).toBe(200);
+    const mgrTestCookie = extractSessionCookie(mgrLogin);
+
+    // Failed login attempt is recorded without exposing password
+    const failLogin = await request(app)
+      .post('/api/auth/login')
+      .send({ email: secEmpEmail, password: 'WrongPassword!123', expectedRole: 'EMPLOYEE' });
+    expect(failLogin.status).toBe(401);
+
+    // 3. Admin sees Employee, Manager, and Admin sessions with full metadata
+    const allSessRes = await request(app)
+      .get('/api/admin/security/sessions?role=ALL')
+      .set('Cookie', freshAdminCookie);
+    expect(allSessRes.status).toBe(200);
+    expect(allSessRes.body.windowHours).toBe(12);
+    expect(allSessRes.body.roleCounts.EMPLOYEE).toBeGreaterThanOrEqual(1);
+    expect(allSessRes.body.roleCounts.MANAGER).toBeGreaterThanOrEqual(1);
+    expect(allSessRes.body.roleCounts.ADMIN).toBeGreaterThanOrEqual(1);
+
+    const empSessRow = allSessRes.body.sessions.find(
+      (s: any) => s.email === secEmpEmail && s.status !== 'REVOKED'
+    );
+    expect(empSessRow).toBeTruthy();
+    expect(empSessRow.role).toBe('EMPLOYEE');
+    expect(empSessRow.employeeId).toMatch(/^LCAP-EMP-/);
+    expect(empSessRow.browser).toBe('Google Chrome');
+    expect(empSessRow.os).toBe('macOS');
+
+    const empOnlyRes = await request(app)
+      .get('/api/admin/security/sessions?role=EMPLOYEE')
+      .set('Cookie', freshAdminCookie);
+    expect(empOnlyRes.status).toBe(200);
+    expect(empOnlyRes.body.sessions.every((s: any) => s.role === 'EMPLOYEE')).toBe(true);
+
+    // 4. Employee heartbeat succeeds
+    const empHb = await request(app)
+      .post('/api/auth/session/heartbeat')
+      .set('Cookie', empTestCookie);
+    expect(empHb.status).toBe(200);
+
+    // 5. Admin revokes Employee session -> Employee immediately gets 401
+    const revokeEmp = await request(app)
+      .delete(`/api/admin/security/sessions/${empSessRow.id}`)
+      .set('Cookie', freshAdminCookie);
+    expect(revokeEmp.status).toBe(200);
+
+    const empAfterRevoke = await request(app)
+      .get('/api/auth/me')
+      .set('Cookie', empTestCookie);
+    expect(empAfterRevoke.status).toBe(401);
+
+    // 6. Manager logs out -> recorded as LOGGED_OUT in 12h Login Activity
+    const mgrLogout = await request(app)
+      .post('/api/auth/logout')
+      .set('Cookie', mgrTestCookie);
+    expect(mgrLogout.status).toBe(200);
+
+    const activityRes = await request(app)
+      .get('/api/admin/security/login-activity?role=ALL&status=ALL&pageSize=30')
+      .set('Cookie', freshAdminCookie);
+    expect(activityRes.status).toBe(200);
+    expect(activityRes.body.windowHours).toBe(12);
+    const statuses = activityRes.body.items.map((i: any) => i.status);
+    expect(statuses).toContain('SUCCESS');
+    expect(statuses).toContain('FAILED');
+    expect(statuses).toContain('SESSION_REVOKED');
+    expect(statuses).toContain('LOGGED_OUT');
+
+    // 7. Unauthorized roles cannot access organisation-wide monitoring
+    const mgrBlocked = await request(app)
+      .get('/api/admin/security/sessions')
+      .set('Cookie', mgrBCookie);
+    expect([401, 403]).toContain(mgrBlocked.status);
   });
 });

@@ -9,6 +9,9 @@ import { prisma } from '../config/prisma.js';
 import {
   authRateLimiter,
   clearSessionCookie,
+  getClientIp,
+  heartbeatRateLimiter,
+  otpRateLimiter,
   requireAuth,
   requireRole,
   SESSION_COOKIE_NAME,
@@ -373,7 +376,27 @@ router.post('/login', authRateLimiter, async (req, res, next) => {
       },
     });
 
+    const clientIp = getClientIp(req);
+    const uaSummary = parseUserAgentSummary(req.get('user-agent'));
+
     if (!user || user.deletedAt !== null) {
+      await prisma.loginActivity
+        .create({
+          data: {
+            email,
+            role: expectedRole || Role.EMPLOYEE,
+            status: 'FAILED',
+            ipAddress: clientIp,
+            userAgent: req.get('user-agent') || null,
+            deviceName: uaSummary.deviceName,
+            browser: uaSummary.browser,
+            os: uaSummary.os,
+            failureReason: 'Invalid email or password',
+            isSuspicious: false,
+          },
+        })
+        .catch(() => {});
+      publishPortalEvent({ type: 'session.updated' });
       res.status(401).json({ error: 'Invalid email or password.' });
       return;
     }
@@ -384,12 +407,48 @@ router.post('/login', authRateLimiter, async (req, res, next) => {
       !(env.adminEmail && user.email === env.adminEmail) &&
       !user.adminProfile
     ) {
+      await prisma.loginActivity
+        .create({
+          data: {
+            userId: user.id,
+            email: user.email,
+            role: user.role,
+            status: 'FAILED',
+            ipAddress: clientIp,
+            userAgent: req.get('user-agent') || null,
+            deviceName: uaSummary.deviceName,
+            browser: uaSummary.browser,
+            os: uaSummary.os,
+            failureReason: 'Administrator account not authorised',
+            isSuspicious: true,
+          },
+        })
+        .catch(() => {});
+      publishPortalEvent({ type: 'session.updated', targetUserId: user.id });
       res.status(403).json({ error: 'This administrator account is not authorised.' });
       return;
     }
 
     // Role portal guard — never let one role log in via another role's portal
     if (expectedRole && user.role !== expectedRole) {
+      await prisma.loginActivity
+        .create({
+          data: {
+            userId: user.id,
+            email: user.email,
+            role: user.role,
+            status: 'FAILED',
+            ipAddress: clientIp,
+            userAgent: req.get('user-agent') || null,
+            deviceName: uaSummary.deviceName,
+            browser: uaSummary.browser,
+            os: uaSummary.os,
+            failureReason: `Wrong portal (${expectedRole.toLowerCase()} login attempted)`,
+            isSuspicious: false,
+          },
+        })
+        .catch(() => {});
+      publishPortalEvent({ type: 'session.updated', targetUserId: user.id });
       res.status(403).json({
         error: `Please sign in using the ${user.role.toLowerCase()} login portal.`,
       });
@@ -401,14 +460,13 @@ router.post('/login', authRateLimiter, async (req, res, next) => {
         1,
         Math.ceil((user.lockedUntil.getTime() - Date.now()) / 60000)
       );
-      const uaSummary = parseUserAgentSummary(req.get('user-agent'));
       await prisma.loginActivity.create({
         data: {
           userId: user.id,
           email: user.email,
           role: user.role,
           status: 'LOCKED',
-          ipAddress: req.ip || null,
+          ipAddress: clientIp,
           userAgent: req.get('user-agent') || null,
           deviceName: uaSummary.deviceName,
           browser: uaSummary.browser,
@@ -417,6 +475,7 @@ router.post('/login', authRateLimiter, async (req, res, next) => {
           isSuspicious: true,
         },
       });
+      publishPortalEvent({ type: 'session.updated', targetUserId: user.id });
       res.status(423).json({
         error: `Account temporarily locked due to repeated failed attempts. Please try again in ${remainingMinutes} minute${remainingMinutes === 1 ? '' : 's'} or contact your administrator.`,
         lockedUntil: user.lockedUntil,
@@ -425,7 +484,6 @@ router.post('/login', authRateLimiter, async (req, res, next) => {
       return;
     }
 
-    const uaSummary = parseUserAgentSummary(req.get('user-agent'));
     const passwordMatches = await bcrypt.compare(password, user.passwordHash);
     if (!passwordMatches) {
       const [maxFailedAttempts, lockoutMinutes] = await Promise.all([
@@ -449,7 +507,7 @@ router.post('/login', authRateLimiter, async (req, res, next) => {
             email: user.email,
             role: user.role,
             status: lockedUntil ? 'LOCKED' : 'FAILED',
-            ipAddress: req.ip || null,
+            ipAddress: clientIp,
             userAgent: req.get('user-agent') || null,
             deviceName: uaSummary.deviceName,
             browser: uaSummary.browser,
@@ -464,15 +522,34 @@ router.post('/login', authRateLimiter, async (req, res, next) => {
           entityType: 'USER',
           entityId: user.id,
           newValue: { attempts: nextAttempts, locked: Boolean(lockedUntil) },
-          ipAddress: req.ip,
+          ipAddress: clientIp,
           tx,
         });
       });
+      publishPortalEvent({ type: 'session.updated', targetUserId: user.id });
       res.status(401).json({ error: 'Invalid email or password.' });
       return;
     }
 
     if (user.accountStatus === AccountStatus.PENDING_VERIFICATION) {
+      await prisma.loginActivity
+        .create({
+          data: {
+            userId: user.id,
+            email: user.email,
+            role: user.role,
+            status: 'FAILED',
+            ipAddress: clientIp,
+            userAgent: req.get('user-agent') || null,
+            deviceName: uaSummary.deviceName,
+            browser: uaSummary.browser,
+            os: uaSummary.os,
+            failureReason: 'Email verification pending',
+            isSuspicious: false,
+          },
+        })
+        .catch(() => {});
+      publishPortalEvent({ type: 'session.updated', targetUserId: user.id });
       res.status(403).json({
         error: 'Please verify your email address before signing in.',
       });
@@ -485,6 +562,24 @@ router.post('/login', authRateLimiter, async (req, res, next) => {
       user.accountStatus === AccountStatus.INACTIVE ||
       user.accountStatus === AccountStatus.ARCHIVED
     ) {
+      await prisma.loginActivity
+        .create({
+          data: {
+            userId: user.id,
+            email: user.email,
+            role: user.role,
+            status: 'FAILED',
+            ipAddress: clientIp,
+            userAgent: req.get('user-agent') || null,
+            deviceName: uaSummary.deviceName,
+            browser: uaSummary.browser,
+            os: uaSummary.os,
+            failureReason: `Account ${user.accountStatus.toLowerCase()}`,
+            isSuspicious: false,
+          },
+        })
+        .catch(() => {});
+      publishPortalEvent({ type: 'session.updated', targetUserId: user.id });
       res.status(403).json({
         error:
           user.accountStatus === AccountStatus.REJECTED
@@ -534,115 +629,122 @@ router.post('/login', authRateLimiter, async (req, res, next) => {
               email: user.email,
               role: user.role,
               status: 'FAILED',
-              ipAddress: req.ip || null,
-              userAgent: req.get('user-agent') || null,
-              deviceName: uaSummary.deviceName,
-              browser: uaSummary.browser,
-              os: uaSummary.os,
-              failureReason: 'Invalid 2FA code',
-              isSuspicious: true,
-            },
-          });
-          res.status(401).json({ error: 'Invalid two-factor verification or recovery code.' });
-          return;
-        }
-        nextRecoveryCodes = existingCodes.map((c, idx) =>
-          idx === matchIdx ? { ...c, usedAt: new Date().toISOString() } : c
-        );
+            ipAddress: clientIp,
+            userAgent: req.get('user-agent') || null,
+            deviceName: uaSummary.deviceName,
+            browser: uaSummary.browser,
+            os: uaSummary.os,
+            failureReason: 'Invalid 2FA code',
+            isSuspicious: true,
+          },
+        });
+        publishPortalEvent({ type: 'session.updated', targetUserId: user.id });
+        res.status(401).json({ error: 'Invalid two-factor verification or recovery code.' });
+        return;
+      }
+      nextRecoveryCodes = existingCodes.map((c, idx) =>
+        idx === matchIdx ? { ...c, usedAt: new Date().toISOString() } : c
+      );
+    }
+  }
+
+  const priorSuccess = await prisma.loginActivity.findFirst({
+    where: { userId: user.id, status: 'SUCCESS' },
+    orderBy: { createdAt: 'desc' },
+    select: { ipAddress: true },
+  });
+  const isNewDevice = Boolean(
+    priorSuccess && clientIp && priorSuccess.ipAddress && priorSuccess.ipAddress !== clientIp
+  );
+
+  const rawSessionIdPlaceholder = generateRandomToken(32);
+  const sessionTtlHours = await getNumericSetting('SESSION_TTL_HOURS', 24);
+  const expiresAt = new Date(
+    Date.now() + (rememberMe ? 30 * 24 : sessionTtlHours) * 60 * 60 * 1000
+  );
+
+  const session = await prisma.$transaction(async (tx) => {
+    await tx.user.update({
+      where: { id: user.id },
+      data: {
+        failedLoginAttempts: 0,
+        lockedUntil: null,
+        ...(nextTotpStep ? { twoFactorLastOtpStep: nextTotpStep } : {}),
+        ...(nextRecoveryCodes
+          ? { twoFactorRecoveryCodes: nextRecoveryCodes as unknown as Prisma.InputJsonValue }
+          : {}),
+      },
+    });
+
+    await tx.loginActivity.create({
+      data: {
+        userId: user.id,
+        email: user.email,
+        role: user.role,
+        status: 'SUCCESS',
+        ipAddress: clientIp,
+        userAgent: req.get('user-agent') || null,
+        deviceName: uaSummary.deviceName,
+        browser: uaSummary.browser,
+        os: uaSummary.os,
+        isSuspicious: isNewDevice,
+      },
+    });
+
+    const createdSession = await tx.session.create({
+      data: {
+        userId: user.id,
+        tokenHash: hashToken(rawSessionIdPlaceholder),
+        rememberMe,
+        expiresAt,
+        userAgent: req.get('user-agent') || null,
+        ipAddress: clientIp,
+        sensitiveAccessVerifiedAt: new Date(),
+      },
+    });
+
+    const jwtToken = signSessionJwt(createdSession.id, user.id, rememberMe);
+    const updated = await tx.session.update({
+      where: { id: createdSession.id },
+      data: { tokenHash: hashToken(jwtToken) },
+    });
+
+    await recordAuditLog({
+      performedBy: user.id,
+      action: 'USER_LOGIN',
+      entityType: 'SESSION',
+      entityId: updated.id,
+      ipAddress: clientIp,
+      tx,
+    });
+
+    if (isNewDevice && user.role === Role.ADMIN) {
+      const [inApp, emailAlert] = await Promise.all([
+        getSettingValue('SEC_ALERT_NEW_DEVICE_INAPP'),
+        getSettingValue('SEC_ALERT_NEW_DEVICE_EMAIL'),
+      ]);
+      if (inApp !== 'false') {
+        await createNotification({
+          userId: user.id,
+          notificationType: 'NEW_DEVICE_LOGIN',
+          title: 'New Device / IP Login Detected',
+          message: `Admin sign-in detected from ${uaSummary.deviceName} (${uaSummary.browser}) at IP ${clientIp || 'unknown'}.`,
+          ...(emailAlert !== 'false' ? { emailTo: user.email } : {}),
+          tx,
+        });
       }
     }
 
-    const priorSuccess = await prisma.loginActivity.findFirst({
-      where: { userId: user.id, status: 'SUCCESS' },
-      orderBy: { createdAt: 'desc' },
-      select: { ipAddress: true },
-    });
-    const isNewDevice = Boolean(
-      priorSuccess && req.ip && priorSuccess.ipAddress && priorSuccess.ipAddress !== req.ip
-    );
+    return { session: updated, jwtToken };
+  });
 
-    const rawSessionIdPlaceholder = generateRandomToken(32);
-    const sessionTtlHours = await getNumericSetting('SESSION_TTL_HOURS', 24);
-    const expiresAt = new Date(
-      Date.now() + (rememberMe ? 30 * 24 : sessionTtlHours) * 60 * 60 * 1000
-    );
+  publishPortalEvent({
+    type: 'session.updated',
+    targetUserId: user.id,
+    entityId: session.session.id,
+  });
 
-    const session = await prisma.$transaction(async (tx) => {
-      await tx.user.update({
-        where: { id: user.id },
-        data: {
-          failedLoginAttempts: 0,
-          lockedUntil: null,
-          ...(nextTotpStep ? { twoFactorLastOtpStep: nextTotpStep } : {}),
-          ...(nextRecoveryCodes
-            ? { twoFactorRecoveryCodes: nextRecoveryCodes as unknown as Prisma.InputJsonValue }
-            : {}),
-        },
-      });
-
-      await tx.loginActivity.create({
-        data: {
-          userId: user.id,
-          email: user.email,
-          role: user.role,
-          status: 'SUCCESS',
-          ipAddress: req.ip || null,
-          userAgent: req.get('user-agent') || null,
-          deviceName: uaSummary.deviceName,
-          browser: uaSummary.browser,
-          os: uaSummary.os,
-          isSuspicious: isNewDevice,
-        },
-      });
-
-      const createdSession = await tx.session.create({
-        data: {
-          userId: user.id,
-          tokenHash: hashToken(rawSessionIdPlaceholder),
-          rememberMe,
-          expiresAt,
-          userAgent: req.get('user-agent') || null,
-          ipAddress: req.ip || null,
-          sensitiveAccessVerifiedAt: new Date(),
-        },
-      });
-
-      const jwtToken = signSessionJwt(createdSession.id, user.id, rememberMe);
-      const updated = await tx.session.update({
-        where: { id: createdSession.id },
-        data: { tokenHash: hashToken(jwtToken) },
-      });
-
-      await recordAuditLog({
-        performedBy: user.id,
-        action: 'USER_LOGIN',
-        entityType: 'SESSION',
-        entityId: updated.id,
-        ipAddress: req.ip,
-        tx,
-      });
-
-      if (isNewDevice && user.role === Role.ADMIN) {
-        const [inApp, emailAlert] = await Promise.all([
-          getSettingValue('SEC_ALERT_NEW_DEVICE_INAPP'),
-          getSettingValue('SEC_ALERT_NEW_DEVICE_EMAIL'),
-        ]);
-        if (inApp !== 'false') {
-          await createNotification({
-            userId: user.id,
-            notificationType: 'NEW_DEVICE_LOGIN',
-            title: 'New Device / IP Login Detected',
-            message: `Admin sign-in detected from ${uaSummary.deviceName} (${uaSummary.browser}) at IP ${req.ip || 'unknown'}.`,
-            ...(emailAlert !== 'false' ? { emailTo: user.email } : {}),
-            tx,
-          });
-        }
-      }
-
-      return { session: updated, jwtToken };
-    });
-
-    setSessionCookie(res, session.jwtToken, rememberMe);
+  setSessionCookie(res, session.jwtToken, rememberMe);
 
     const isSuperAdmin =
       user.role === Role.ADMIN &&
@@ -680,10 +782,40 @@ router.post('/logout', async (req, res, next) => {
   try {
     const rawCookie = req.cookies?.lcap_session as string | undefined;
     if (rawCookie) {
-      await prisma.session.updateMany({
-        where: { tokenHash: hashToken(rawCookie), revokedAt: null },
-        data: { revokedAt: new Date() },
+      const tokenHash = hashToken(rawCookie);
+      const activeSession = await prisma.session.findUnique({
+        where: { tokenHash },
+        include: { user: { select: { id: true, email: true, role: true } } },
       });
+      if (activeSession && activeSession.revokedAt === null) {
+        const clientIp = getClientIp(req);
+        const ua = parseUserAgentSummary(activeSession.userAgent || req.get('user-agent'));
+        await prisma.$transaction(async (tx) => {
+          await tx.session.update({
+            where: { id: activeSession.id },
+            data: { revokedAt: new Date() },
+          });
+          await tx.loginActivity.create({
+            data: {
+              userId: activeSession.user.id,
+              email: activeSession.user.email,
+              role: activeSession.user.role,
+              status: 'LOGGED_OUT',
+              ipAddress: clientIp,
+              userAgent: activeSession.userAgent || req.get('user-agent') || null,
+              deviceName: ua.deviceName,
+              browser: ua.browser,
+              os: ua.os,
+              failureReason: 'User signed out',
+            },
+          });
+        });
+        publishPortalEvent({
+          type: 'session.updated',
+          targetUserId: activeSession.userId,
+          entityId: activeSession.id,
+        });
+      }
     }
     clearSessionCookie(res);
     res.json({ message: 'Signed out successfully.' });
@@ -721,7 +853,7 @@ const otpResetSchema = z
 /**
  * POST /api/auth/forgot-password/request-otp
  */
-router.post('/forgot-password/request-otp', authRateLimiter, async (req, res, next) => {
+router.post('/forgot-password/request-otp', otpRateLimiter, async (req, res, next) => {
   try {
     const parsed = otpRequestSchema.safeParse(req.body);
     if (!parsed.success) {
@@ -748,7 +880,7 @@ router.post('/forgot-password/request-otp', authRateLimiter, async (req, res, ne
 /**
  * POST /api/auth/forgot-password/resend-otp
  */
-router.post('/forgot-password/resend-otp', authRateLimiter, async (req, res, next) => {
+router.post('/forgot-password/resend-otp', otpRateLimiter, async (req, res, next) => {
   try {
     const parsed = otpRequestSchema.safeParse(req.body);
     if (!parsed.success) {
@@ -775,7 +907,7 @@ router.post('/forgot-password/resend-otp', authRateLimiter, async (req, res, nex
 /**
  * POST /api/auth/forgot-password/verify-otp
  */
-router.post('/forgot-password/verify-otp', authRateLimiter, async (req, res, next) => {
+router.post('/forgot-password/verify-otp', otpRateLimiter, async (req, res, next) => {
   try {
     const parsed = otpVerifySchema.safeParse(req.body);
     if (!parsed.success) {
@@ -802,7 +934,7 @@ router.post('/forgot-password/verify-otp', authRateLimiter, async (req, res, nex
 /**
  * POST /api/auth/forgot-password/reset
  */
-router.post('/forgot-password/reset', authRateLimiter, async (req, res, next) => {
+router.post('/forgot-password/reset', otpRateLimiter, async (req, res, next) => {
   try {
     const parsed = otpResetSchema.safeParse(req.body);
     if (!parsed.success) {
@@ -1169,7 +1301,7 @@ router.get('/me', requireAuth, async (req, res, next) => {
   }
 });
 
-router.post('/session/heartbeat', requireAuth, async (req, res, next) => {
+router.post('/session/heartbeat', heartbeatRateLimiter, requireAuth, async (req, res, next) => {
   try {
     const auth = req.auth!;
     const now = new Date();

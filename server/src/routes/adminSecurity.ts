@@ -2,12 +2,17 @@ import { Router } from 'express';
 import { Role } from '@prisma/client';
 import { z } from 'zod';
 import { prisma } from '../config/prisma.js';
-import { requireAuth, requirePasswordChanged, requireRole } from '../middleware/auth.js';
+import {
+  getClientIp,
+  requireAuth,
+  requirePasswordChanged,
+  requireRole,
+  sensitiveAdminRateLimiter,
+} from '../middleware/auth.js';
 import { recordAuditLog } from '../services/audit.js';
 import { createNotification } from '../services/notifications.js';
 import { publishPortalEvent } from '../services/realtime.js';
 import { parseUserAgentSummary } from '../utils/crypto.js';
-import { getTodayKolkataISO, parseDateISO } from '../utils/dates.js';
 
 const router = Router();
 router.use(requireAuth, requirePasswordChanged, requireRole(Role.ADMIN));
@@ -101,50 +106,141 @@ router.get('/overview', async (req, res, next) => {
   }
 });
 
+function resolveUserMeta(user: {
+  email: string;
+  role: Role;
+  employeeProfile?: { fullName: string; employeeCode?: string } | null;
+  managerProfile?: { fullName: string; managerCode?: string } | null;
+  adminProfile?: { fullName: string; adminCode?: string } | null;
+} | null | undefined, fallbackEmail?: string, fallbackRole?: Role) {
+  const role = user?.role || fallbackRole || Role.EMPLOYEE;
+  const email = user?.email || fallbackEmail || '—';
+  const userName =
+    user?.adminProfile?.fullName ||
+    user?.employeeProfile?.fullName ||
+    user?.managerProfile?.fullName ||
+    (role === Role.ADMIN ? 'System Administrator' : email);
+  const employeeId =
+    user?.employeeProfile?.employeeCode ||
+    user?.managerProfile?.managerCode ||
+    user?.adminProfile?.adminCode ||
+    '—';
+  return { userName, employeeId, email, role };
+}
+
 router.get('/sessions', async (req, res, next) => {
   try {
     const auth = req.auth!;
     const now = new Date();
-    const recentWindowStart = new Date(now.getTime() - 24 * 3600 * 1000);
+    const twelveHoursAgo = new Date(now.getTime() - 12 * 3600 * 1000);
+    const roleParam =
+      typeof req.query.role === 'string' ? req.query.role.toUpperCase() : 'ALL';
+    const validRole =
+      roleParam === 'EMPLOYEE' || roleParam === 'MANAGER' || roleParam === 'ADMIN'
+        ? (roleParam as Role)
+        : null;
+    const page = Math.max(1, Number(req.query.page || 1) || 1);
+    const pageSize = Math.min(50, Math.max(5, Number(req.query.pageSize || 15) || 15));
 
-    const [activeSessions, recentClosedSessions] = await Promise.all([
+    const userFilter = validRole ? { user: { role: validRole } } : {};
+
+    const [activeSessions, recentClosedSessions, allActiveForCounts] = await Promise.all([
       prisma.session.findMany({
         where: {
-          userId: auth.userId,
           revokedAt: null,
           expiresAt: { gt: now },
+          lastActiveAt: { gte: twelveHoursAgo },
+          ...userFilter,
+        },
+        include: {
+          user: {
+            select: {
+              id: true,
+              email: true,
+              role: true,
+              employeeProfile: { select: { fullName: true, employeeCode: true } },
+              managerProfile: { select: { fullName: true, managerCode: true } },
+              adminProfile: { select: { fullName: true, adminCode: true } },
+            },
+          },
         },
         orderBy: { lastActiveAt: 'desc' },
       }),
       prisma.session.findMany({
         where: {
-          userId: auth.userId,
-          createdAt: { gte: recentWindowStart },
+          lastActiveAt: { gte: twelveHoursAgo },
           OR: [{ revokedAt: { not: null } }, { expiresAt: { lte: now } }],
+          ...userFilter,
+        },
+        include: {
+          user: {
+            select: {
+              id: true,
+              email: true,
+              role: true,
+              employeeProfile: { select: { fullName: true, employeeCode: true } },
+              managerProfile: { select: { fullName: true, managerCode: true } },
+              adminProfile: { select: { fullName: true, adminCode: true } },
+            },
+          },
         },
         orderBy: { lastActiveAt: 'desc' },
-        take: 10,
+        take: 30,
+      }),
+      prisma.session.findMany({
+        where: {
+          revokedAt: null,
+          expiresAt: { gt: now },
+          lastActiveAt: { gte: twelveHoursAgo },
+        },
+        select: { user: { select: { role: true } } },
       }),
     ]);
 
-    const sessions = [...activeSessions, ...recentClosedSessions];
+    const combined = [...activeSessions, ...recentClosedSessions];
+    const total = combined.length;
+    const totalPages = Math.max(1, Math.ceil(total / pageSize));
+    const safePage = Math.min(page, totalPages);
+    const paged = combined.slice((safePage - 1) * pageSize, safePage * pageSize);
+
+    const roleCounts = {
+      ALL: allActiveForCounts.length,
+      EMPLOYEE: allActiveForCounts.filter((s) => s.user.role === Role.EMPLOYEE).length,
+      MANAGER: allActiveForCounts.filter((s) => s.user.role === Role.MANAGER).length,
+      ADMIN: allActiveForCounts.filter((s) => s.user.role === Role.ADMIN).length,
+    };
 
     res.json({
       serverTime: now.toISOString(),
-      sessions: sessions.map((s) => {
+      windowHours: 12,
+      activeTotalCount: activeSessions.length,
+      roleCounts,
+      total,
+      page: safePage,
+      pageSize,
+      totalPages,
+      sessions: paged.map((s) => {
         const ua = parseUserAgentSummary(s.userAgent);
+        const meta = resolveUserMeta(s.user);
         const ageMs = Math.max(0, now.getTime() - s.lastActiveAt.getTime());
         const status = s.revokedAt
           ? 'REVOKED'
           : s.expiresAt <= now
             ? 'EXPIRED'
-            : ageMs <= 25_000
+            : ageMs <= 20_000
               ? 'ACTIVE_NOW'
               : ageMs <= 5 * 60_000
                 ? 'RECENTLY_ACTIVE'
-                : 'INACTIVE';
+                : ageMs <= 15 * 60_000
+                  ? 'INACTIVE'
+                  : 'OFFLINE';
         return {
           id: s.id,
+          userId: s.userId,
+          userName: meta.userName,
+          employeeId: meta.employeeId,
+          email: meta.email,
+          role: meta.role,
           deviceName: ua.deviceName,
           browser: ua.browser,
           os: ua.os,
@@ -152,6 +248,7 @@ router.get('/sessions', async (req, res, next) => {
           createdAt: s.createdAt.toISOString(),
           lastActiveAt: s.lastActiveAt.toISOString(),
           expiresAt: s.expiresAt.toISOString(),
+          revokedAt: s.revokedAt ? s.revokedAt.toISOString() : null,
           isCurrent: s.id === auth.sessionId,
           status,
         };
@@ -162,7 +259,7 @@ router.get('/sessions', async (req, res, next) => {
   }
 });
 
-router.delete('/sessions/:sessionId', async (req, res, next) => {
+router.delete('/sessions/:sessionId', sensitiveAdminRateLimiter, async (req, res, next) => {
   try {
     const auth = req.auth!;
     const sessionId = String(req.params.sessionId);
@@ -172,38 +269,57 @@ router.delete('/sessions/:sessionId', async (req, res, next) => {
     }
 
     const target = await prisma.session.findFirst({
-      where: { id: sessionId, userId: auth.userId, revokedAt: null },
+      where: { id: sessionId, revokedAt: null },
+      include: { user: { select: { id: true, email: true, role: true } } },
     });
     if (!target) {
       res.status(404).json({ error: 'Active session not found.' });
       return;
     }
 
+    const clientIp = getClientIp(req);
+    const ua = parseUserAgentSummary(target.userAgent);
+
     await prisma.$transaction(async (tx) => {
       await tx.session.update({
         where: { id: sessionId },
         data: { revokedAt: new Date() },
+      });
+      await tx.loginActivity.create({
+        data: {
+          userId: target.user.id,
+          email: target.user.email,
+          role: target.user.role,
+          status: 'SESSION_REVOKED',
+          ipAddress: target.ipAddress || clientIp,
+          userAgent: target.userAgent || null,
+          deviceName: ua.deviceName,
+          browser: ua.browser,
+          os: ua.os,
+          failureReason: `Revoked by administrator (${auth.email})`,
+        },
       });
       await recordAuditLog({
         performedBy: auth.userId,
         action: 'SESSION_REVOKED',
         entityType: 'SESSION',
         entityId: sessionId,
-        ipAddress: req.ip,
+        newValue: { targetUserId: target.userId, targetEmail: target.user.email, targetRole: target.user.role },
+        ipAddress: clientIp,
         tx,
       });
       await createNotification({
-        userId: auth.userId,
+        userId: target.userId,
         notificationType: 'SESSION_REVOKED',
         title: 'Session Revoked',
-        message: `An active session (${target.ipAddress || 'Unknown IP'}) was revoked from your Security Centre.`,
+        message: `Your session (${ua.deviceName} · ${target.ipAddress || 'Unknown IP'}) was revoked by an administrator.`,
         tx,
       });
     });
 
     publishPortalEvent({
       type: 'session.updated',
-      targetUserId: auth.userId,
+      targetUserId: target.userId,
       entityId: sessionId,
     });
 
@@ -255,50 +371,41 @@ router.post('/sessions/revoke-others', async (req, res, next) => {
 
 router.get('/login-activity', async (req, res, next) => {
   try {
-    const auth = req.auth!;
-    const period = typeof req.query.period === 'string' ? req.query.period : 'month';
-    const status = typeof req.query.status === 'string' ? req.query.status : 'all';
+    const statusParam =
+      typeof req.query.status === 'string' ? req.query.status.toUpperCase() : 'ALL';
+    const roleParam =
+      typeof req.query.role === 'string' ? req.query.role.toUpperCase() : 'ALL';
+    const validRole =
+      roleParam === 'EMPLOYEE' || roleParam === 'MANAGER' || roleParam === 'ADMIN'
+        ? (roleParam as Role)
+        : null;
     const page = Math.max(1, Number(req.query.page || 1) || 1);
     const pageSize = Math.min(50, Math.max(5, Number(req.query.pageSize || 10) || 10));
 
     const now = new Date();
-    const todayISO = getTodayKolkataISO(now);
-    const todayDate = parseDateISO(todayISO);
-    const istOffsetMs = 5.5 * 3600 * 1000;
-
-    let dateFilter: { gte?: Date; lte?: Date } | undefined;
-    if (period === 'today') {
-      dateFilter = { gte: new Date(todayDate.getTime() - istOffsetMs) };
-    } else if (period === '7d') {
-      dateFilter = { gte: new Date(now.getTime() - 7 * 86400 * 1000) };
-    } else if (period === 'month') {
-      const mStart = new Date(
-        Date.UTC(todayDate.getUTCFullYear(), todayDate.getUTCMonth(), 1) - istOffsetMs
-      );
-      dateFilter = { gte: mStart };
-    } else if (
-      period === 'custom' &&
-      typeof req.query.from === 'string' &&
-      typeof req.query.to === 'string' &&
-      /^\d{4}-\d{2}-\d{2}$/.test(req.query.from) &&
-      /^\d{4}-\d{2}-\d{2}$/.test(req.query.to)
-    ) {
-      dateFilter = {
-        gte: new Date(parseDateISO(req.query.from).getTime() - istOffsetMs),
-        lte: new Date(parseDateISO(req.query.to).getTime() + 86400 * 1000 - istOffsetMs - 1),
-      };
-    }
+    const twelveHoursAgo = new Date(now.getTime() - 12 * 3600 * 1000);
 
     const where = {
-      userId: auth.userId,
-      ...(dateFilter ? { createdAt: dateFilter } : {}),
-      ...(status !== 'all' ? { status: status.toUpperCase() } : {}),
+      createdAt: { gte: twelveHoursAgo },
+      ...(validRole ? { role: validRole } : {}),
+      ...(statusParam !== 'ALL' ? { status: statusParam } : {}),
     };
 
     const [total, rows] = await Promise.all([
       prisma.loginActivity.count({ where }),
       prisma.loginActivity.findMany({
         where,
+        include: {
+          user: {
+            select: {
+              email: true,
+              role: true,
+              employeeProfile: { select: { fullName: true } },
+              managerProfile: { select: { fullName: true } },
+              adminProfile: { select: { fullName: true } },
+            },
+          },
+        },
         orderBy: { createdAt: 'desc' },
         skip: (page - 1) * pageSize,
         take: pageSize,
@@ -306,21 +413,28 @@ router.get('/login-activity', async (req, res, next) => {
     ]);
 
     res.json({
+      windowHours: 12,
       total,
       page,
       pageSize,
       totalPages: Math.max(1, Math.ceil(total / pageSize)),
-      items: rows.map((r) => ({
-        id: r.id,
-        status: r.status,
-        ipAddress: r.ipAddress || '—',
-        deviceName: r.deviceName || 'Unknown Device',
-        browser: r.browser || 'Unknown Browser',
-        os: r.os || 'Unknown OS',
-        failureReason: r.failureReason || null,
-        isSuspicious: r.isSuspicious,
-        createdAt: r.createdAt.toISOString(),
-      })),
+      items: rows.map((r) => {
+        const meta = resolveUserMeta(r.user, r.email, r.role);
+        return {
+          id: r.id,
+          userName: meta.userName,
+          email: meta.email,
+          role: meta.role,
+          status: r.status,
+          ipAddress: r.ipAddress || '—',
+          deviceName: r.deviceName || 'Unknown Device',
+          browser: r.browser || 'Unknown Browser',
+          os: r.os || 'Unknown OS',
+          failureReason: r.failureReason || null,
+          isSuspicious: r.isSuspicious,
+          createdAt: r.createdAt.toISOString(),
+        };
+      }),
     });
   } catch (err) {
     next(err);

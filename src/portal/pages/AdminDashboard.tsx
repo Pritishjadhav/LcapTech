@@ -429,9 +429,14 @@ export function AdminDashboard() {
     }
   });
 
-  // Real-time 20s polling + focus sync across Admin tabs
+  // Real-time 60s fallback polling + debounced focus sync across Admin tabs (SSE handles live updates)
   useEffect(() => {
+    let lastSyncMs = 0;
     const syncAdmin = () => {
+      if (document.visibilityState !== 'visible') return;
+      const now = Date.now();
+      if (now - lastSyncMs < 15000) return;
+      lastSyncMs = now;
       loadCore();
       refreshUser();
       if (activeTab === 'worklogs' || activeTab === 'approvals') loadWorkLogs();
@@ -439,7 +444,7 @@ export function AdminDashboard() {
         loadPayrollsAndReceipts();
       }
     };
-    const timer = window.setInterval(syncAdmin, 20000);
+    const timer = window.setInterval(syncAdmin, 60000);
     window.addEventListener('focus', syncAdmin);
     return () => {
       window.clearInterval(timer);

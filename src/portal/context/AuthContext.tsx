@@ -53,20 +53,35 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     };
   }, [refreshUser]);
 
-  // Lightweight 15-second authenticated heartbeat when tab is visible
+  // Lightweight 15-second authenticated heartbeat when tab is visible, coordinated across tabs
+  const activeUserId = user?.userId;
   useEffect(() => {
-    if (!user || typeof window === 'undefined') return;
-    let lastSentMs = 0;
+    if (!activeUserId || typeof window === 'undefined') return;
+    const storageKey = `lcap_hb_ts_${activeUserId}`;
     let timerId: number | null = null;
+    let inFlight = false;
 
     const sendHeartbeat = () => {
-      if (document.visibilityState !== 'visible') return;
+      if (document.visibilityState !== 'visible' || inFlight) return;
       const now = Date.now();
-      if (now - lastSentMs < 5000) return;
-      lastSentMs = now;
-      apiRequest('/api/auth/session/heartbeat', { method: 'POST' }).catch(() => {
-        // Ignore transient network errors; 401 triggers lcap:session-expired globally
-      });
+      try {
+        const lastShared = Number(window.localStorage.getItem(storageKey) || 0);
+        if (Number.isFinite(lastShared) && now - lastShared < 12000) {
+          return;
+        }
+        window.localStorage.setItem(storageKey, String(now));
+      } catch {
+        // Ignore storage errors (e.g. private browsing restrictions)
+      }
+
+      inFlight = true;
+      apiRequest('/api/auth/session/heartbeat', { method: 'POST' })
+        .catch(() => {
+          // Ignore transient network errors; 401 triggers lcap:session-expired globally
+        })
+        .finally(() => {
+          inFlight = false;
+        });
     };
 
     const startTimer = () => {
@@ -92,7 +107,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       if (timerId !== null) window.clearInterval(timerId);
       document.removeEventListener('visibilitychange', onVisibilityChange);
     };
-  }, [user]);
+  }, [activeUserId]);
 
   const logout = useCallback(async (options?: { deferStateClear?: boolean }) => {
     await apiRequest('/api/auth/logout', { method: 'POST' });

@@ -409,9 +409,14 @@ export function EmployeeDashboard() {
     }
   });
 
-  // Fallback portal synchronization across roles (20s polling + tab focus refresh)
+  // Fallback portal synchronization across roles (60s polling when visible + debounced tab focus refresh)
   useEffect(() => {
+    let lastSyncMs = 0;
     const syncPortal = () => {
+      if (document.visibilityState !== 'visible') return;
+      const now = Date.now();
+      if (now - lastSyncMs < 15000) return;
+      lastSyncMs = now;
       loadOverview();
       refreshUser();
       if (user?.accountStatus === 'ACTIVE') {
@@ -420,7 +425,7 @@ export function EmployeeDashboard() {
         loadPayments();
       }
     };
-    const timer = window.setInterval(syncPortal, 20000);
+    const timer = window.setInterval(syncPortal, 60000);
     window.addEventListener('focus', syncPortal);
     return () => {
       window.clearInterval(timer);

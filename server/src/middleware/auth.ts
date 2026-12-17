@@ -4,9 +4,37 @@ import jwt from 'jsonwebtoken';
 import { AccountStatus, Role } from '@prisma/client';
 import { env } from '../config/env.js';
 import { prisma } from '../config/prisma.js';
-import { hashToken } from '../utils/crypto.js';
+import { publishPortalEvent } from '../services/realtime.js';
+import { hashToken, parseUserAgentSummary } from '../utils/crypto.js';
 
 export const SESSION_COOKIE_NAME = 'lcap_session';
+
+/**
+ * Extracts normalized client IP using Express `trust proxy` configuration.
+ * Strips IPv4-mapped IPv6 prefix (`::ffff:`) for clean display and consistent keying.
+ */
+export function getClientIp(req: Request): string {
+  const raw = req.ip || req.socket?.remoteAddress || 'unknown';
+  return raw.startsWith('::ffff:') ? raw.slice(7) : raw;
+}
+
+function getAuthenticatedRateKey(req: Request): string {
+  const rawCookie = req.cookies?.[SESSION_COOKIE_NAME] as string | undefined;
+  if (rawCookie && rawCookie.length > 16) {
+    return `sess:${hashToken(rawCookie).slice(0, 24)}`;
+  }
+  return `ip:${getClientIp(req)}`;
+}
+
+function rateLimitHandler(defaultMessage: string) {
+  return (_req: Request, res: Response) => {
+    const retryAfter = Number(res.getHeader('Retry-After')) || 60;
+    res.status(429).json({
+      error: defaultMessage,
+      retryAfterSeconds: retryAfter,
+    });
+  };
+}
 
 export interface AuthContext {
   userId: string;
@@ -33,20 +61,64 @@ declare global {
 
 export const authRateLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
-  max: process.env.NODE_ENV === 'test' ? 200 : 25,
+  max: process.env.NODE_ENV === 'test' ? 200 : 30,
   standardHeaders: true,
   legacyHeaders: false,
-  message: {
-    error: 'Too many authentication attempts from this IP. Please try again in 15 minutes.',
-  },
+  keyGenerator: (req) => `auth:${getClientIp(req)}`,
+  handler: rateLimitHandler(
+    'Too many authentication attempts from this IP. Please try again in 15 minutes.'
+  ),
+});
+
+export const otpRateLimiter = rateLimit({
+  windowMs: 10 * 60 * 1000,
+  max: process.env.NODE_ENV === 'test' ? 200 : 20,
+  standardHeaders: true,
+  legacyHeaders: false,
+  keyGenerator: (req) => `otp:${getClientIp(req)}`,
+  handler: rateLimitHandler(
+    'Too many verification code requests. Please wait a few minutes before trying again.'
+  ),
+});
+
+export const heartbeatRateLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: process.env.NODE_ENV === 'test' ? 500 : 30,
+  standardHeaders: true,
+  legacyHeaders: false,
+  keyGenerator: getAuthenticatedRateKey,
+  handler: rateLimitHandler('Session heartbeat rate limit reached. Retrying automatically.'),
+});
+
+export const notificationsRateLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: process.env.NODE_ENV === 'test' ? 500 : 120,
+  standardHeaders: true,
+  legacyHeaders: false,
+  keyGenerator: getAuthenticatedRateKey,
+  handler: rateLimitHandler('Notification requests temporarily throttled. Please wait a moment.'),
+});
+
+export const sensitiveAdminRateLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: process.env.NODE_ENV === 'test' ? 500 : 90,
+  standardHeaders: true,
+  legacyHeaders: false,
+  keyGenerator: getAuthenticatedRateKey,
+  handler: rateLimitHandler('Too many administrative security actions. Please wait a moment.'),
 });
 
 export const apiRateLimiter = rateLimit({
   windowMs: 60 * 1000,
-  max: process.env.NODE_ENV === 'test' ? 1000 : 240,
+  max: process.env.NODE_ENV === 'test' ? 2000 : 600,
   standardHeaders: true,
   legacyHeaders: false,
-  message: { error: 'Rate limit exceeded. Please slow down.' },
+  keyGenerator: getAuthenticatedRateKey,
+  skip: (req) =>
+    req.path === '/events/stream' ||
+    req.path === '/auth/session/heartbeat' ||
+    req.path === '/health',
+  handler: rateLimitHandler('Rate limit exceeded. Please slow down.'),
 });
 
 export function setSessionCookie(
@@ -163,6 +235,47 @@ export async function requireAuth(
       session.expiresAt <= new Date() ||
       session.user.deletedAt !== null
     ) {
+      if (
+        session &&
+        session.id === decoded.sid &&
+        session.userId === decoded.uid &&
+        session.revokedAt === null &&
+        session.expiresAt <= new Date()
+      ) {
+        const now = new Date();
+        const recentlyLogged = await prisma.loginActivity.findFirst({
+          where: {
+            userId: session.userId,
+            status: 'SESSION_EXPIRED',
+            createdAt: { gte: new Date(now.getTime() - 60_000) },
+          },
+          select: { id: true },
+        });
+        if (!recentlyLogged) {
+          const ua = parseUserAgentSummary(session.userAgent || req.get('user-agent'));
+          await prisma.loginActivity
+            .create({
+              data: {
+                userId: session.userId,
+                email: session.user.email,
+                role: session.user.role,
+                status: 'SESSION_EXPIRED',
+                ipAddress: getClientIp(req),
+                userAgent: session.userAgent || req.get('user-agent') || null,
+                deviceName: ua.deviceName,
+                browser: ua.browser,
+                os: ua.os,
+                failureReason: 'Session expired',
+              },
+            })
+            .catch(() => {});
+          publishPortalEvent({
+            type: 'session.updated',
+            targetUserId: session.userId,
+            entityId: session.id,
+          });
+        }
+      }
       clearSessionCookie(res);
       res.status(401).json({ error: 'Session is no longer active.' });
       return;

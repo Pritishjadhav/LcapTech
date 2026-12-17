@@ -191,16 +191,21 @@ export function ManagerDashboard() {
     }
   });
 
-  // Real-time 20s polling + focus sync
+  // Real-time 60s fallback polling when visible + debounced focus sync
   useEffect(() => {
+    let lastSyncMs = 0;
     const syncManager = () => {
+      if (document.visibilityState !== 'visible') return;
+      const now = Date.now();
+      if (now - lastSyncMs < 15000) return;
+      lastSyncMs = now;
       loadOverviewAndTeam();
       refreshUser();
       if (['pending', 'approved', 'rejected', 'history'].includes(activeTab)) {
         loadLogsForTab();
       }
     };
-    const timer = window.setInterval(syncManager, 20000);
+    const timer = window.setInterval(syncManager, 60000);
     window.addEventListener('focus', syncManager);
     return () => {
       window.clearInterval(timer);

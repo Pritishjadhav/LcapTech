@@ -585,6 +585,8 @@ model Session {
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId, expiresAt])
+  @@index([lastActiveAt])
+  @@index([revokedAt, expiresAt, lastActiveAt])
   @@map("sessions")
 }
 
@@ -608,6 +610,8 @@ model LoginActivity {
   @@index([userId, createdAt])
   @@index([email, createdAt])
   @@index([status, createdAt])
+  @@index([role, createdAt])
+  @@index([createdAt])
   @@map("login_activities")
 }
 

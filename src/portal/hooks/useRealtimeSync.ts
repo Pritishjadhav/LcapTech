@@ -36,12 +36,27 @@ export function useRealtimeSync(
     let es: EventSource | null = null;
     let reconnectTimer: number | null = null;
     let closed = false;
+    let retryAttempt = 0;
+
+    const closeStream = () => {
+      if (reconnectTimer !== null) {
+        window.clearTimeout(reconnectTimer);
+        reconnectTimer = null;
+      }
+      if (es) {
+        es.close();
+        es = null;
+      }
+      setConnected(false);
+    };
 
     const connect = () => {
-      if (closed) return;
+      if (closed || document.visibilityState !== 'visible') return;
+      if (es) return;
       try {
         es = new EventSource(`${API_BASE}/api/events/stream`, { withCredentials: true });
         es.addEventListener('connected', () => {
+          retryAttempt = 0;
           setConnected(true);
         });
         es.addEventListener('portal', (raw) => {
@@ -56,11 +71,14 @@ export function useRealtimeSync(
           setConnected(false);
           es?.close();
           es = null;
-          if (!closed && reconnectTimer === null) {
+          if (!closed && document.visibilityState === 'visible' && reconnectTimer === null) {
+            retryAttempt += 1;
+            const base = Math.min(3500 * Math.pow(2, retryAttempt - 1), 30000);
+            const jitter = Math.floor(Math.random() * 1000);
             reconnectTimer = window.setTimeout(() => {
               reconnectTimer = null;
               connect();
-            }, 3500);
+            }, base + jitter);
           }
         };
       } catch {
@@ -68,13 +86,24 @@ export function useRealtimeSync(
       }
     };
 
-    connect();
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        retryAttempt = 0;
+        connect();
+      } else {
+        closeStream();
+      }
+    };
+
+    if (document.visibilityState === 'visible') {
+      connect();
+    }
+    document.addEventListener('visibilitychange', onVisibility);
 
     return () => {
       closed = true;
-      setConnected(false);
-      if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
-      es?.close();
+      document.removeEventListener('visibilitychange', onVisibility);
+      closeStream();
     };
   }, [enabled]);
 

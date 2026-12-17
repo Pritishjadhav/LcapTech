@@ -44,13 +44,13 @@ export function NotificationsPanel({ onNavigateTab }: { onNavigateTab?: (tab: st
     loadNotifications(false);
   }, [loadNotifications]);
 
-  // Poll for newly arriving notifications while the Notifications page is active and visible
+  // Fallback polling for newly arriving notifications while visible (60s; SSE handles instant updates)
   useEffect(() => {
     const interval = window.setInterval(() => {
       if (document.visibilityState === 'visible') {
         loadNotifications(true);
       }
-    }, 15000);
+    }, 60000);
     return () => window.clearInterval(interval);
   }, [loadNotifications]);
 

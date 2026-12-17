@@ -6,7 +6,7 @@ import cors from 'cors';
 import helmet from 'helmet';
 import { env } from './config/env.js';
 import { prisma } from './config/prisma.js';
-import { apiRateLimiter, csrfOriginCheck } from './middleware/auth.js';
+import { apiRateLimiter, csrfOriginCheck, notificationsRateLimiter } from './middleware/auth.js';
 import adminRoutes from './routes/admin.js';
 import adminSecurityRoutes from './routes/adminSecurity.js';
 import authRoutes from './routes/auth.js';
@@ -78,7 +78,7 @@ export function createApp() {
   app.use('/api/manager', managerRoutes);
   app.use('/api/admin', salarySlipsRoutes);
   app.use('/api/admin', adminRoutes);
-  app.use('/api/notifications', notificationRoutes);
+  app.use('/api/notifications', notificationsRateLimiter, notificationRoutes);
   app.use('/api/leaves', leaveRoutes);
   app.use('/api/admin/finance', financeRoutes);
   app.use('/api/admin/security', adminSecurityRoutes);

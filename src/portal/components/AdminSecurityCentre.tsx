@@ -26,61 +26,153 @@ import {
 import { apiRequest } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { useRealtimeSync } from '../hooks/useRealtimeSync';
+import { formatDateTimeIST24 } from '../utils/dateTime';
 
-type LoginPeriod = 'today' | '7d' | 'month' | 'all' | 'custom';
+type RoleFilter = 'ALL' | 'EMPLOYEE' | 'MANAGER' | 'ADMIN';
+
+function getRoleBadgeClass(role: string): string {
+  switch (role) {
+    case 'ADMIN':
+      return 'border-indigo-200 bg-indigo-50 text-indigo-700';
+    case 'MANAGER':
+      return 'border-sky-200 bg-sky-50 text-sky-700';
+    default:
+      return 'border-emerald-200 bg-emerald-50 text-emerald-700';
+  }
+}
+
+function getRoleLabel(role: string): string {
+  switch (role) {
+    case 'ADMIN':
+      return 'Admin';
+    case 'MANAGER':
+      return 'Manager';
+    default:
+      return 'Employee';
+  }
+}
+
+function getLoginStatusDisplay(status: string): { label: string; cls: string } {
+  switch (status) {
+    case 'SUCCESS':
+      return {
+        label: 'Login Successful',
+        cls: 'border-emerald-200 bg-emerald-50 text-emerald-700',
+      };
+    case 'LOGGED_OUT':
+      return {
+        label: 'Logged Out',
+        cls: 'border-slate-200 bg-slate-100 text-slate-700',
+      };
+    case 'SESSION_EXPIRED':
+      return {
+        label: 'Session Expired',
+        cls: 'border-amber-200 bg-amber-50 text-amber-700',
+      };
+    case 'SESSION_REVOKED':
+      return {
+        label: 'Session Revoked',
+        cls: 'border-rose-200 bg-rose-50 text-rose-700',
+      };
+    case 'LOCKED':
+      return {
+        label: 'Account Locked',
+        cls: 'border-red-200 bg-red-50 text-red-700',
+      };
+    default:
+      return {
+        label: 'Login Failed',
+        cls: 'border-red-200 bg-red-50 text-red-700',
+      };
+  }
+}
 
 function formatRelativeActivity(
   lastActiveISO: string,
   status: string,
   adjustedNowMs: number
-): { label: string; isActiveNow: boolean; isInactive: boolean; isTerminated: boolean } {
+): {
+  label: string;
+  liveStatusLabel: string;
+  isActiveNow: boolean;
+  isInactive: boolean;
+  isOffline: boolean;
+  isTerminated: boolean;
+} {
   if (status === 'REVOKED') {
-    return { label: 'Revoked', isActiveNow: false, isInactive: true, isTerminated: true };
+    return {
+      label: 'Revoked',
+      liveStatusLabel: 'Revoked',
+      isActiveNow: false,
+      isInactive: true,
+      isOffline: true,
+      isTerminated: true,
+    };
   }
   if (status === 'EXPIRED') {
-    return { label: 'Expired', isActiveNow: false, isInactive: true, isTerminated: true };
+    return {
+      label: 'Expired',
+      liveStatusLabel: 'Expired',
+      isActiveNow: false,
+      isInactive: true,
+      isOffline: true,
+      isTerminated: true,
+    };
   }
 
   const lastMs = Date.parse(lastActiveISO);
   if (!Number.isFinite(lastMs)) {
-    return { label: 'Unknown', isActiveNow: false, isInactive: true, isTerminated: false };
+    return {
+      label: 'Offline',
+      liveStatusLabel: 'Offline',
+      isActiveNow: false,
+      isInactive: true,
+      isOffline: true,
+      isTerminated: false,
+    };
   }
 
   const diffSec = Math.max(0, Math.floor((adjustedNowMs - lastMs) / 1000));
   if (diffSec < 20) {
-    return { label: 'Active now', isActiveNow: true, isInactive: false, isTerminated: false };
+    return {
+      label: 'Active now',
+      liveStatusLabel: 'Online',
+      isActiveNow: true,
+      isInactive: false,
+      isOffline: false,
+      isTerminated: false,
+    };
   }
   if (diffSec < 60) {
     return {
       label: `${diffSec} second${diffSec === 1 ? '' : 's'} ago`,
+      liveStatusLabel: 'Online',
       isActiveNow: false,
       isInactive: false,
+      isOffline: false,
       isTerminated: false,
     };
   }
   const mins = Math.floor(diffSec / 60);
   if (mins < 60) {
+    const isOffline = mins >= 15;
+    const isInactive = mins >= 5;
     return {
       label: `${mins} minute${mins === 1 ? '' : 's'} ago`,
+      liveStatusLabel: isOffline ? 'Offline' : isInactive ? 'Inactive' : 'Online',
       isActiveNow: false,
-      isInactive: mins >= 5,
+      isInactive,
+      isOffline,
       isTerminated: false,
     };
   }
   const hrs = Math.floor(mins / 60);
-  if (hrs < 24) {
-    return {
-      label: `${hrs} hour${hrs === 1 ? '' : 's'} ago`,
-      isActiveNow: false,
-      isInactive: true,
-      isTerminated: false,
-    };
-  }
-  const days = Math.floor(hrs / 24);
   return {
-    label: `${days} day${days === 1 ? '' : 's'} ago`,
+    label: `${hrs} hour${hrs === 1 ? '' : 's'} ago`,
+    liveStatusLabel: 'Offline',
     isActiveNow: false,
     isInactive: true,
+    isOffline: true,
     isTerminated: false,
   };
 }
@@ -133,11 +225,26 @@ export function AdminSecurityCentre() {
   } | null>(null);
   const [sessionBusy, setSessionBusy] = useState(false);
 
-  // Login Activity filters
-  const [loginPeriod, setLoginPeriod] = useState<LoginPeriod>('month');
-  const [loginFrom, setLoginFrom] = useState('');
-  const [loginTo, setLoginTo] = useState('');
-  const [loginStatus, setLoginStatus] = useState('all');
+  // Sessions filter & pagination
+  const [sessionRoleFilter, setSessionRoleFilter] = useState<RoleFilter>('ALL');
+  const [sessionPage, setSessionPage] = useState(1);
+  const [sessionMeta, setSessionMeta] = useState<{
+    activeTotalCount: number;
+    roleCounts: Record<RoleFilter, number>;
+    total: number;
+    page: number;
+    totalPages: number;
+  }>({
+    activeTotalCount: 0,
+    roleCounts: { ALL: 0, EMPLOYEE: 0, MANAGER: 0, ADMIN: 0 },
+    total: 0,
+    page: 1,
+    totalPages: 1,
+  });
+
+  // Login Activity filters (rolling 12-hour window)
+  const [loginRoleFilter, setLoginRoleFilter] = useState<RoleFilter>('ALL');
+  const [loginStatus, setLoginStatus] = useState('ALL');
   const [loginPage, setLoginPage] = useState(1);
 
   // Security Alerts
@@ -147,13 +254,32 @@ export function AdminSecurityCentre() {
   const loadAll = useCallback(async () => {
     setLoading(true);
     try {
+      const qs = new URLSearchParams();
+      qs.set('role', sessionRoleFilter);
+      qs.set('page', String(sessionPage));
+      qs.set('pageSize', '10');
       const [ov, sess] = await Promise.all([
         apiRequest<any>('/api/admin/security/overview'),
-        apiRequest<{ sessions: any[]; serverTime?: string }>('/api/admin/security/sessions'),
+        apiRequest<{
+          sessions: any[];
+          serverTime?: string;
+          activeTotalCount?: number;
+          roleCounts?: Record<RoleFilter, number>;
+          total?: number;
+          page?: number;
+          totalPages?: number;
+        }>(`/api/admin/security/sessions?${qs.toString()}`),
       ]);
       setOverview(ov);
       setAlertPrefs(ov.alerts || {});
       setSessions(sess.sessions || []);
+      setSessionMeta({
+        activeTotalCount: sess.activeTotalCount ?? 0,
+        roleCounts: sess.roleCounts || { ALL: 0, EMPLOYEE: 0, MANAGER: 0, ADMIN: 0 },
+        total: sess.total ?? (sess.sessions || []).length,
+        page: sess.page ?? 1,
+        totalPages: sess.totalPages ?? 1,
+      });
       if (sess.serverTime) {
         const srv = Date.parse(sess.serverTime);
         if (Number.isFinite(srv)) setServerOffsetMs(srv - Date.now());
@@ -163,15 +289,32 @@ export function AdminSecurityCentre() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [sessionRoleFilter, sessionPage]);
 
   const refreshSessionsQuietly = useCallback(async () => {
     if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
     try {
-      const sess = await apiRequest<{ sessions: any[]; serverTime?: string }>(
-        '/api/admin/security/sessions'
-      );
+      const qs = new URLSearchParams();
+      qs.set('role', sessionRoleFilter);
+      qs.set('page', String(sessionPage));
+      qs.set('pageSize', '10');
+      const sess = await apiRequest<{
+        sessions: any[];
+        serverTime?: string;
+        activeTotalCount?: number;
+        roleCounts?: Record<RoleFilter, number>;
+        total?: number;
+        page?: number;
+        totalPages?: number;
+      }>(`/api/admin/security/sessions?${qs.toString()}`, { skipCache: true });
       setSessions(sess.sessions || []);
+      setSessionMeta({
+        activeTotalCount: sess.activeTotalCount ?? 0,
+        roleCounts: sess.roleCounts || { ALL: 0, EMPLOYEE: 0, MANAGER: 0, ADMIN: 0 },
+        total: sess.total ?? (sess.sessions || []).length,
+        page: sess.page ?? 1,
+        totalPages: sess.totalPages ?? 1,
+      });
       if (sess.serverTime) {
         const srv = Date.parse(sess.serverTime);
         if (Number.isFinite(srv)) setServerOffsetMs(srv - Date.now());
@@ -179,11 +322,28 @@ export function AdminSecurityCentre() {
     } catch {
       // Non-blocking
     }
-  }, []);
+  }, [sessionRoleFilter, sessionPage]);
 
-  useRealtimeSync(true, (evt) => {
+  const loadLoginActivity = useCallback(async () => {
+    try {
+      const qs = new URLSearchParams();
+      qs.set('role', loginRoleFilter);
+      qs.set('status', loginStatus);
+      qs.set('page', String(loginPage));
+      qs.set('pageSize', '10');
+      const res = await apiRequest<any>(`/api/admin/security/login-activity?${qs.toString()}`, {
+        skipCache: true,
+      });
+      setLoginActivity(res);
+    } catch {
+      // Non-blocking
+    }
+  }, [loginRoleFilter, loginStatus, loginPage]);
+
+  const { connected: realtimeConnected } = useRealtimeSync(true, (evt) => {
     if (evt.type === 'session.updated') {
       refreshSessionsQuietly();
+      loadLoginActivity();
     }
   });
 
@@ -214,34 +374,13 @@ export function AdminSecurityCentre() {
     };
   }, [refreshSessionsQuietly]);
 
-  const loadLoginActivity = useCallback(async () => {
-    if (loginPeriod === 'custom' && (!loginFrom || !loginTo || loginFrom > loginTo)) return;
-    try {
-      const qs = new URLSearchParams();
-      qs.set('period', loginPeriod);
-      qs.set('status', loginStatus);
-      qs.set('page', String(loginPage));
-      qs.set('pageSize', '8');
-      if (loginPeriod === 'custom') {
-        qs.set('from', loginFrom);
-        qs.set('to', loginTo);
-      }
-      const res = await apiRequest<any>(`/api/admin/security/login-activity?${qs.toString()}`);
-      setLoginActivity(res);
-    } catch {
-      // Non-blocking
-    }
-  }, [loginPeriod, loginFrom, loginTo, loginStatus, loginPage]);
-
   useEffect(() => {
     loadAll();
   }, [loadAll]);
 
   useEffect(() => {
-    if (loginPeriod !== 'custom') {
-      loadLoginActivity();
-    }
-  }, [loginPeriod, loginStatus, loginPage, loadLoginActivity]);
+    loadLoginActivity();
+  }, [loadLoginActivity]);
 
   const pwChecks = [
     { label: 'At least 8 characters', ok: newPassword.length >= 8 },
@@ -495,9 +634,9 @@ export function AdminSecurityCentre() {
 
         <div className="rounded-2xl border border-[#E2E8F0] bg-white p-4">
           <p className="text-[11px] font-semibold text-[#64748B]">Last Successful Login</p>
-          <p className="mt-1 text-[14px] font-bold text-[#0F172A]">
+          <p className="mt-1 text-[13.5px] font-bold text-[#0F172A] tabular-nums">
             {overview?.lastSuccessfulLogin?.createdAt
-              ? new Date(overview.lastSuccessfulLogin.createdAt).toLocaleString('en-IN')
+              ? formatDateTimeIST24(overview.lastSuccessfulLogin.createdAt)
               : 'Current Session'}
           </p>
           <p className="mt-0.5 text-[11px] text-[#64748B]">
@@ -508,18 +647,20 @@ export function AdminSecurityCentre() {
         </div>
 
         <div className="rounded-2xl border border-[#E2E8F0] bg-white p-4">
-          <p className="text-[11px] font-semibold text-[#64748B]">Active Sessions</p>
+          <p className="text-[11px] font-semibold text-[#64748B]">Active Org Sessions (12h)</p>
           <p className="mt-1 text-[16px] font-bold text-[#1D4ED8]">
-            {overview?.activeSessionsCount ?? sessions.length} Active
+            {sessionMeta.roleCounts.ALL || overview?.activeSessionsCount || 0} Active
           </p>
-          <p className="mt-0.5 text-[11px] text-[#64748B]">Across signed-in browsers &amp; devices</p>
+          <p className="mt-0.5 text-[11px] text-[#64748B]">
+            Emp {sessionMeta.roleCounts.EMPLOYEE} · Mgr {sessionMeta.roleCounts.MANAGER} · Admin {sessionMeta.roleCounts.ADMIN}
+          </p>
         </div>
 
         <div className="rounded-2xl border border-[#E2E8F0] bg-white p-4">
           <p className="text-[11px] font-semibold text-[#64748B]">Last Password Change</p>
-          <p className="mt-1 text-[14px] font-bold text-[#0F172A]">
+          <p className="mt-1 text-[13.5px] font-bold text-[#0F172A] tabular-nums">
             {overview?.lastPasswordChangedAt
-              ? new Date(overview.lastPasswordChangedAt).toLocaleString('en-IN')
+              ? formatDateTimeIST24(overview.lastPasswordChangedAt)
               : 'Initial / Not Changed'}
           </p>
           <p className="mt-0.5 text-[11px] text-[#64748B]">8+ characters with complexity</p>
@@ -790,68 +931,142 @@ export function AdminSecurityCentre() {
 
       {/* 3. Active Sessions & Devices */}
       <div className="rounded-2xl border border-[#E2E8F0] bg-white p-5 shadow-2xs space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#F1F5F9] pb-3">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#F1F5F9] pb-3">
           <div className="flex items-center gap-2.5">
             <MonitorSmartphone className="h-4 w-4 text-[#1D4ED8]" />
             <div>
-              <h3 className="text-[14.5px] font-bold text-[#0F172A]">
-                Active Sessions &amp; Devices (
-                {sessions.filter((s) => s.status !== 'REVOKED' && s.status !== 'EXPIRED').length})
-              </h3>
+              <div className="flex flex-wrap items-center gap-2">
+                <h3 className="text-[14.5px] font-bold text-[#0F172A]">
+                  Active Sessions &amp; Devices ({sessionMeta.activeTotalCount})
+                </h3>
+                <span className="rounded-full border border-[#BFDBFE] bg-[#EFF6FF] px-2 py-0.5 text-[10.5px] font-semibold text-[#1D4ED8]">
+                  Last 12 Hours
+                </span>
+                <span
+                  className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10.5px] font-semibold ${
+                    realtimeConnected
+                      ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                      : 'border-slate-200 bg-slate-50 text-slate-600'
+                  }`}
+                >
+                  <span
+                    className={`h-1.5 w-1.5 rounded-full ${
+                      realtimeConnected ? 'bg-emerald-500' : 'bg-slate-400'
+                    }`}
+                  />
+                  {realtimeConnected ? 'Live Sync' : 'Polling Sync'}
+                </span>
+              </div>
               <p className="text-[11.5px] text-[#64748B]">
-                Live activity updates every second · Revoked sessions lose API access immediately.
+                Organisation-wide Employee, Manager &amp; Admin sessions · 24h IST clock · Revoked sessions lose API access immediately.
               </p>
             </div>
           </div>
-          {sessions.filter((s) => s.status !== 'REVOKED' && s.status !== 'EXPIRED').length > 1 && (
-            <button
-              type="button"
-              onClick={() =>
-                setSessionConfirm({
-                  mode: 'others',
-                  label: 'Sign out from all other active devices?',
-                })
-              }
-              className="inline-flex items-center gap-1.5 rounded-xl border border-red-200 bg-red-50 px-3 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-100"
-            >
-              <LogOut className="h-3.5 w-3.5" />
-              Sign Out All Other Devices
-            </button>
-          )}
+
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="flex flex-wrap items-center gap-1 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-1">
+              {(
+                [
+                  ['ALL', `All Users (${sessionMeta.roleCounts.ALL})`],
+                  ['EMPLOYEE', `Employee (${sessionMeta.roleCounts.EMPLOYEE})`],
+                  ['MANAGER', `Manager (${sessionMeta.roleCounts.MANAGER})`],
+                  ['ADMIN', `Admin (${sessionMeta.roleCounts.ADMIN})`],
+                ] as const
+              ).map(([roleKey, label]) => (
+                <button
+                  key={roleKey}
+                  type="button"
+                  onClick={() => {
+                    setSessionRoleFilter(roleKey);
+                    setSessionPage(1);
+                  }}
+                  className={`rounded-lg px-2.5 py-1 text-[11px] font-semibold transition-colors ${
+                    sessionRoleFilter === roleKey
+                      ? 'bg-[#1D4ED8] text-white shadow-2xs'
+                      : 'text-[#475569] hover:bg-white'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+
+            {sessions.filter((s) => s.status !== 'REVOKED' && s.status !== 'EXPIRED').length > 1 && (
+              <button
+                type="button"
+                onClick={() =>
+                  setSessionConfirm({
+                    mode: 'others',
+                    label: 'Sign out from all your other active admin devices?',
+                  })
+                }
+                className="inline-flex items-center gap-1.5 rounded-xl border border-red-200 bg-red-50 px-3 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-100"
+              >
+                <LogOut className="h-3.5 w-3.5" />
+                Sign Out My Other Devices
+              </button>
+            )}
+          </div>
         </div>
 
         <div className="overflow-x-auto rounded-xl border border-[#E2E8F0]">
           <table className="w-full text-left text-[11.5px]">
             <thead className="border-b border-[#E2E8F0] bg-[#F8FAFC] text-[#64748B]">
               <tr>
+                <th className="px-3 py-2.5">User Name</th>
+                <th className="px-3 py-2.5">Employee ID</th>
+                <th className="px-3 py-2.5">Email Address</th>
+                <th className="px-3 py-2.5">Role</th>
                 <th className="px-3 py-2.5">Device &amp; OS</th>
                 <th className="px-3 py-2.5">Browser</th>
                 <th className="px-3 py-2.5">IP Address</th>
                 <th className="px-3 py-2.5">Login Time</th>
                 <th className="px-3 py-2.5">Last Active</th>
+                <th className="px-3 py-2.5">Live Status</th>
                 <th className="px-3 py-2.5 text-right">Action</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[#F1F5F9]">
               {sessions.map((s) => {
                 const rel = formatRelativeActivity(s.lastActiveAt, s.status, nowMs + serverOffsetMs);
-                const exactTooltip = `Exact last active: ${new Date(s.lastActiveAt).toLocaleString('en-IN')}`;
+                const exactLastActive = formatDateTimeIST24(s.lastActiveAt);
+                const exactExpires = formatDateTimeIST24(s.expiresAt);
+                const exactRevoked = s.revokedAt ? formatDateTimeIST24(s.revokedAt) : null;
+                const exactTooltip = `Last Active: ${exactLastActive}\nExpires: ${exactExpires}${exactRevoked ? `\nRevoked: ${exactRevoked}` : ''}`;
                 const isTerminated = s.status === 'REVOKED' || s.status === 'EXPIRED';
                 return (
                   <tr
                     key={s.id}
                     className={isTerminated ? 'bg-[#F8FAFC]/60 opacity-75' : 'hover:bg-[#F8FAFC]'}
                   >
-                    <td className="px-3 py-2.5 font-semibold text-[#0F172A]">
+                    <td className="px-3 py-2.5 font-semibold text-[#0F172A] whitespace-nowrap">
+                      {s.userName || '—'}
+                    </td>
+                    <td className="px-3 py-2.5 font-mono text-[11px] text-[#475569] whitespace-nowrap">
+                      {s.employeeId || '—'}
+                    </td>
+                    <td className="px-3 py-2.5 text-[#475569] whitespace-nowrap">
+                      {s.email || '—'}
+                    </td>
+                    <td className="px-3 py-2.5 whitespace-nowrap">
+                      <span
+                        className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${getRoleBadgeClass(
+                          s.role
+                        )}`}
+                      >
+                        {getRoleLabel(s.role)}
+                      </span>
+                    </td>
+                    <td className="px-3 py-2.5 font-medium text-[#0F172A] whitespace-nowrap">
                       <span className="inline-flex items-center gap-1.5">
                         <Laptop className="h-3.5 w-3.5 text-[#1D4ED8]" />
                         {s.deviceName} ({s.os})
                       </span>
                     </td>
-                    <td className="px-3 py-2.5 text-[#475569]">{s.browser}</td>
-                    <td className="px-3 py-2.5 font-mono">{s.ipAddress}</td>
-                    <td className="px-3 py-2.5 text-[#64748B] whitespace-nowrap">
-                      {new Date(s.createdAt).toLocaleString('en-IN')}
+                    <td className="px-3 py-2.5 text-[#475569] whitespace-nowrap">{s.browser}</td>
+                    <td className="px-3 py-2.5 font-mono whitespace-nowrap">{s.ipAddress}</td>
+                    <td className="px-3 py-2.5 text-[#64748B] whitespace-nowrap tabular-nums">
+                      {formatDateTimeIST24(s.createdAt)}
                     </td>
                     <td className="px-3 py-2.5 whitespace-nowrap">
                       <span
@@ -869,33 +1084,37 @@ export function AdminSecurityCentre() {
                             <span className="font-semibold text-emerald-700">Active now</span>
                           </>
                         ) : rel.isTerminated ? (
-                          <span
-                            className={`rounded-full border px-2 py-0.5 text-[10.5px] font-semibold ${
-                              s.status === 'REVOKED'
-                                ? 'border-red-200 bg-red-50 text-red-700'
-                                : 'border-slate-200 bg-slate-100 text-slate-600'
-                            }`}
-                          >
-                            {rel.label}
-                          </span>
+                          <span className="text-[#64748B] tabular-nums">{exactLastActive}</span>
                         ) : (
-                          <>
-                            <span
-                              className={`h-2 w-2 rounded-full ${
-                                rel.isInactive ? 'bg-slate-400' : 'bg-amber-400'
-                              }`}
-                            />
-                            <span className="font-medium text-[#334155] tabular-nums">
-                              {rel.label}
-                            </span>
-                            {rel.isInactive && (
-                              <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600">
-                                Inactive
-                              </span>
-                            )}
-                          </>
+                          <span className="font-medium text-[#334155] tabular-nums">{rel.label}</span>
                         )}
                       </span>
+                    </td>
+                    <td className="px-3 py-2.5 whitespace-nowrap">
+                      {rel.isTerminated ? (
+                        <span
+                          className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${
+                            s.status === 'REVOKED'
+                              ? 'border-red-200 bg-red-50 text-red-700'
+                              : 'border-slate-200 bg-slate-100 text-slate-600'
+                          }`}
+                        >
+                          {rel.liveStatusLabel}
+                        </span>
+                      ) : rel.isOffline ? (
+                        <span className="rounded-full border border-slate-200 bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-600">
+                          Offline
+                        </span>
+                      ) : rel.isInactive ? (
+                        <span className="rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-700">
+                          Inactive
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700">
+                          <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+                          Online
+                        </span>
+                      )}
                     </td>
                     <td className="px-3 py-2.5 text-right whitespace-nowrap">
                       {s.isCurrent ? (
@@ -911,7 +1130,7 @@ export function AdminSecurityCentre() {
                             setSessionConfirm({
                               mode: 'single',
                               sessionId: s.id,
-                              label: `Revoke session on ${s.deviceName} (${s.ipAddress})?`,
+                              label: `Revoke ${getRoleLabel(s.role)} session for ${s.userName} (${s.deviceName} · ${s.ipAddress})?`,
                             })
                           }
                           className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-2.5 py-1 text-[11px] font-semibold text-red-700 hover:bg-red-100"
@@ -923,44 +1142,81 @@ export function AdminSecurityCentre() {
                   </tr>
                 );
               })}
+              {sessions.length === 0 && (
+                <tr>
+                  <td colSpan={11} className="px-3 py-6 text-center text-[#64748B]">
+                    No sessions found in the last 12 hours for the selected filter.
+                  </td>
+                </tr>
+              )}
             </tbody>
           </table>
         </div>
+
+        {sessionMeta.totalPages > 1 && (
+          <div className="flex items-center justify-between text-xs text-[#64748B]">
+            <span>
+              Page {sessionMeta.page} of {sessionMeta.totalPages} ({sessionMeta.total} sessions)
+            </span>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                disabled={sessionPage <= 1}
+                onClick={() => setSessionPage((p) => Math.max(1, p - 1))}
+                className="rounded-lg border border-[#E2E8F0] px-2.5 py-1 disabled:opacity-40"
+              >
+                Previous
+              </button>
+              <button
+                type="button"
+                disabled={sessionPage >= sessionMeta.totalPages}
+                onClick={() => setSessionPage((p) => p + 1)}
+                className="rounded-lg border border-[#E2E8F0] px-2.5 py-1 disabled:opacity-40"
+              >
+                Next
+              </button>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* 4. Login Activity */}
       <div className="rounded-2xl border border-[#E2E8F0] bg-white p-5 shadow-2xs space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#F1F5F9] pb-3">
-          <div className="flex items-center gap-2.5">
+          <div className="flex flex-wrap items-center gap-2.5">
             <Activity className="h-4 w-4 text-[#1D4ED8]" />
             <h3 className="text-[14.5px] font-bold text-[#0F172A]">Login Activity</h3>
+            <span className="rounded-full border border-[#BFDBFE] bg-[#EFF6FF] px-2 py-0.5 text-[10.5px] font-semibold text-[#1D4ED8]">
+              Last 12 Hours
+            </span>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            {(
-              [
-                ['today', 'Today'],
-                ['7d', 'Last 7 Days'],
-                ['month', 'This Month'],
-                ['all', 'All Time'],
-                ['custom', 'Custom Range'],
-              ] as const
-            ).map(([k, label]) => (
-              <button
-                key={k}
-                type="button"
-                onClick={() => {
-                  setLoginPeriod(k);
-                  setLoginPage(1);
-                }}
-                className={`rounded-lg px-2.5 py-1 text-[11.5px] font-semibold ${
-                  loginPeriod === k
-                    ? 'bg-[#1D4ED8] text-white'
-                    : 'bg-[#F8FAFC] text-[#475569] hover:bg-[#EFF6FF]'
-                }`}
-              >
-                {label}
-              </button>
-            ))}
+            <div className="flex flex-wrap items-center gap-1 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-1">
+              {(
+                [
+                  ['ALL', 'All Users'],
+                  ['EMPLOYEE', 'Employee'],
+                  ['MANAGER', 'Manager'],
+                  ['ADMIN', 'Admin'],
+                ] as const
+              ).map(([roleKey, label]) => (
+                <button
+                  key={roleKey}
+                  type="button"
+                  onClick={() => {
+                    setLoginRoleFilter(roleKey);
+                    setLoginPage(1);
+                  }}
+                  className={`rounded-lg px-2.5 py-1 text-[11px] font-semibold transition-colors ${
+                    loginRoleFilter === roleKey
+                      ? 'bg-[#1D4ED8] text-white shadow-2xs'
+                      : 'text-[#475569] hover:bg-white'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
             <select
               value={loginStatus}
               onChange={(e) => {
@@ -969,79 +1225,77 @@ export function AdminSecurityCentre() {
               }}
               className="rounded-lg border border-[#CBD5E1] bg-white px-2.5 py-1 text-[11.5px]"
             >
-              <option value="all">All Status</option>
-              <option value="SUCCESS">Success</option>
-              <option value="FAILED">Failed</option>
-              <option value="LOCKED">Locked</option>
+              <option value="ALL">All Status</option>
+              <option value="SUCCESS">Login Successful</option>
+              <option value="FAILED">Login Failed</option>
+              <option value="LOGGED_OUT">Logged Out</option>
+              <option value="SESSION_EXPIRED">Session Expired</option>
+              <option value="SESSION_REVOKED">Session Revoked</option>
+              <option value="LOCKED">Account Locked</option>
             </select>
           </div>
         </div>
-
-        {loginPeriod === 'custom' && (
-          <div className="flex flex-wrap items-center gap-2">
-            <input
-              type="date"
-              value={loginFrom}
-              onChange={(e) => setLoginFrom(e.target.value)}
-              className="rounded-lg border border-[#CBD5E1] px-2.5 py-1 text-xs"
-            />
-            <input
-              type="date"
-              value={loginTo}
-              onChange={(e) => setLoginTo(e.target.value)}
-              className="rounded-lg border border-[#CBD5E1] px-2.5 py-1 text-xs"
-            />
-            <button
-              type="button"
-              onClick={loadLoginActivity}
-              className="rounded-lg bg-[#1D4ED8] px-3 py-1 text-xs font-semibold text-white"
-            >
-              Apply
-            </button>
-          </div>
-        )}
 
         <div className="overflow-x-auto rounded-xl border border-[#E2E8F0]">
           <table className="w-full text-left text-[11.5px]">
             <thead className="border-b border-[#E2E8F0] bg-[#F8FAFC] text-[#64748B]">
               <tr>
+                <th className="px-3 py-2">User Name</th>
+                <th className="px-3 py-2">Email Address</th>
+                <th className="px-3 py-2">Role</th>
                 <th className="px-3 py-2">Date &amp; Time</th>
-                <th className="px-3 py-2">Device &amp; Browser</th>
+                <th className="px-3 py-2">Device &amp; OS</th>
+                <th className="px-3 py-2">Browser</th>
                 <th className="px-3 py-2">IP Address</th>
                 <th className="px-3 py-2">Status</th>
                 <th className="px-3 py-2">Notes</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[#F1F5F9]">
-              {(loginActivity?.items || []).map((item: any) => (
-                <tr key={item.id}>
-                  <td className="px-3 py-2 whitespace-nowrap text-[#0F172A] font-medium">
-                    {new Date(item.createdAt).toLocaleString('en-IN')}
-                  </td>
-                  <td className="px-3 py-2 text-[#475569]">
-                    {item.deviceName} · {item.browser} ({item.os})
-                  </td>
-                  <td className="px-3 py-2 font-mono">{item.ipAddress}</td>
-                  <td className="px-3 py-2">
-                    <span
-                      className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${
-                        item.status === 'SUCCESS'
-                          ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
-                          : 'border-red-200 bg-red-50 text-red-700'
-                      }`}
-                    >
-                      {item.status}
-                    </span>
-                  </td>
-                  <td className="px-3 py-2 text-[#64748B]">
-                    {item.failureReason || (item.isSuspicious ? 'New IP / Device' : 'Verified')}
-                  </td>
-                </tr>
-              ))}
+              {(loginActivity?.items || []).map((item: any) => {
+                const statusBadge = getLoginStatusDisplay(item.status);
+                return (
+                  <tr key={item.id} className="hover:bg-[#F8FAFC]">
+                    <td className="px-3 py-2 font-semibold text-[#0F172A] whitespace-nowrap">
+                      {item.userName || '—'}
+                    </td>
+                    <td className="px-3 py-2 text-[#475569] whitespace-nowrap">
+                      {item.email || '—'}
+                    </td>
+                    <td className="px-3 py-2 whitespace-nowrap">
+                      <span
+                        className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${getRoleBadgeClass(
+                          item.role
+                        )}`}
+                      >
+                        {getRoleLabel(item.role)}
+                      </span>
+                    </td>
+                    <td className="px-3 py-2 whitespace-nowrap text-[#0F172A] font-medium tabular-nums">
+                      {formatDateTimeIST24(item.createdAt)}
+                    </td>
+                    <td className="px-3 py-2 text-[#475569] whitespace-nowrap">
+                      {item.deviceName} ({item.os})
+                    </td>
+                    <td className="px-3 py-2 text-[#475569] whitespace-nowrap">{item.browser}</td>
+                    <td className="px-3 py-2 font-mono whitespace-nowrap">{item.ipAddress}</td>
+                    <td className="px-3 py-2 whitespace-nowrap">
+                      <span
+                        className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${statusBadge.cls}`}
+                      >
+                        {statusBadge.label}
+                      </span>
+                    </td>
+                    <td className="px-3 py-2 text-[#64748B]">
+                      {item.failureReason || (item.isSuspicious ? 'New IP / Device' : 'Verified')}
+                    </td>
+                  </tr>
+                );
+              })}
               {(!loginActivity?.items || loginActivity.items.length === 0) && (
                 <tr>
-                  <td colSpan={5} className="px-3 py-6 text-center text-[#64748B]">
-                    No login activity recorded for this period.
+                  <td colSpan={9} className="px-3 py-6 text-center text-[#64748B]">
+                    No login activity recorded in the last 12 hours.
                   </td>
                 </tr>
               )}
