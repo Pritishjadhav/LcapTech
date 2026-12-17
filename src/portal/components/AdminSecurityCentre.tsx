@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { motion, useReducedMotion } from 'framer-motion';
 import {
   Activity,
@@ -29,6 +29,7 @@ import { useRealtimeSync } from '../hooks/useRealtimeSync';
 import { formatDateTimeIST24 } from '../utils/dateTime';
 
 type RoleFilter = 'ALL' | 'EMPLOYEE' | 'MANAGER' | 'ADMIN';
+const TWELVE_HOURS_MS = 12 * 3600 * 1000;
 
 function getRoleBadgeClass(role: string): string {
   switch (role) {
@@ -335,6 +336,10 @@ export function AdminSecurityCentre() {
         skipCache: true,
       });
       setLoginActivity(res);
+      if (res?.serverTime) {
+        const srv = Date.parse(res.serverTime);
+        if (Number.isFinite(srv)) setServerOffsetMs(srv - Date.now());
+      }
     } catch {
       // Non-blocking
     }
@@ -347,11 +352,61 @@ export function AdminSecurityCentre() {
     }
   });
 
-  // Update relative time strings every second in-memory (zero API calls)
+  // Update relative time strings & prune expired 12h records every second in-memory (zero API calls)
   useEffect(() => {
     const id = window.setInterval(() => setNowMs(Date.now()), 1000);
     return () => window.clearInterval(id);
   }, []);
+
+  const adjustedNowMs = nowMs + serverOffsetMs;
+  const twelveHourCutoffMs = adjustedNowMs - TWELVE_HOURS_MS;
+
+  const { visibleSessions, effectiveRoleCounts, effectiveActiveTotalCount } = useMemo(() => {
+    const prunedByRole: Record<RoleFilter, number> = { ALL: 0, EMPLOYEE: 0, MANAGER: 0, ADMIN: 0 };
+    const kept = sessions.filter((s) => {
+      const lastActiveMs = Date.parse(s.lastActiveAt);
+      const expiresMs = Date.parse(s.expiresAt);
+      const isValid =
+        !s.revokedAt &&
+        s.status !== 'REVOKED' &&
+        s.status !== 'EXPIRED' &&
+        Number.isFinite(lastActiveMs) &&
+        lastActiveMs >= twelveHourCutoffMs &&
+        (!Number.isFinite(expiresMs) || expiresMs > adjustedNowMs);
+      if (!isValid) {
+        prunedByRole.ALL += 1;
+        if (s.role === 'EMPLOYEE' || s.role === 'MANAGER' || s.role === 'ADMIN') {
+          prunedByRole[s.role as RoleFilter] += 1;
+        }
+      }
+      return isValid;
+    });
+
+    const roleCounts: Record<RoleFilter, number> = {
+      ALL: Math.max(kept.length, (sessionMeta.roleCounts.ALL || 0) - prunedByRole.ALL),
+      EMPLOYEE: Math.max(0, (sessionMeta.roleCounts.EMPLOYEE || 0) - prunedByRole.EMPLOYEE),
+      MANAGER: Math.max(0, (sessionMeta.roleCounts.MANAGER || 0) - prunedByRole.MANAGER),
+      ADMIN: Math.max(0, (sessionMeta.roleCounts.ADMIN || 0) - prunedByRole.ADMIN),
+    };
+    const activeTotal =
+      sessionRoleFilter === 'ALL'
+        ? roleCounts.ALL
+        : Math.max(kept.length, (sessionMeta.activeTotalCount || 0) - prunedByRole[sessionRoleFilter]);
+
+    return {
+      visibleSessions: kept,
+      effectiveRoleCounts: roleCounts,
+      effectiveActiveTotalCount: activeTotal,
+    };
+  }, [sessions, sessionMeta, sessionRoleFilter, twelveHourCutoffMs, adjustedNowMs]);
+
+  const visibleLoginItems = useMemo(() => {
+    const items: any[] = loginActivity?.items || [];
+    return items.filter((item) => {
+      const createdMs = Date.parse(item.createdAt);
+      return Number.isFinite(createdMs) && createdMs >= twelveHourCutoffMs;
+    });
+  }, [loginActivity, twelveHourCutoffMs]);
 
   // Poll sessions every 15s while tab is visible to keep cross-device activity in sync
   useEffect(() => {
@@ -649,10 +704,10 @@ export function AdminSecurityCentre() {
         <div className="rounded-2xl border border-[#E2E8F0] bg-white p-4">
           <p className="text-[11px] font-semibold text-[#64748B]">Active Org Sessions (12h)</p>
           <p className="mt-1 text-[16px] font-bold text-[#1D4ED8]">
-            {sessionMeta.roleCounts.ALL || overview?.activeSessionsCount || 0} Active
+            {effectiveRoleCounts.ALL} Active
           </p>
           <p className="mt-0.5 text-[11px] text-[#64748B]">
-            Emp {sessionMeta.roleCounts.EMPLOYEE} · Mgr {sessionMeta.roleCounts.MANAGER} · Admin {sessionMeta.roleCounts.ADMIN}
+            Emp {effectiveRoleCounts.EMPLOYEE} · Mgr {effectiveRoleCounts.MANAGER} · Admin {effectiveRoleCounts.ADMIN}
           </p>
         </div>
 
@@ -937,7 +992,7 @@ export function AdminSecurityCentre() {
             <div>
               <div className="flex flex-wrap items-center gap-2">
                 <h3 className="text-[14.5px] font-bold text-[#0F172A]">
-                  Active Sessions &amp; Devices ({sessionMeta.activeTotalCount})
+                  Active Sessions &amp; Devices ({effectiveActiveTotalCount})
                 </h3>
                 <span className="rounded-full border border-[#BFDBFE] bg-[#EFF6FF] px-2 py-0.5 text-[10.5px] font-semibold text-[#1D4ED8]">
                   Last 12 Hours
@@ -967,10 +1022,10 @@ export function AdminSecurityCentre() {
             <div className="flex flex-wrap items-center gap-1 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-1">
               {(
                 [
-                  ['ALL', `All Users (${sessionMeta.roleCounts.ALL})`],
-                  ['EMPLOYEE', `Employee (${sessionMeta.roleCounts.EMPLOYEE})`],
-                  ['MANAGER', `Manager (${sessionMeta.roleCounts.MANAGER})`],
-                  ['ADMIN', `Admin (${sessionMeta.roleCounts.ADMIN})`],
+                  ['ALL', `All Users (${effectiveRoleCounts.ALL})`],
+                  ['EMPLOYEE', `Employee (${effectiveRoleCounts.EMPLOYEE})`],
+                  ['MANAGER', `Manager (${effectiveRoleCounts.MANAGER})`],
+                  ['ADMIN', `Admin (${effectiveRoleCounts.ADMIN})`],
                 ] as const
               ).map(([roleKey, label]) => (
                 <button
@@ -991,7 +1046,7 @@ export function AdminSecurityCentre() {
               ))}
             </div>
 
-            {sessions.filter((s) => s.status !== 'REVOKED' && s.status !== 'EXPIRED').length > 1 && (
+            {visibleSessions.length > 1 && (
               <button
                 type="button"
                 onClick={() =>
@@ -1027,8 +1082,8 @@ export function AdminSecurityCentre() {
               </tr>
             </thead>
             <tbody className="divide-y divide-[#F1F5F9]">
-              {sessions.map((s) => {
-                const rel = formatRelativeActivity(s.lastActiveAt, s.status, nowMs + serverOffsetMs);
+              {visibleSessions.map((s) => {
+                const rel = formatRelativeActivity(s.lastActiveAt, s.status, adjustedNowMs);
                 const exactLastActive = formatDateTimeIST24(s.lastActiveAt);
                 const exactExpires = formatDateTimeIST24(s.expiresAt);
                 const exactRevoked = s.revokedAt ? formatDateTimeIST24(s.revokedAt) : null;
@@ -1142,10 +1197,10 @@ export function AdminSecurityCentre() {
                   </tr>
                 );
               })}
-              {sessions.length === 0 && (
+              {visibleSessions.length === 0 && (
                 <tr>
                   <td colSpan={11} className="px-3 py-6 text-center text-[#64748B]">
-                    No sessions found in the last 12 hours for the selected filter.
+                    No active sessions found in the last 12 hours for the selected filter.
                   </td>
                 </tr>
               )}
@@ -1252,7 +1307,7 @@ export function AdminSecurityCentre() {
               </tr>
             </thead>
             <tbody className="divide-y divide-[#F1F5F9]">
-              {(loginActivity?.items || []).map((item: any) => {
+              {visibleLoginItems.map((item: any) => {
                 const statusBadge = getLoginStatusDisplay(item.status);
                 return (
                   <tr key={item.id} className="hover:bg-[#F8FAFC]">
@@ -1292,7 +1347,7 @@ export function AdminSecurityCentre() {
                   </tr>
                 );
               })}
-              {(!loginActivity?.items || loginActivity.items.length === 0) && (
+              {visibleLoginItems.length === 0 && (
                 <tr>
                   <td colSpan={9} className="px-3 py-6 text-center text-[#64748B]">
                     No login activity recorded in the last 12 hours.

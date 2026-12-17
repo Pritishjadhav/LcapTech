@@ -3248,7 +3248,67 @@ describe('LCAPTECH Employee Management & Payroll System (E2E API + DB)', () => {
     expect(statuses).toContain('SESSION_REVOKED');
     expect(statuses).toContain('LOGGED_OUT');
 
-    // 7. Unauthorized roles cannot access organisation-wide monitoring
+    // 7. Rolling 12-hour boundary: old session (>12h lastActiveAt) & old login activity (>12h) are hidden
+    // without revoking the valid session or deleting historical records
+    const oldCreatedAt = new Date(Date.now() - (12 * 3600 + 120) * 1000);
+    const mgrUserRow = await prisma.user.findUnique({ where: { email: secMgrEmail } });
+    expect(mgrUserRow).toBeTruthy();
+
+    // Re-login Manager so they have a valid session, then age its lastActiveAt past 12h
+    const mgrLogin2 = await request(app)
+      .post('/api/auth/login')
+      .send({ email: secMgrEmail, password: secMgrPass, expectedRole: 'MANAGER' });
+    expect(mgrLogin2.status).toBe(200);
+    const mgrValidCookie = extractSessionCookie(mgrLogin2);
+    const agedSession = await prisma.session.findFirst({
+      where: { userId: mgrUserRow!.id, revokedAt: null },
+      orderBy: { createdAt: 'desc' },
+    });
+    expect(agedSession).toBeTruthy();
+    await prisma.session.update({
+      where: { id: agedSession!.id },
+      data: { lastActiveAt: oldCreatedAt },
+    });
+    await prisma.loginActivity.create({
+      data: {
+        userId: mgrUserRow!.id,
+        email: secMgrEmail,
+        role: Role.MANAGER,
+        status: 'SUCCESS',
+        ipAddress: '127.0.0.1',
+        failureReason: 'Old 12h+ historical event',
+        createdAt: oldCreatedAt,
+      },
+    });
+
+    const afterAgingSess = await request(app)
+      .get('/api/admin/security/sessions?role=ALL')
+      .set('Cookie', freshAdminCookie);
+    expect(afterAgingSess.status).toBe(200);
+    // Excluded from Active Sessions & Devices (and revoked empSessRow is also excluded)
+    expect(afterAgingSess.body.sessions.some((s: any) => s.id === agedSession!.id)).toBe(false);
+    expect(afterAgingSess.body.sessions.some((s: any) => s.id === empSessRow.id)).toBe(false);
+    expect(afterAgingSess.body.total).toBe(afterAgingSess.body.activeTotalCount);
+    expect(afterAgingSess.body.activeTotalCount).toBe(afterAgingSess.body.roleCounts.ALL);
+
+    // Valid aged session is NOT deleted or logged out
+    const mgrStillValid = await request(app).get('/api/auth/me').set('Cookie', mgrValidCookie);
+    expect(mgrStillValid.status).toBe(200);
+
+    // Old LoginActivity (>12h) is excluded from 12h Login Activity view but preserved in DB
+    const afterAgingAct = await request(app)
+      .get('/api/admin/security/login-activity?role=ALL&status=ALL&pageSize=50')
+      .set('Cookie', freshAdminCookie);
+    expect(afterAgingAct.status).toBe(200);
+    expect(
+      afterAgingAct.body.items.some((i: any) => i.failureReason === 'Old 12h+ historical event')
+    ).toBe(false);
+    const preservedOldAct = await prisma.loginActivity.findFirst({
+      where: { userId: mgrUserRow!.id, failureReason: 'Old 12h+ historical event' },
+    });
+    expect(preservedOldAct).toBeTruthy();
+
+    // 8. Unauthorized roles cannot access organisation-wide monitoring
     const mgrBlocked = await request(app)
       .get('/api/admin/security/sessions')
       .set('Cookie', mgrBCookie);

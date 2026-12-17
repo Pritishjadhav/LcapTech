@@ -45,7 +45,9 @@ async function getSecurityAlertPrefs(): Promise<Record<string, boolean>> {
 router.get('/overview', async (req, res, next) => {
   try {
     const auth = req.auth!;
-    const sevenDaysAgo = new Date(Date.now() - 7 * 86400 * 1000);
+    const now = new Date();
+    const twelveHoursAgo = new Date(now.getTime() - 12 * 3600 * 1000);
+    const sevenDaysAgo = new Date(now.getTime() - 7 * 86400 * 1000);
 
     const [user, activeSessionsCount, lastLogin, suspiciousCount, alerts] = await Promise.all([
       prisma.user.findUnique({
@@ -58,9 +60,9 @@ router.get('/overview', async (req, res, next) => {
       }),
       prisma.session.count({
         where: {
-          userId: auth.userId,
           revokedAt: null,
-          expiresAt: { gt: new Date() },
+          expiresAt: { gt: now },
+          lastActiveAt: { gte: twelveHoursAgo },
         },
       }),
       prisma.loginActivity.findFirst({
@@ -144,7 +146,7 @@ router.get('/sessions', async (req, res, next) => {
 
     const userFilter = validRole ? { user: { role: validRole } } : {};
 
-    const [activeSessions, recentClosedSessions, allActiveForCounts] = await Promise.all([
+    const [activeSessions, allActiveForCounts] = await Promise.all([
       prisma.session.findMany({
         where: {
           revokedAt: null,
@@ -165,27 +167,6 @@ router.get('/sessions', async (req, res, next) => {
           },
         },
         orderBy: { lastActiveAt: 'desc' },
-      }),
-      prisma.session.findMany({
-        where: {
-          lastActiveAt: { gte: twelveHoursAgo },
-          OR: [{ revokedAt: { not: null } }, { expiresAt: { lte: now } }],
-          ...userFilter,
-        },
-        include: {
-          user: {
-            select: {
-              id: true,
-              email: true,
-              role: true,
-              employeeProfile: { select: { fullName: true, employeeCode: true } },
-              managerProfile: { select: { fullName: true, managerCode: true } },
-              adminProfile: { select: { fullName: true, adminCode: true } },
-            },
-          },
-        },
-        orderBy: { lastActiveAt: 'desc' },
-        take: 30,
       }),
       prisma.session.findMany({
         where: {
@@ -197,11 +178,10 @@ router.get('/sessions', async (req, res, next) => {
       }),
     ]);
 
-    const combined = [...activeSessions, ...recentClosedSessions];
-    const total = combined.length;
+    const total = activeSessions.length;
     const totalPages = Math.max(1, Math.ceil(total / pageSize));
     const safePage = Math.min(page, totalPages);
-    const paged = combined.slice((safePage - 1) * pageSize, safePage * pageSize);
+    const paged = activeSessions.slice((safePage - 1) * pageSize, safePage * pageSize);
 
     const roleCounts = {
       ALL: allActiveForCounts.length,
@@ -213,7 +193,7 @@ router.get('/sessions', async (req, res, next) => {
     res.json({
       serverTime: now.toISOString(),
       windowHours: 12,
-      activeTotalCount: activeSessions.length,
+      activeTotalCount: total,
       roleCounts,
       total,
       page: safePage,
@@ -223,17 +203,14 @@ router.get('/sessions', async (req, res, next) => {
         const ua = parseUserAgentSummary(s.userAgent);
         const meta = resolveUserMeta(s.user);
         const ageMs = Math.max(0, now.getTime() - s.lastActiveAt.getTime());
-        const status = s.revokedAt
-          ? 'REVOKED'
-          : s.expiresAt <= now
-            ? 'EXPIRED'
-            : ageMs <= 20_000
-              ? 'ACTIVE_NOW'
-              : ageMs <= 5 * 60_000
-                ? 'RECENTLY_ACTIVE'
-                : ageMs <= 15 * 60_000
-                  ? 'INACTIVE'
-                  : 'OFFLINE';
+        const status =
+          ageMs <= 20_000
+            ? 'ACTIVE_NOW'
+            : ageMs <= 5 * 60_000
+              ? 'RECENTLY_ACTIVE'
+              : ageMs <= 15 * 60_000
+                ? 'INACTIVE'
+                : 'OFFLINE';
         return {
           id: s.id,
           userId: s.userId,
@@ -248,7 +225,7 @@ router.get('/sessions', async (req, res, next) => {
           createdAt: s.createdAt.toISOString(),
           lastActiveAt: s.lastActiveAt.toISOString(),
           expiresAt: s.expiresAt.toISOString(),
-          revokedAt: s.revokedAt ? s.revokedAt.toISOString() : null,
+          revokedAt: null,
           isCurrent: s.id === auth.sessionId,
           status,
         };
@@ -391,33 +368,35 @@ router.get('/login-activity', async (req, res, next) => {
       ...(statusParam !== 'ALL' ? { status: statusParam } : {}),
     };
 
-    const [total, rows] = await Promise.all([
-      prisma.loginActivity.count({ where }),
-      prisma.loginActivity.findMany({
-        where,
-        include: {
-          user: {
-            select: {
-              email: true,
-              role: true,
-              employeeProfile: { select: { fullName: true } },
-              managerProfile: { select: { fullName: true } },
-              adminProfile: { select: { fullName: true } },
-            },
+    const total = await prisma.loginActivity.count({ where });
+    const totalPages = Math.max(1, Math.ceil(total / pageSize));
+    const safePage = Math.min(page, totalPages);
+
+    const rows = await prisma.loginActivity.findMany({
+      where,
+      include: {
+        user: {
+          select: {
+            email: true,
+            role: true,
+            employeeProfile: { select: { fullName: true } },
+            managerProfile: { select: { fullName: true } },
+            adminProfile: { select: { fullName: true } },
           },
         },
-        orderBy: { createdAt: 'desc' },
-        skip: (page - 1) * pageSize,
-        take: pageSize,
-      }),
-    ]);
+      },
+      orderBy: { createdAt: 'desc' },
+      skip: (safePage - 1) * pageSize,
+      take: pageSize,
+    });
 
     res.json({
+      serverTime: now.toISOString(),
       windowHours: 12,
       total,
-      page,
+      page: safePage,
       pageSize,
-      totalPages: Math.max(1, Math.ceil(total / pageSize)),
+      totalPages,
       items: rows.map((r) => {
         const meta = resolveUserMeta(r.user, r.email, r.role);
         return {
