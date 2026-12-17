@@ -164,6 +164,9 @@ export function AdminSecurityCentre() {
       setCurrentPassword('');
       setNewPassword('');
       setConfirmNewPassword('');
+      setShowCurrent(false);
+      setShowNew(false);
+      setShowConfirm(false);
       setBannerMsg('Password changed successfully. All other active sessions have been signed out.');
       await loadAll();
     } catch (err: any) {
@@ -443,10 +446,13 @@ export function AdminSecurityCentre() {
             </div>
           </div>
 
-          <form onSubmit={handleChangePassword} className="space-y-3.5">
+          <form onSubmit={handleChangePassword} autoComplete="off" className="space-y-3.5">
             {[
               {
                 label: 'Current Password',
+                name: 'admin_current_password_manual',
+                placeholder: 'Enter current password',
+                autoComplete: 'new-password',
                 val: currentPassword,
                 setVal: setCurrentPassword,
                 show: showCurrent,
@@ -454,6 +460,9 @@ export function AdminSecurityCentre() {
               },
               {
                 label: 'New Password',
+                name: 'admin_new_password',
+                placeholder: 'Enter new password (min 8 characters)',
+                autoComplete: 'new-password',
                 val: newPassword,
                 setVal: setNewPassword,
                 show: showNew,
@@ -461,6 +470,9 @@ export function AdminSecurityCentre() {
               },
               {
                 label: 'Confirm New Password',
+                name: 'admin_confirm_new_password',
+                placeholder: 'Confirm new password',
+                autoComplete: 'new-password',
                 val: confirmNewPassword,
                 setVal: setConfirmNewPassword,
                 show: showConfirm,
@@ -474,10 +486,15 @@ export function AdminSecurityCentre() {
                 <div className="relative">
                   <input
                     type={f.show ? 'text' : 'password'}
+                    name={f.name}
+                    placeholder={f.placeholder}
+                    autoComplete={f.autoComplete}
+                    data-lpignore="true"
+                    data-1p-ignore="true"
                     required
                     value={f.val}
                     onChange={(e) => f.setVal(e.target.value)}
-                    className="w-full rounded-xl border border-[#CBD5E1] px-3 py-2 pr-9 text-xs"
+                    className="w-full rounded-xl border border-[#CBD5E1] px-3 py-2 pr-9 text-xs placeholder:text-[#94A3B8]"
                   />
                   <button
                     type="button"
