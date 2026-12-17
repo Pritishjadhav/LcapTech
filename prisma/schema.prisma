@@ -201,6 +201,7 @@ model EmployeeProfile {
   clientPayments        ClientPayment[]
   salaryStructures      SalaryStructure[]
   salarySlips           SalarySlip[]
+  otpPolicy             EmployeeOtpPolicy?
 
   @@index([reportingManagerId])
   @@map("employee_profiles")
@@ -618,6 +619,42 @@ model PasswordResetChallenge {
   @@index([userId, role, usedAt, invalidatedAt])
   @@index([email, role, createdAt])
   @@map("password_reset_challenges")
+}
+
+model OtpUsageEvent {
+  id        String   @id @default(cuid())
+  userId    String?  @map("user_id")
+  email     String
+  role      Role
+  eventType String   @map("event_type")
+  ipAddress String?  @map("ip_address")
+  reason    String?
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@index([createdAt])
+  @@index([userId, eventType, createdAt])
+  @@index([email, eventType, createdAt])
+  @@index([ipAddress, eventType, createdAt])
+  @@map("otp_usage_events")
+}
+
+model EmployeeOtpPolicy {
+  id                        String    @id @default(cuid())
+  employeeId                String    @unique @map("employee_id")
+  customHourlyLimitEnabled  Boolean   @default(false) @map("custom_hourly_limit_enabled")
+  customHourlyLimit         Int?      @map("custom_hourly_limit")
+  customDailyLimitEnabled   Boolean   @default(false) @map("custom_daily_limit_enabled")
+  customDailyLimit          Int?      @map("custom_daily_limit")
+  customMonthlyLimitEnabled Boolean   @default(false) @map("custom_monthly_limit_enabled")
+  customMonthlyLimit        Int?      @map("custom_monthly_limit")
+  lockedUntil               DateTime? @map("locked_until")
+  lockReason                String?   @map("lock_reason")
+  updatedBy                 String?   @map("updated_by")
+  updatedAt                 DateTime  @updatedAt @map("updated_at")
+
+  employee EmployeeProfile @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+
+  @@map("employee_otp_policies")
 }
 
 model EmailVerificationToken {

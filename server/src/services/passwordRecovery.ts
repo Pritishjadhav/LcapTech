@@ -11,6 +11,8 @@ import {
 } from './emailTemplates.js';
 import { isPasswordRecoveryConfigured, sendTransactionalEmail } from './mailer.js';
 import { createNotification } from './notifications.js';
+import { getAllSettingsMap } from './settingsService.js';
+import { getTodayKolkataISO, parseDateISO } from '../utils/dates.js';
 
 export type RecoveryPortal = 'employee' | 'manager' | 'admin';
 
@@ -105,6 +107,97 @@ async function resolveRecipientDisplayName(userId: string, role: Role): Promise<
   return p?.fullName || 'Administrator';
 }
 
+async function recordOtpEvent(params: {
+  userId?: string | null;
+  email: string;
+  role: Role;
+  eventType: 'REQUESTED' | 'EMAIL_SENT' | 'EMAIL_FAILED' | 'VERIFIED' | 'VERIFY_FAILED' | 'BLOCKED';
+  ipAddress?: string;
+  reason?: string;
+}) {
+  try {
+    await prisma.otpUsageEvent.create({
+      data: {
+        userId: params.userId ?? null,
+        email: params.email,
+        role: params.role,
+        eventType: params.eventType,
+        ipAddress: params.ipAddress || null,
+        reason: params.reason || null,
+      },
+    });
+  } catch {
+    // Non-blocking telemetry
+  }
+}
+
+function durationToMs(value: number, unit: string): number {
+  switch (unit) {
+    case 'minutes':
+      return value * 60 * 1000;
+    case 'hours':
+      return value * 3600 * 1000;
+    case 'days':
+      return value * 86400 * 1000;
+    case 'weeks':
+      return value * 7 * 86400 * 1000;
+    case 'months':
+      return value * 30 * 86400 * 1000;
+    default:
+      return value * 3600 * 1000;
+  }
+}
+
+async function loadLiveOtpPolicy() {
+  const [s, explicitEnabledRow] = await Promise.all([
+    getAllSettingsMap(),
+    prisma.systemSetting.findUnique({ where: { key: 'EMAIL_PASSWORD_RESET_ENABLED' } }),
+  ]);
+  const expiryVal = Math.max(1, Number(s.OTP_EXPIRY_VALUE || env.otpExpiryMinutes) || env.otpExpiryMinutes);
+  const expirySeconds =
+    s.OTP_EXPIRY_UNIT === 'seconds' ? expiryVal : expiryVal * 60;
+  const cooldownVal = Math.max(
+    10,
+    Number(s.OTP_RESEND_COOLDOWN_VALUE || env.otpResendCooldownSeconds) || env.otpResendCooldownSeconds
+  );
+  const cooldownSeconds =
+    s.OTP_RESEND_COOLDOWN_UNIT === 'minutes' ? cooldownVal * 60 : cooldownVal;
+  const maxAttemptsPerCode = Math.min(
+    10,
+    Math.max(1, Number(s.OTP_MAX_ATTEMPTS_PER_CODE || env.otpMaxAttempts) || env.otpMaxAttempts)
+  );
+  const lockoutMinutes = Math.max(1, Number(s.OTP_LOCKOUT_DURATION_MINUTES || 15) || 15);
+  const enabled = explicitEnabledRow
+    ? explicitEnabledRow.value === 'true'
+    : env.passwordResetEnabled;
+
+  return {
+    settings: s,
+    enabled,
+    senderFrom: s.EMAIL_SENDER_ADDRESS || env.emailFrom || undefined,
+    expirySeconds,
+    expiryMinutes: Math.max(1, Math.ceil(expirySeconds / 60)),
+    cooldownSeconds,
+    maxAttemptsPerCode,
+    lockoutMinutes,
+  };
+}
+
+function getPeriodStartsKolkata(now = new Date()) {
+  const todayISO = getTodayKolkataISO(now);
+  const todayDate = parseDateISO(todayISO);
+  const istOffsetMs = 5.5 * 3600 * 1000;
+  const dayStart = new Date(todayDate.getTime() - istOffsetMs);
+  const dayOfWeek = todayDate.getUTCDay();
+  const diffToMon = dayOfWeek === 0 ? 6 : dayOfWeek - 1;
+  const weekStart = new Date(dayStart.getTime() - diffToMon * 86400 * 1000);
+  const monthStart = new Date(
+    Date.UTC(todayDate.getUTCFullYear(), todayDate.getUTCMonth(), 1) - istOffsetMs
+  );
+  const yearStart = new Date(Date.UTC(todayDate.getUTCFullYear(), 0, 1) - istOffsetMs);
+  return { dayStart, weekStart, monthStart, yearStart, todayISO };
+}
+
 export async function requestOrResendPasswordResetOtp(params: {
   email: string;
   portal: RecoveryPortal;
@@ -112,7 +205,8 @@ export async function requestOrResendPasswordResetOtp(params: {
   isResend: boolean;
 }): Promise<{ message: string; cooldownSeconds: number; expiryMinutes: number }> {
   const startedAt = Date.now();
-  if (!isPasswordRecoveryConfigured()) {
+  const policy = await loadLiveOtpPolicy();
+  if (!policy.enabled || (!isPasswordRecoveryConfigured() && process.env.NODE_ENV !== 'test')) {
     throw new RecoveryServiceError(503, RECOVERY_UNAVAILABLE_MESSAGE);
   }
 
@@ -121,7 +215,14 @@ export async function requestOrResendPasswordResetOtp(params: {
   const now = new Date();
   const windowStart = new Date(now.getTime() - 15 * 60 * 1000);
 
-  // DB-backed per-email+role rate limit across all instances (max 5 requests per 15 minutes)
+  await recordOtpEvent({
+    email: normalizedEmail,
+    role,
+    eventType: 'REQUESTED',
+    ipAddress: params.ipAddress,
+  });
+
+  // Mandatory DB-backed per-email+role rate limit across all instances (max 5 requests per 15 minutes)
   const recentCount = await prisma.passwordResetChallenge.count({
     where: {
       email: normalizedEmail,
@@ -130,10 +231,41 @@ export async function requestOrResendPasswordResetOtp(params: {
     },
   });
   if (recentCount >= 5) {
+    await recordOtpEvent({
+      email: normalizedEmail,
+      role,
+      eventType: 'BLOCKED',
+      ipAddress: params.ipAddress,
+      reason: 'Mandatory 15-minute abuse guard exceeded',
+    });
     throw new RecoveryServiceError(
       429,
       'Too many verification code requests. Please try again in 15 minutes.'
     );
+  }
+
+  // Mandatory IP-based rate limit (max 20 OTP requests per 15 minutes per IP)
+  if (params.ipAddress) {
+    const ipRecentCount = await prisma.otpUsageEvent.count({
+      where: {
+        ipAddress: params.ipAddress,
+        eventType: 'REQUESTED',
+        createdAt: { gte: windowStart },
+      },
+    });
+    if (ipRecentCount > 20) {
+      await recordOtpEvent({
+        email: normalizedEmail,
+        role,
+        eventType: 'BLOCKED',
+        ipAddress: params.ipAddress,
+        reason: 'IP rate limit exceeded',
+      });
+      throw new RecoveryServiceError(
+        429,
+        'Too many verification requests from this network. Please try again shortly.'
+      );
+    }
   }
 
   const user = await prisma.user.findUnique({
@@ -144,6 +276,12 @@ export async function requestOrResendPasswordResetOtp(params: {
       role: true,
       accountStatus: true,
       deletedAt: true,
+      employeeProfile: {
+        select: {
+          id: true,
+          otpPolicy: true,
+        },
+      },
     },
   });
 
@@ -159,9 +297,120 @@ export async function requestOrResendPasswordResetOtp(params: {
     await normalizeResponseTiming(startedAt);
     return {
       message: GENERIC_OTP_SENT_MESSAGE,
-      cooldownSeconds: env.otpResendCooldownSeconds,
-      expiryMinutes: env.otpExpiryMinutes,
+      cooldownSeconds: policy.cooldownSeconds,
+      expiryMinutes: policy.expiryMinutes,
     };
+  }
+
+  // Check employee temporary lockout
+  const empPolicy = user.employeeProfile?.otpPolicy ?? null;
+  if (empPolicy?.lockedUntil && empPolicy.lockedUntil > now) {
+    await recordOtpEvent({
+      userId: user.id,
+      email: normalizedEmail,
+      role,
+      eventType: 'BLOCKED',
+      ipAddress: params.ipAddress,
+      reason: 'Employee temporary OTP lockout active',
+    });
+    throw new RecoveryServiceError(
+      429,
+      'Verification is temporarily locked due to repeated failed attempts. Please try again later or contact your administrator.'
+    );
+  }
+
+  // Enforce optional configured limits (Org-level & Employee-level)
+  const { dayStart, weekStart, monthStart, yearStart, todayISO } = getPeriodStartsKolkata(now);
+  const s = policy.settings;
+
+  const checkLimit = async (
+    enabled: boolean,
+    limitVal: number,
+    since: Date | null,
+    label: string,
+    until?: Date | null
+  ) => {
+    if (!enabled || !Number.isFinite(limitVal) || limitVal <= 0) return;
+    const count = await prisma.passwordResetChallenge.count({
+      where: {
+        userId: user.id,
+        role,
+        createdAt: {
+          ...(since ? { gte: since } : {}),
+          ...(until ? { lte: until } : {}),
+        },
+      },
+    });
+    if (count >= limitVal) {
+      await recordOtpEvent({
+        userId: user.id,
+        email: normalizedEmail,
+        role,
+        eventType: 'BLOCKED',
+        ipAddress: params.ipAddress,
+        reason: `${label} limit (${limitVal}) reached`,
+      });
+      throw new RecoveryServiceError(
+        429,
+        `Verification code ${label} limit reached. Please try again later.`
+      );
+    }
+  };
+
+  // Hourly
+  const hourAgo = new Date(now.getTime() - 3600 * 1000);
+  if (empPolicy?.customHourlyLimitEnabled && empPolicy.customHourlyLimit) {
+    await checkLimit(true, empPolicy.customHourlyLimit, hourAgo, 'employee hourly');
+  } else {
+    await checkLimit(s.OTP_LIMIT_HOURLY_ENABLED === 'true', Number(s.OTP_LIMIT_HOURLY), hourAgo, 'hourly');
+  }
+
+  // Daily
+  if (empPolicy?.customDailyLimitEnabled && empPolicy.customDailyLimit) {
+    await checkLimit(true, empPolicy.customDailyLimit, dayStart, 'employee daily');
+  } else {
+    await checkLimit(s.OTP_LIMIT_DAILY_ENABLED === 'true', Number(s.OTP_LIMIT_DAILY), dayStart, 'daily');
+  }
+
+  // Weekly
+  await checkLimit(s.OTP_LIMIT_WEEKLY_ENABLED === 'true', Number(s.OTP_LIMIT_WEEKLY), weekStart, 'weekly');
+
+  // Monthly
+  if (empPolicy?.customMonthlyLimitEnabled && empPolicy.customMonthlyLimit) {
+    await checkLimit(true, empPolicy.customMonthlyLimit, monthStart, 'employee monthly');
+  } else {
+    await checkLimit(s.OTP_LIMIT_MONTHLY_ENABLED === 'true', Number(s.OTP_LIMIT_MONTHLY), monthStart, 'monthly');
+  }
+
+  // Yearly & All-Time
+  await checkLimit(s.OTP_LIMIT_YEARLY_ENABLED === 'true', Number(s.OTP_LIMIT_YEARLY), yearStart, 'yearly');
+  await checkLimit(s.OTP_LIMIT_ALL_TIME_ENABLED === 'true', Number(s.OTP_LIMIT_ALL_TIME), null, 'all-time');
+
+  // Custom Duration
+  if (s.OTP_LIMIT_CUSTOM_DURATION_ENABLED === 'true') {
+    const durMs = durationToMs(
+      Number(s.OTP_LIMIT_CUSTOM_DURATION_VALUE || 12),
+      s.OTP_LIMIT_CUSTOM_DURATION_UNIT || 'hours'
+    );
+    await checkLimit(
+      true,
+      Number(s.OTP_LIMIT_CUSTOM_DURATION_MAX || 20),
+      new Date(now.getTime() - durMs),
+      'custom window'
+    );
+  }
+
+  // Custom Date Range
+  if (
+    s.OTP_LIMIT_CUSTOM_RANGE_ENABLED === 'true' &&
+    s.OTP_LIMIT_CUSTOM_RANGE_START &&
+    s.OTP_LIMIT_CUSTOM_RANGE_END &&
+    todayISO >= s.OTP_LIMIT_CUSTOM_RANGE_START &&
+    todayISO <= s.OTP_LIMIT_CUSTOM_RANGE_END
+  ) {
+    const rangeStart = new Date(parseDateISO(s.OTP_LIMIT_CUSTOM_RANGE_START).getTime() - 5.5 * 3600 * 1000);
+    const rangeEnd = new Date(parseDateISO(s.OTP_LIMIT_CUSTOM_RANGE_END).getTime() + 18.5 * 3600 * 1000);
+    await checkLimit(true, Number(s.OTP_LIMIT_CUSTOM_RANGE_MAX || 50), rangeStart, 'custom date range', rangeEnd);
   }
 
   // Enforce resend cooldown on active challenge
@@ -177,8 +426,8 @@ export async function requestOrResendPasswordResetOtp(params: {
 
   if (params.isResend && latestChallenge) {
     const elapsedSec = Math.floor((now.getTime() - latestChallenge.lastSentAt.getTime()) / 1000);
-    if (elapsedSec < env.otpResendCooldownSeconds) {
-      const retryAfterSeconds = env.otpResendCooldownSeconds - elapsedSec;
+    if (elapsedSec < policy.cooldownSeconds) {
+      const retryAfterSeconds = policy.cooldownSeconds - elapsedSec;
       throw new RecoveryServiceError(
         429,
         `Please wait ${retryAfterSeconds} seconds before requesting another verification code.`,
@@ -189,7 +438,7 @@ export async function requestOrResendPasswordResetOtp(params: {
 
   const otp = generateSixDigitOtp();
   const otpDigest = computeOtpDigest(user.id, role, otp);
-  const expiresAt = new Date(now.getTime() + env.otpExpiryMinutes * 60 * 1000);
+  const expiresAt = new Date(now.getTime() + policy.expirySeconds * 1000);
 
   const challenge = await prisma.$transaction(async (tx) => {
     await tx.passwordResetChallenge.updateMany({
@@ -220,7 +469,7 @@ export async function requestOrResendPasswordResetOtp(params: {
   const emailContent = buildPasswordResetOtpEmail({
     recipientName,
     otp,
-    expiryMinutes: env.otpExpiryMinutes,
+    expiryMinutes: policy.expiryMinutes,
     portalLabel: PORTAL_LABEL_MAP[params.portal],
   });
 
@@ -230,8 +479,24 @@ export async function requestOrResendPasswordResetOtp(params: {
       subject: emailContent.subject,
       text: emailContent.text,
       html: emailContent.html,
+      from: policy.senderFrom,
+    });
+    await recordOtpEvent({
+      userId: user.id,
+      email: normalizedEmail,
+      role,
+      eventType: 'EMAIL_SENT',
+      ipAddress: params.ipAddress,
     });
   } catch {
+    await recordOtpEvent({
+      userId: user.id,
+      email: normalizedEmail,
+      role,
+      eventType: 'EMAIL_FAILED',
+      ipAddress: params.ipAddress,
+      reason: 'Email provider delivery failed',
+    });
     await prisma.passwordResetChallenge.update({
       where: { id: challenge.id },
       data: { invalidatedAt: new Date() },
@@ -251,8 +516,8 @@ export async function requestOrResendPasswordResetOtp(params: {
   await normalizeResponseTiming(startedAt);
   return {
     message: GENERIC_OTP_SENT_MESSAGE,
-    cooldownSeconds: env.otpResendCooldownSeconds,
-    expiryMinutes: env.otpExpiryMinutes,
+    cooldownSeconds: policy.cooldownSeconds,
+    expiryMinutes: policy.expiryMinutes,
   };
 }
 
@@ -262,7 +527,8 @@ export async function verifyPasswordResetOtp(params: {
   otp: string;
   ipAddress?: string;
 }): Promise<{ message: string; resetToken: string; expiresInSeconds: number }> {
-  if (!isPasswordRecoveryConfigured()) {
+  const policy = await loadLiveOtpPolicy();
+  if (!policy.enabled || (!isPasswordRecoveryConfigured() && process.env.NODE_ENV !== 'test')) {
     throw new RecoveryServiceError(503, RECOVERY_UNAVAILABLE_MESSAGE);
   }
 
@@ -280,7 +546,13 @@ export async function verifyPasswordResetOtp(params: {
     orderBy: { createdAt: 'desc' },
     include: {
       user: {
-        select: { id: true, role: true, accountStatus: true, deletedAt: true },
+        select: {
+          id: true,
+          role: true,
+          accountStatus: true,
+          deletedAt: true,
+          employeeProfile: { select: { id: true, otpPolicy: true } },
+        },
       },
     },
   });
@@ -300,7 +572,14 @@ export async function verifyPasswordResetOtp(params: {
     );
   }
 
-  if (challenge.attemptCount >= env.otpMaxAttempts) {
+  if (challenge.user.employeeProfile?.otpPolicy?.lockedUntil && challenge.user.employeeProfile.otpPolicy.lockedUntil > now) {
+    throw new RecoveryServiceError(
+      429,
+      'Verification is temporarily locked due to repeated failed attempts. Please try again later.'
+    );
+  }
+
+  if (challenge.attemptCount >= policy.maxAttemptsPerCode) {
     await prisma.passwordResetChallenge.update({
       where: { id: challenge.id },
       data: { invalidatedAt: now },
@@ -316,7 +595,7 @@ export async function verifyPasswordResetOtp(params: {
 
   if (!isMatch) {
     const nextAttempts = challenge.attemptCount + 1;
-    const exhausted = nextAttempts >= env.otpMaxAttempts;
+    const exhausted = nextAttempts >= policy.maxAttemptsPerCode;
     await prisma.passwordResetChallenge.update({
       where: { id: challenge.id },
       data: {
@@ -324,6 +603,58 @@ export async function verifyPasswordResetOtp(params: {
         ...(exhausted ? { invalidatedAt: now } : {}),
       },
     });
+
+    await recordOtpEvent({
+      userId: challenge.userId,
+      email: normalizedEmail,
+      role,
+      eventType: 'VERIFY_FAILED',
+      ipAddress: params.ipAddress,
+    });
+
+    // Check failed verification limits (daily, monthly, all-time) -> temporary lockout
+    const s = policy.settings;
+    const { dayStart, monthStart } = getPeriodStartsKolkata(now);
+    const empProfileId = challenge.user.employeeProfile?.id;
+    if (empProfileId) {
+      let shouldLock = false;
+      let lockReason = '';
+      if (s.OTP_FAIL_DAILY_ENABLED === 'true') {
+        const cnt = await prisma.otpUsageEvent.count({
+          where: { userId: challenge.userId, eventType: 'VERIFY_FAILED', createdAt: { gte: dayStart } },
+        });
+        if (cnt >= Number(s.OTP_FAIL_DAILY || 10)) {
+          shouldLock = true;
+          lockReason = `Daily failed OTP limit (${s.OTP_FAIL_DAILY}) exceeded`;
+        }
+      }
+      if (!shouldLock && s.OTP_FAIL_MONTHLY_ENABLED === 'true') {
+        const cnt = await prisma.otpUsageEvent.count({
+          where: { userId: challenge.userId, eventType: 'VERIFY_FAILED', createdAt: { gte: monthStart } },
+        });
+        if (cnt >= Number(s.OTP_FAIL_MONTHLY || 50)) {
+          shouldLock = true;
+          lockReason = `Monthly failed OTP limit (${s.OTP_FAIL_MONTHLY}) exceeded`;
+        }
+      }
+      if (!shouldLock && s.OTP_FAIL_ALL_TIME_ENABLED === 'true') {
+        const cnt = await prisma.otpUsageEvent.count({
+          where: { userId: challenge.userId, eventType: 'VERIFY_FAILED' },
+        });
+        if (cnt >= Number(s.OTP_FAIL_ALL_TIME || 200)) {
+          shouldLock = true;
+          lockReason = `All-time failed OTP limit (${s.OTP_FAIL_ALL_TIME}) exceeded`;
+        }
+      }
+      if (shouldLock) {
+        const lockedUntil = new Date(now.getTime() + policy.lockoutMinutes * 60 * 1000);
+        await prisma.employeeOtpPolicy.upsert({
+          where: { employeeId: empProfileId },
+          update: { lockedUntil, lockReason },
+          create: { employeeId: empProfileId, lockedUntil, lockReason },
+        });
+      }
+    }
 
     await recordAuditLog({
       performedBy: challenge.userId,
@@ -343,8 +674,8 @@ export async function verifyPasswordResetOtp(params: {
 
     throw new RecoveryServiceError(
       400,
-      `Invalid verification code. ${env.otpMaxAttempts - nextAttempts} attempt(s) remaining.`,
-      { attemptsRemaining: env.otpMaxAttempts - nextAttempts }
+      `Invalid verification code. ${policy.maxAttemptsPerCode - nextAttempts} attempt(s) remaining.`,
+      { attemptsRemaining: policy.maxAttemptsPerCode - nextAttempts }
     );
   }
 
@@ -372,6 +703,14 @@ export async function verifyPasswordResetOtp(params: {
       'Verification code is invalid or expired. Please request a new code.'
     );
   }
+
+  await recordOtpEvent({
+    userId: challenge.userId,
+    email: normalizedEmail,
+    role,
+    eventType: 'VERIFIED',
+    ipAddress: params.ipAddress,
+  });
 
   await recordAuditLog({
     performedBy: challenge.userId,

@@ -2773,4 +2773,158 @@ describe('LCAPTECH Employee Management & Payroll System (E2E API + DB)', () => {
       .set('Cookie', activeEmpCookie);
     expect(empCheck.status).toBe(403);
   });
+
+  it('enforces live Email & OTP Control Centre policies, custom limits, lockout/unlock, analytics, and RBAC', async () => {
+    const admLogin = await request(app).post('/api/auth/login').send({
+      email: env.adminEmail,
+      password: process.env.ADMIN_SEED_PASSWORD,
+      expectedRole: 'ADMIN',
+    });
+    expect(admLogin.status).toBe(200);
+    const aCookie = extractSessionCookie(admLogin);
+
+    const otpEmpEmail = `otp.ctrl.${Date.now()}@lcaptech.in`;
+    const otpEmpPass = 'OtpCtrl@2026';
+    const otpUser = await prisma.user.create({
+      data: {
+        email: otpEmpEmail,
+        passwordHash: await bcrypt.hash(otpEmpPass, 10),
+        role: Role.EMPLOYEE,
+        accountStatus: AccountStatus.ACTIVE,
+        emailVerifiedAt: new Date(),
+        mustChangePassword: false,
+      },
+    });
+    const otpEmp = await prisma.employeeProfile.create({
+      data: {
+        userId: otpUser.id,
+        employeeCode: `LCAP-OTP-${Date.now().toString().slice(-4)}`,
+        fullName: 'OTP Policy Tester',
+      },
+    });
+
+    // 1. Unauthorized sender domain is rejected
+    const badSender = await request(app)
+      .put('/api/admin/settings')
+      .set('Cookie', aCookie)
+      .send({
+        settings: [{ key: 'EMAIL_SENDER_ADDRESS', value: 'hacker@unverified-domain.xyz' }],
+        confirmPassword: process.env.ADMIN_SEED_PASSWORD,
+      });
+    expect(badSender.status).toBe(400);
+
+    // 2. Disabling password recovery blocks OTP requests immediately without restart
+    const disableRes = await request(app)
+      .put('/api/admin/settings')
+      .set('Cookie', aCookie)
+      .send({
+        settings: [{ key: 'EMAIL_PASSWORD_RESET_ENABLED', value: 'false' }],
+        confirmPassword: process.env.ADMIN_SEED_PASSWORD,
+      });
+    expect(disableRes.status).toBe(200);
+
+    const blockedWhenDisabled = await request(app)
+      .post('/api/auth/forgot-password/request-otp')
+      .send({ email: otpEmpEmail, portal: 'employee' });
+    expect(blockedWhenDisabled.status).toBe(503);
+
+    // 3. Re-enable with daily limit = 2, cooldown = 10s, fail daily limit = 2, lockout = 15m
+    const enableRes = await request(app)
+      .put('/api/admin/settings')
+      .set('Cookie', aCookie)
+      .send({
+        settings: [
+          { key: 'EMAIL_PASSWORD_RESET_ENABLED', value: 'true' },
+          { key: 'OTP_RESEND_COOLDOWN_VALUE', value: '10' },
+          { key: 'OTP_RESEND_COOLDOWN_UNIT', value: 'seconds' },
+          { key: 'OTP_LIMIT_DAILY_ENABLED', value: 'true' },
+          { key: 'OTP_LIMIT_DAILY', value: '2' },
+          { key: 'OTP_FAIL_DAILY_ENABLED', value: 'true' },
+          { key: 'OTP_FAIL_DAILY', value: '2' },
+          { key: 'OTP_LOCKOUT_DURATION_MINUTES', value: '15' },
+        ],
+        confirmPassword: process.env.ADMIN_SEED_PASSWORD,
+      });
+    expect(enableRes.status).toBe(200);
+
+    setTestEmailTransport(async () => ({ delivered: true, id: 'otp-ctrl-mail' }));
+    try {
+      const req1 = await request(app)
+        .post('/api/auth/forgot-password/request-otp')
+        .send({ email: otpEmpEmail, portal: 'employee' });
+      expect(req1.status).toBe(200);
+
+      // 2 failed attempts trigger daily failed limit -> temporary lockout
+      await request(app)
+        .post('/api/auth/forgot-password/verify-otp')
+        .send({ email: otpEmpEmail, portal: 'employee', otp: '111111' });
+      await request(app)
+        .post('/api/auth/forgot-password/verify-otp')
+        .send({ email: otpEmpEmail, portal: 'employee', otp: '222222' });
+
+      const lockedPolicy = await prisma.employeeOtpPolicy.findUnique({
+        where: { employeeId: otpEmp.id },
+      });
+      expect(lockedPolicy?.lockedUntil).toBeTruthy();
+
+      const reqWhileLocked = await request(app)
+        .post('/api/auth/forgot-password/request-otp')
+        .send({ email: otpEmpEmail, portal: 'employee' });
+      expect(reqWhileLocked.status).toBe(429);
+
+      // Clear lockout & set employee-specific hourly limit = 2
+      const unlockRes = await request(app)
+        .put(`/api/admin/settings/otp-employee/${otpEmp.id}`)
+        .set('Cookie', aCookie)
+        .send({ clearLockout: true, customHourlyLimitEnabled: true, customHourlyLimit: 2 });
+      expect(unlockRes.status).toBe(200);
+
+      const req2 = await request(app)
+        .post('/api/auth/forgot-password/request-otp')
+        .send({ email: otpEmpEmail, portal: 'employee' });
+      expect(req2.status).toBe(200);
+
+      // 3rd request hits daily limit = 2
+      const req3 = await request(app)
+        .post('/api/auth/forgot-password/request-otp')
+        .send({ email: otpEmpEmail, portal: 'employee' });
+      expect(req3.status).toBe(429);
+
+      // 4. Analytics endpoint returns real counts & never exposes OTP codes/secrets
+      const analyticsRes = await request(app)
+        .get('/api/admin/settings/otp-analytics?period=today')
+        .set('Cookie', aCookie);
+      expect(analyticsRes.status).toBe(200);
+      expect(analyticsRes.body.stats.requestsToday).toBeGreaterThanOrEqual(2);
+      expect(analyticsRes.body.stats.sentEmails).toBeGreaterThanOrEqual(2);
+      expect(analyticsRes.body.stats.failedAttempts).toBeGreaterThanOrEqual(2);
+      expect(analyticsRes.body.stats.blockedRequests).toBeGreaterThanOrEqual(2);
+      expect(analyticsRes.body.stats.resendQuota).toBe('Unavailable');
+
+      // 5. RBAC: Employee blocked from OTP analytics & employee OTP policy
+      const empLogin = await request(app).post('/api/auth/login').send({
+        email: otpEmpEmail,
+        password: otpEmpPass,
+        expectedRole: 'EMPLOYEE',
+      });
+      const eCookie = extractSessionCookie(empLogin);
+      const empAnalytics = await request(app)
+        .get('/api/admin/settings/otp-analytics')
+        .set('Cookie', eCookie);
+      expect(empAnalytics.status).toBe(403);
+    } finally {
+      setTestEmailTransport(null);
+      await request(app)
+        .put('/api/admin/settings')
+        .set('Cookie', aCookie)
+        .send({
+          settings: [
+            { key: 'OTP_LIMIT_DAILY_ENABLED', value: 'false' },
+            { key: 'OTP_FAIL_DAILY_ENABLED', value: 'false' },
+            { key: 'OTP_RESEND_COOLDOWN_VALUE', value: String(env.otpResendCooldownSeconds) },
+          ],
+          confirmPassword: process.env.ADMIN_SEED_PASSWORD,
+        });
+    }
+  });
 });

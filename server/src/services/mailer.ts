@@ -10,6 +10,7 @@ export interface MailPayload {
   subject: string;
   text: string;
   html?: string;
+  from?: string;
 }
 
 type TestMailTransport = (payload: MailPayload) => Promise<{ delivered: boolean; id?: string }>;
@@ -75,13 +76,13 @@ function getSmtpTransporter(): Transporter | null {
  */
 export async function sendTransactionalEmail(
   payload: MailPayload
-): Promise<{ delivered: boolean; mode: 'resend' | 'test-mock' }> {
+): Promise<{ delivered: boolean; mode: 'resend' | 'test-mock'; messageId?: string }> {
   if (process.env.NODE_ENV === 'test' && testTransport) {
     const res = await testTransport(payload);
     if (!res.delivered) {
       throw new Error('Test email transport rejected delivery.');
     }
-    return { delivered: true, mode: 'test-mock' };
+    return { delivered: true, mode: 'test-mock', messageId: res.id };
   }
 
   const resend = getResendClient();
@@ -90,7 +91,7 @@ export async function sendTransactionalEmail(
   }
 
   const result = await resend.emails.send({
-    from: env.emailFrom,
+    from: payload.from || env.emailFrom,
     to: [payload.to],
     ...(env.emailReplyTo ? { replyTo: env.emailReplyTo } : {}),
     subject: payload.subject,
@@ -104,7 +105,7 @@ export async function sendTransactionalEmail(
     throw new Error(`Email provider delivery failed: ${result.error.message || 'unknown error'}`);
   }
 
-  return { delivered: true, mode: 'resend' };
+  return { delivered: true, mode: 'resend', messageId: result.data?.id };
 }
 
 /**

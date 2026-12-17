@@ -25,6 +25,8 @@ import { recordAuditLog } from '../services/audit.js';
 import { sendMail, sendTransactionalEmail } from '../services/mailer.js';
 import {
   getAdminSettingsPayload,
+  getOtpAnalyticsAndEmployees,
+  getSettingValue,
   SENSITIVE_SECURITY_KEYS,
   validateSettingPair,
 } from '../services/settingsService.js';
@@ -5512,8 +5514,125 @@ router.put('/settings', async (req, res, next) => {
   }
 });
 
+router.get('/settings/otp-analytics', async (req, res, next) => {
+  try {
+    const q = req.query;
+    const data = await getOtpAnalyticsAndEmployees({
+      period: typeof q.period === 'string' ? q.period : undefined,
+      from: typeof q.from === 'string' ? q.from : undefined,
+      to: typeof q.to === 'string' ? q.to : undefined,
+      search: typeof q.search === 'string' ? q.search : undefined,
+    });
+    res.json(data);
+  } catch (err) {
+    next(err);
+  }
+});
+
+const employeeOtpPolicySchema = z.object({
+  customHourlyLimitEnabled: z.boolean().optional(),
+  customHourlyLimit: z.number().int().min(1).max(1000).nullable().optional(),
+  customDailyLimitEnabled: z.boolean().optional(),
+  customDailyLimit: z.number().int().min(1).max(1000).nullable().optional(),
+  customMonthlyLimitEnabled: z.boolean().optional(),
+  customMonthlyLimit: z.number().int().min(1).max(10000).nullable().optional(),
+  clearLockout: z.boolean().optional(),
+});
+
+router.put('/settings/otp-employee/:employeeId', async (req, res, next) => {
+  try {
+    const employeeId = String(req.params.employeeId);
+    const parsed = employeeOtpPolicySchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid employee OTP policy.' });
+      return;
+    }
+
+    const emp = await prisma.employeeProfile.findUnique({
+      where: { id: employeeId },
+      select: { id: true, fullName: true },
+    });
+    if (!emp) {
+      res.status(404).json({ error: 'Employee not found.' });
+      return;
+    }
+
+    const d = parsed.data;
+    const policy = await prisma.$transaction(async (tx) => {
+      const updated = await tx.employeeOtpPolicy.upsert({
+        where: { employeeId: emp.id },
+        update: {
+          ...(d.customHourlyLimitEnabled !== undefined
+            ? { customHourlyLimitEnabled: d.customHourlyLimitEnabled }
+            : {}),
+          ...(d.customHourlyLimit !== undefined ? { customHourlyLimit: d.customHourlyLimit } : {}),
+          ...(d.customDailyLimitEnabled !== undefined
+            ? { customDailyLimitEnabled: d.customDailyLimitEnabled }
+            : {}),
+          ...(d.customDailyLimit !== undefined ? { customDailyLimit: d.customDailyLimit } : {}),
+          ...(d.customMonthlyLimitEnabled !== undefined
+            ? { customMonthlyLimitEnabled: d.customMonthlyLimitEnabled }
+            : {}),
+          ...(d.customMonthlyLimit !== undefined ? { customMonthlyLimit: d.customMonthlyLimit } : {}),
+          ...(d.clearLockout ? { lockedUntil: null, lockReason: null } : {}),
+          updatedBy: req.auth!.userId,
+        },
+        create: {
+          employeeId: emp.id,
+          customHourlyLimitEnabled: d.customHourlyLimitEnabled ?? false,
+          customHourlyLimit: d.customHourlyLimit ?? null,
+          customDailyLimitEnabled: d.customDailyLimitEnabled ?? false,
+          customDailyLimit: d.customDailyLimit ?? null,
+          customMonthlyLimitEnabled: d.customMonthlyLimitEnabled ?? false,
+          customMonthlyLimit: d.customMonthlyLimit ?? null,
+          lockedUntil: null,
+          lockReason: null,
+          updatedBy: req.auth!.userId,
+        },
+      });
+
+      await recordAuditLog({
+        performedBy: req.auth!.userId,
+        action: d.clearLockout ? 'EMPLOYEE_OTP_LOCKOUT_CLEARED' : 'EMPLOYEE_OTP_POLICY_UPDATED',
+        entityType: 'EMPLOYEE_OTP_POLICY',
+        entityId: emp.id,
+        newValue: d,
+        ipAddress: req.ip,
+        tx,
+      });
+
+      return updated;
+    });
+
+    res.json({
+      message: d.clearLockout
+        ? `Temporary OTP lockout cleared for ${emp.fullName}.`
+        : `OTP policy updated for ${emp.fullName}.`,
+      policy,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
 router.post('/settings/test-email', async (req, res, next) => {
   try {
+    // Rate limit test emails (max 5 per 10 minutes per Admin)
+    const tenMinAgo = new Date(Date.now() - 10 * 60 * 1000);
+    const recentTests = await prisma.auditLog.count({
+      where: {
+        performedBy: req.auth!.userId,
+        action: 'TEST_EMAIL_SENT',
+        createdAt: { gte: tenMinAgo },
+      },
+    });
+    if (recentTests >= 5) {
+      res.status(429).json({
+        error: 'Test email rate limit reached (max 5 tests per 10 minutes). Please wait shortly.',
+      });
+      return;
+    }
+
     const adminUser = await prisma.user.findUnique({
       where: { id: req.auth!.userId },
       select: { email: true },
@@ -5528,18 +5647,27 @@ router.post('/settings/test-email', async (req, res, next) => {
       return;
     }
 
+    const configuredSender = (await getSettingValue('EMAIL_SENDER_ADDRESS')) || env.emailFrom || env.smtpFrom;
     const testedAt = new Date().toISOString();
     try {
       const delivery = await sendTransactionalEmail({
         to: rawRecipient,
+        from: configuredSender,
         subject: 'LCAPTECH Organisation Settings — Email Configuration Test',
         text: `This is an automated test email from the LCAPTECH Admin Control Centre verifying ${env.emailProvider.toUpperCase()} delivery at ${testedAt}.`,
       });
 
       const resultObj = {
         status: 'SUCCESS',
+        providerStatus: delivery.mode === 'resend' ? 'ACCEPTED_BY_RESEND' : 'TEST_MOCK_ACCEPTED',
+        deliveryNote:
+          delivery.mode === 'resend'
+            ? 'Resend accepted the email for delivery (final inbox arrival depends on recipient mail server).'
+            : 'Test transport accepted the email.',
+        messageId: delivery.messageId || null,
         mode: delivery.mode,
         recipient: rawRecipient,
+        sender: configuredSender,
         testedAt,
         testedBy: adminUser?.email || req.auth!.userId,
       };

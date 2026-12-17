@@ -27,6 +27,7 @@ import {
   X,
 } from 'lucide-react';
 import { apiRequest } from '../api/client';
+import { AdminEmailOtpControlCentre } from './AdminEmailOtpControlCentre';
 
 type SettingsCategoryId =
   | 'organisation'
@@ -107,6 +108,10 @@ const SENSITIVE_SECURITY_KEYS = new Set([
   'SECURITY_PASSWORD_COMPLEXITY',
   'SECURITY_MAX_FAILED_ATTEMPTS',
   'SECURITY_LOCKOUT_MINUTES',
+  'EMAIL_PASSWORD_RESET_ENABLED',
+  'EMAIL_SENDER_ADDRESS',
+  'OTP_MAX_ATTEMPTS_PER_CODE',
+  'OTP_LOCKOUT_DURATION_MINUTES',
 ]);
 
 const CRITICAL_POLICY_KEYS = new Set([
@@ -115,6 +120,21 @@ const CRITICAL_POLICY_KEYS = new Set([
   'REQUIRE_ADMIN_EMPLOYEE_ACTIVATION',
   'PAYROLL_DEFAULT_SALARY_TYPE',
   'WORK_MAX_HOURS_PER_DAY',
+  'OTP_EXPIRY_VALUE',
+  'OTP_EXPIRY_UNIT',
+  'OTP_RESEND_COOLDOWN_VALUE',
+  'OTP_RESEND_COOLDOWN_UNIT',
+  'OTP_LIMIT_HOURLY_ENABLED',
+  'OTP_LIMIT_DAILY_ENABLED',
+  'OTP_LIMIT_WEEKLY_ENABLED',
+  'OTP_LIMIT_MONTHLY_ENABLED',
+  'OTP_LIMIT_YEARLY_ENABLED',
+  'OTP_LIMIT_ALL_TIME_ENABLED',
+  'OTP_LIMIT_CUSTOM_DURATION_ENABLED',
+  'OTP_LIMIT_CUSTOM_RANGE_ENABLED',
+  'OTP_FAIL_DAILY_ENABLED',
+  'OTP_FAIL_MONTHLY_ENABLED',
+  'OTP_FAIL_ALL_TIME_ENABLED',
 ]);
 
 const DAYS_OF_WEEK = [
@@ -1116,97 +1136,13 @@ export function AdminSettingsControlCentre() {
 
           {/* 6. EMAIL & OTP */}
           {activeCategory === 'email_otp' && (
-            <div className="space-y-5">
-              <div className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-4 space-y-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-[13px] font-bold text-[#0F172A]">
-                    Read-Only Railway Environment Configuration
-                  </span>
-                  <span
-                    className={`rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${
-                      environment?.emailConfigured
-                        ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
-                        : 'border-amber-200 bg-amber-50 text-amber-700'
-                    }`}
-                  >
-                    {environment?.emailConfigured ? 'Resend Configured' : 'Resend Key / Sender Missing'}
-                  </span>
-                </div>
-                <p className="text-[11.5px] text-[#64748B]">
-                  Infrastructure secrets (Resend API key, OTP HMAC secret, JWT secret) are managed securely via Railway environment variables and are never exposed.
-                </p>
-
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 pt-1">
-                  {[
-                    { label: 'Email Provider', value: (environment?.emailProvider || 'resend').toUpperCase() },
-                    { label: 'Configured Sender Email', value: environment?.emailFrom || 'Not Set' },
-                    {
-                      label: 'Password Reset Status',
-                      value: environment?.passwordResetEnabled ? 'Enabled' : 'Disabled',
-                    },
-                    {
-                      label: 'OTP Expiration Duration',
-                      value: `${environment?.otpExpiryMinutes ?? 5} minutes`,
-                    },
-                    {
-                      label: 'OTP Resend Cooldown',
-                      value: `${environment?.otpResendCooldownSeconds ?? 60} seconds`,
-                    },
-                    {
-                      label: 'Max OTP Verification Attempts',
-                      value: `${environment?.otpMaxAttempts ?? 5} attempts`,
-                    },
-                  ].map((item) => (
-                    <div key={item.label} className="rounded-xl border border-[#E2E8F0] bg-white px-3.5 py-2.5">
-                      <p className="text-[11px] text-[#64748B]">{item.label}</p>
-                      <p className="mt-0.5 text-[13px] font-bold text-[#0F172A] break-all">{item.value}</p>
-                    </div>
-                  ))}
-                </div>
-              </div>
-
-              {/* Send Test Email */}
-              <div className="rounded-xl border border-[#E2E8F0] bg-white p-4 space-y-3">
-                <h4 className="text-[13.5px] font-bold text-[#0F172A]">Verify Live Email Delivery</h4>
-                <div className="flex flex-wrap gap-2">
-                  <input
-                    type="email"
-                    placeholder="Recipient email (defaults to your Admin email)"
-                    value={testEmailRecipient}
-                    onChange={(e) => setTestEmailRecipient(e.target.value)}
-                    className="flex-1 min-w-[220px] rounded-xl border border-[#CBD5E1] px-3 py-2 text-[13px]"
-                  />
-                  <button
-                    type="button"
-                    onClick={handleSendTestEmail}
-                    disabled={sendingTestEmail}
-                    className="inline-flex items-center gap-1.5 rounded-xl bg-[#1D4ED8] px-4 py-2 text-xs font-semibold text-white hover:bg-[#1E40AF] disabled:opacity-60"
-                  >
-                    {sendingTestEmail ? (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    ) : (
-                      <Send className="h-3.5 w-3.5" />
-                    )}
-                    {sendingTestEmail ? 'Sending...' : 'Send Test Email'}
-                  </button>
-                </div>
-
-                {environment?.lastTestEmail && (
-                  <div
-                    className={`rounded-xl border px-3.5 py-2.5 text-xs ${
-                      environment.lastTestEmail.status === 'SUCCESS'
-                        ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
-                        : 'border-red-200 bg-red-50 text-red-700'
-                    }`}
-                  >
-                    <span className="font-bold">Last Test Result: {environment.lastTestEmail.status}</span>{' '}
-                    · To: {environment.lastTestEmail.recipient} ·{' '}
-                    {new Date(environment.lastTestEmail.testedAt).toLocaleString('en-IN')}
-                    {environment.lastTestEmail.error && ` · ${environment.lastTestEmail.error}`}
-                  </div>
-                )}
-              </div>
-            </div>
+            <AdminEmailOtpControlCentre
+              getVal={getVal}
+              getBool={getBool}
+              setVal={setVal}
+              environment={environment}
+              onRefreshSettings={loadSettings}
+            />
           )}
 
           {/* 7. NOTIFICATIONS */}
