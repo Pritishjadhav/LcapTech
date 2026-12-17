@@ -9,7 +9,6 @@ import {
   Copy,
   Eye,
   EyeOff,
-  History,
   KeyRound,
   Laptop,
   Loader2,
@@ -36,7 +35,6 @@ export function AdminSecurityCentre() {
   const [overview, setOverview] = useState<any>(null);
   const [sessions, setSessions] = useState<any[]>([]);
   const [loginActivity, setLoginActivity] = useState<any>(null);
-  const [auditLogs, setAuditLogs] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
 
   const [bannerMsg, setBannerMsg] = useState('');
@@ -90,15 +88,13 @@ export function AdminSecurityCentre() {
   const loadAll = useCallback(async () => {
     setLoading(true);
     try {
-      const [ov, sess, audits] = await Promise.all([
+      const [ov, sess] = await Promise.all([
         apiRequest<any>('/api/admin/security/overview'),
         apiRequest<{ sessions: any[] }>('/api/admin/security/sessions'),
-        apiRequest<{ logs: any[] }>('/api/admin/security/audit-logs'),
       ]);
       setOverview(ov);
       setAlertPrefs(ov.alerts || {});
       setSessions(sess.sessions || []);
-      setAuditLogs(audits.logs || []);
     } catch (err: any) {
       setBannerErr(err?.message || 'Failed to load security overview.');
     } finally {
@@ -899,94 +895,69 @@ export function AdminSecurityCentre() {
         )}
       </div>
 
-      {/* 5. Security Alerts & Audit Logs */}
-      <div className="grid grid-cols-1 gap-5 lg:grid-cols-2 items-start">
-        <div className="rounded-2xl border border-[#E2E8F0] bg-white p-5 shadow-2xs space-y-4">
-          <div className="flex items-center justify-between border-b border-[#F1F5F9] pb-3">
-            <div className="flex items-center gap-2">
-              <Bell className="h-4 w-4 text-[#1D4ED8]" />
+      {/* 5. Security Alerts (Full Width) */}
+      <div className="rounded-2xl border border-[#E2E8F0] bg-white p-5 shadow-2xs space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#F1F5F9] pb-3">
+          <div className="flex items-center gap-2">
+            <Bell className="h-4 w-4 text-[#1D4ED8]" />
+            <div>
               <h3 className="text-[14.5px] font-bold text-[#0F172A]">Security Alerts</h3>
+              <p className="text-[11.5px] text-[#64748B]">
+                Configure in-app and email notifications for critical security events.
+              </p>
             </div>
-            <button
-              type="button"
-              disabled={savingAlerts}
-              onClick={handleSaveAlerts}
-              className="inline-flex items-center gap-1 rounded-xl bg-[#1D4ED8] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#1E40AF] disabled:opacity-60"
-            >
-              {savingAlerts ? <Loader2 className="h-3 w-3 animate-spin" /> : <Save className="h-3 w-3" />}
-              Save Alerts
-            </button>
           </div>
-
-          <div className="space-y-2.5">
-            {[
-              { title: 'New Device Login', inApp: 'SEC_ALERT_NEW_DEVICE_INAPP', email: 'SEC_ALERT_NEW_DEVICE_EMAIL' },
-              { title: 'Failed Login Attempts', inApp: 'SEC_ALERT_FAILED_LOGIN_INAPP', email: 'SEC_ALERT_FAILED_LOGIN_EMAIL' },
-              { title: 'Password Changed', inApp: 'SEC_ALERT_PASSWORD_CHANGED_INAPP', email: 'SEC_ALERT_PASSWORD_CHANGED_EMAIL' },
-              { title: '2FA Enabled / Disabled', inApp: 'SEC_ALERT_2FA_CHANGE_INAPP', email: 'SEC_ALERT_2FA_CHANGE_EMAIL' },
-              { title: 'Suspicious Login Activity', inApp: 'SEC_ALERT_SUSPICIOUS_INAPP', email: 'SEC_ALERT_SUSPICIOUS_EMAIL' },
-              { title: 'Session Revoked', inApp: 'SEC_ALERT_SESSION_REVOKED_INAPP', email: 'SEC_ALERT_SESSION_REVOKED_EMAIL' },
-            ].map((row) => (
-              <div
-                key={row.title}
-                className="flex items-center justify-between gap-3 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC]/70 px-3.5 py-2.5 text-xs"
-              >
-                <span className="font-semibold text-[#0F172A]">{row.title}</span>
-                <div className="flex items-center gap-3">
-                  <label className="inline-flex items-center gap-1.5 text-[#475569]">
-                    <input
-                      type="checkbox"
-                      checked={Boolean(alertPrefs[row.inApp])}
-                      onChange={(e) =>
-                        setAlertPrefs((p) => ({ ...p, [row.inApp]: e.target.checked }))
-                      }
-                      className="h-3.5 w-3.5 rounded text-[#1D4ED8]"
-                    />
-                    In-App
-                  </label>
-                  <label className="inline-flex items-center gap-1.5 text-[#475569]">
-                    <input
-                      type="checkbox"
-                      checked={Boolean(alertPrefs[row.email])}
-                      onChange={(e) =>
-                        setAlertPrefs((p) => ({ ...p, [row.email]: e.target.checked }))
-                      }
-                      className="h-3.5 w-3.5 rounded text-[#1D4ED8]"
-                    />
-                    Email
-                  </label>
-                </div>
-              </div>
-            ))}
-          </div>
+          <button
+            type="button"
+            disabled={savingAlerts}
+            onClick={handleSaveAlerts}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-[#1D4ED8] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#1E40AF] disabled:opacity-60"
+          >
+            {savingAlerts ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />}
+            Save Alerts
+          </button>
         </div>
 
-        <div className="rounded-2xl border border-[#E2E8F0] bg-white p-5 shadow-2xs space-y-3">
-          <div className="flex items-center gap-2 border-b border-[#F1F5F9] pb-3">
-            <History className="h-4 w-4 text-[#1D4ED8]" />
-            <h3 className="text-[14.5px] font-bold text-[#0F172A]">Security Audit Logs</h3>
-          </div>
-          <div className="space-y-2 max-h-[340px] overflow-y-auto pr-1">
-            {auditLogs.map((log) => (
-              <div
-                key={log.id}
-                className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#F1F5F9] bg-[#F8FAFC] px-3 py-2 text-[11.5px]"
-              >
-                <div>
-                  <p className="font-bold text-[#0F172A]">{log.action.replace(/_/g, ' ')}</p>
-                  <p className="text-[10.5px] text-[#64748B]">
-                    {log.actorName} · IP: {log.ipAddress}
-                  </p>
-                </div>
-                <span className="text-[10.5px] text-[#64748B]">
-                  {new Date(log.createdAt).toLocaleString('en-IN')}
-                </span>
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          {[
+            { title: 'New Device Login', inApp: 'SEC_ALERT_NEW_DEVICE_INAPP', email: 'SEC_ALERT_NEW_DEVICE_EMAIL' },
+            { title: 'Failed Login Attempts', inApp: 'SEC_ALERT_FAILED_LOGIN_INAPP', email: 'SEC_ALERT_FAILED_LOGIN_EMAIL' },
+            { title: 'Password Changed', inApp: 'SEC_ALERT_PASSWORD_CHANGED_INAPP', email: 'SEC_ALERT_PASSWORD_CHANGED_EMAIL' },
+            { title: '2FA Enabled / Disabled', inApp: 'SEC_ALERT_2FA_CHANGE_INAPP', email: 'SEC_ALERT_2FA_CHANGE_EMAIL' },
+            { title: 'Suspicious Login Activity', inApp: 'SEC_ALERT_SUSPICIOUS_INAPP', email: 'SEC_ALERT_SUSPICIOUS_EMAIL' },
+            { title: 'Session Revoked', inApp: 'SEC_ALERT_SESSION_REVOKED_INAPP', email: 'SEC_ALERT_SESSION_REVOKED_EMAIL' },
+          ].map((row) => (
+            <div
+              key={row.title}
+              className="flex items-center justify-between gap-3 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC]/70 px-4 py-3 text-xs"
+            >
+              <span className="font-semibold text-[#0F172A]">{row.title}</span>
+              <div className="flex items-center gap-3.5">
+                <label className="inline-flex items-center gap-1.5 text-[#475569]">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(alertPrefs[row.inApp])}
+                    onChange={(e) =>
+                      setAlertPrefs((p) => ({ ...p, [row.inApp]: e.target.checked }))
+                    }
+                    className="h-3.5 w-3.5 rounded text-[#1D4ED8]"
+                  />
+                  In-App
+                </label>
+                <label className="inline-flex items-center gap-1.5 text-[#475569]">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(alertPrefs[row.email])}
+                    onChange={(e) =>
+                      setAlertPrefs((p) => ({ ...p, [row.email]: e.target.checked }))
+                    }
+                    className="h-3.5 w-3.5 rounded text-[#1D4ED8]"
+                  />
+                  Email
+                </label>
               </div>
-            ))}
-            {auditLogs.length === 0 && (
-              <p className="text-xs text-[#64748B]">No security audit events recorded yet.</p>
-            )}
-          </div>
+            </div>
+          ))}
         </div>
       </div>
 
