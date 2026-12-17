@@ -602,7 +602,10 @@ router.get('/employees/:id', async (req, res, next) => {
         })),
         salaryRates: emp.salaryRates.map((r) => ({
           ...r,
+          salaryType: r.salaryType,
           hourlyRate: r.hourlyRate.toString(),
+          annualSalary: r.annualSalary ? r.annualSalary.toString() : null,
+          monthlySalary: r.monthlySalary ? r.monthlySalary.toString() : null,
           effectiveFrom: formatDateISO(r.effectiveFrom),
           effectiveTo: r.effectiveTo ? formatDateISO(r.effectiveTo) : null,
         })),

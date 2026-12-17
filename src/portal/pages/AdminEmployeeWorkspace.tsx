@@ -42,6 +42,7 @@ import {
   AdminSalarySlipsWorkspaceSection,
   AdminSalaryStructureCard,
 } from '../components/AdminSalarySlipPanel';
+import { AdminEmployeeBillingSalaryOverview } from '../components/AdminEmployeeBillingSalaryOverview';
 import { PortalFooter } from '../components/PortalFooter';
 import { useRealtimeSync } from '../hooks/useRealtimeSync';
 
@@ -101,6 +102,7 @@ function StatusBadge({ status }: { status: string }) {
 
 type WorkspaceSection =
   | 'overview'
+  | 'billing_salary_overview'
   | 'personal'
   | 'employment'
   | 'kyc'
@@ -120,6 +122,7 @@ const SIDEBAR_ITEMS: Array<{
   icon: React.ComponentType<{ className?: string }>;
 }> = [
   { id: 'overview', label: 'Overview', icon: LayoutDashboard },
+  { id: 'billing_salary_overview', label: 'Billing & Salary Overview', icon: IndianRupee },
   { id: 'personal', label: 'Personal Details', icon: User },
   { id: 'employment', label: 'Employment Details', icon: Briefcase },
   { id: 'kyc', label: 'KYC Details', icon: FileCheck2 },
@@ -183,10 +186,13 @@ export function AdminEmployeeWorkspace() {
   const [savingSection, setSavingSection] = useState(false);
 
   // Salary & Billing config
+  const [salaryTypeMode, setSalaryTypeMode] = useState<'HOURLY' | 'FIXED_ANNUAL'>('HOURLY');
   const [rateSalary, setRateSalary] = useState('');
+  const [annualSalaryInput, setAnnualSalaryInput] = useState('');
   const [rateBilling, setRateBilling] = useState('');
   const [rateEffectiveFrom, setRateEffectiveFrom] = useState(getTodayKolkataISO());
   const [savingRates, setSavingRates] = useState(false);
+  const [realtimeTick, setRealtimeTick] = useState(0);
 
   // Leaves
   const [empLeaves, setEmpLeaves] = useState<any[]>([]);
@@ -346,9 +352,18 @@ export function AdminEmployeeWorkspace() {
       setEmploymentForm({
         reportingManagerId: emp.reportingManagerId || '',
       });
+      const latestSalaryRate = emp.salaryRates?.[0];
+      setSalaryTypeMode(latestSalaryRate?.salaryType === 'FIXED_ANNUAL' ? 'FIXED_ANNUAL' : 'HOURLY');
       setRateSalary(
-        emp.salaryRates?.[0]?.hourlyRate !== undefined && emp.salaryRates?.[0]?.hourlyRate !== null
-          ? String(emp.salaryRates[0].hourlyRate)
+        latestSalaryRate?.hourlyRate !== undefined &&
+          latestSalaryRate?.hourlyRate !== null &&
+          Number(latestSalaryRate.hourlyRate) > 0
+          ? String(latestSalaryRate.hourlyRate)
+          : ''
+      );
+      setAnnualSalaryInput(
+        latestSalaryRate?.annualSalary !== undefined && latestSalaryRate?.annualSalary !== null
+          ? String(latestSalaryRate.annualSalary)
           : ''
       );
       setRateBilling(
@@ -499,6 +514,7 @@ export function AdminEmployeeWorkspace() {
 
   useRealtimeSync(Boolean(employeeId), (evt) => {
     if (evt.employeeId && evt.employeeId !== employeeId) return;
+    setRealtimeTick((t) => t + 1);
     loadEmployeeCore();
     loadEmployeeLeaves();
     if (activeSection === 'overview') loadOverview();
@@ -533,10 +549,12 @@ export function AdminEmployeeWorkspace() {
     setBannerMsg('');
 
     const salaryTrim = rateSalary.trim();
+    const annualTrim = annualSalaryInput.trim();
     const billingTrim = rateBilling.trim();
+    const hasSalaryValue = salaryTypeMode === 'FIXED_ANNUAL' ? annualTrim !== '' : salaryTrim !== '';
 
-    if (!salaryTrim && !billingTrim) {
-      setBannerErr('Please enter an employee salary rate, a client billing rate, or both.');
+    if (!hasSalaryValue && !billingTrim) {
+      setBannerErr('Please enter an employee salary rate/annual salary, a client billing rate, or both.');
       return;
     }
 
@@ -546,14 +564,24 @@ export function AdminEmployeeWorkspace() {
     }
 
     const payload: {
+      salaryType: 'HOURLY' | 'FIXED_ANNUAL';
       salaryHourlyRate?: number;
+      annualSalary?: number;
       billingHourlyRate?: number;
       effectiveFrom: string;
     } = {
+      salaryType: salaryTypeMode,
       effectiveFrom: rateEffectiveFrom,
     };
 
-    if (salaryTrim !== '') {
+    if (salaryTypeMode === 'FIXED_ANNUAL' && annualTrim !== '') {
+      const parsedAnnual = Number(annualTrim);
+      if (!Number.isFinite(parsedAnnual) || parsedAnnual <= 0 || parsedAnnual > 100000000) {
+        setBannerErr('Annual salary must be greater than ₹0 and at most ₹10,00,00,000.');
+        return;
+      }
+      payload.annualSalary = parsedAnnual;
+    } else if (salaryTypeMode === 'HOURLY' && salaryTrim !== '') {
       const parsedSalary = Number(salaryTrim);
       if (!Number.isFinite(parsedSalary) || parsedSalary <= 0 || parsedSalary > 1000000) {
         setBannerErr('Employee hourly salary rate must be greater than ₹0 and at most ₹10,00,000.');
@@ -578,6 +606,7 @@ export function AdminEmployeeWorkspace() {
         body: payload,
       });
       setBannerMsg(res?.message || 'Salary & client billing rates updated cleanly.');
+      setRealtimeTick((t) => t + 1);
       await Promise.all([loadEmployeeCore(), loadOverview()]);
     } catch (err: any) {
       setBannerErr(err.message || 'Failed to update financial rates.');
@@ -1637,36 +1666,90 @@ export function AdminEmployeeWorkspace() {
                 )}
 
                 {/* 6. SALARY & BILLING CONFIGURATION */}
+                {/* 1B. BILLING & SALARY OVERVIEW */}
+                {activeSection === 'billing_salary_overview' && (
+                  <AdminEmployeeBillingSalaryOverview
+                    employeeId={employee.id}
+                    refreshSignal={realtimeTick}
+                  />
+                )}
+
                 {activeSection === 'salary_billing' && (
                   <div className="space-y-5">
                     <form
                       onSubmit={handleSaveRates}
                       className="rounded-2xl border border-[#E2E8F0] bg-white p-6 shadow-2xs space-y-5"
                     >
-                      <div className="border-b border-[#F1F5F9] pb-4">
-                        <h2 className="text-[16px] font-bold text-[#0F172A]">
-                          Salary &amp; Client Billing Configuration
-                        </h2>
-                        <p className="text-[12.5px] text-[#64748B]">
-                          Configure hourly salary and client billing rates with effective date tracking.
-                        </p>
+                      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#F1F5F9] pb-4">
+                        <div>
+                          <h2 className="text-[16px] font-bold text-[#0F172A]">
+                            Salary &amp; Client Billing Configuration
+                          </h2>
+                          <p className="text-[12.5px] text-[#64748B]">
+                            Configure Fixed Annual Salary or Hourly Salary along with Client Billing Rate and effective date tracking.
+                          </p>
+                        </div>
+                        <div className="inline-flex rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-1">
+                          {(
+                            [
+                              ['HOURLY', 'Hourly Salary'],
+                              ['FIXED_ANNUAL', 'Fixed Annual Salary'],
+                            ] as const
+                          ).map(([modeKey, label]) => (
+                            <button
+                              key={modeKey}
+                              type="button"
+                              onClick={() => setSalaryTypeMode(modeKey)}
+                              className={`rounded-lg px-3 py-1.5 text-[12px] font-semibold transition-colors ${
+                                salaryTypeMode === modeKey
+                                  ? 'bg-[#1D4ED8] text-white shadow-2xs'
+                                  : 'text-[#475569] hover:text-[#0F172A]'
+                              }`}
+                            >
+                              {label}
+                            </button>
+                          ))}
+                        </div>
                       </div>
 
                       <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-                        <div>
-                          <label className="mb-1 block text-[12px] font-semibold text-[#334155]">
-                            Employee Hourly Salary Rate (₹/hr)
-                          </label>
-                          <input
-                            type="number"
-                            step="0.01"
-                            min="0.01"
-                            placeholder="e.g. 800"
-                            value={rateSalary}
-                            onChange={(e) => setRateSalary(e.target.value)}
-                            className="w-full rounded-xl border border-[#CBD5E1] px-3 py-2 text-[13px]"
-                          />
-                        </div>
+                        {salaryTypeMode === 'FIXED_ANNUAL' ? (
+                          <div>
+                            <label className="mb-1 block text-[12px] font-semibold text-[#334155]">
+                              Annual Payable Salary (₹/year)
+                            </label>
+                            <input
+                              type="number"
+                              step="0.01"
+                              min="1"
+                              placeholder="e.g. 1200000"
+                              value={annualSalaryInput}
+                              onChange={(e) => setAnnualSalaryInput(e.target.value)}
+                              className="w-full rounded-xl border border-[#CBD5E1] px-3 py-2 text-[13px]"
+                            />
+                            <p className="mt-1 text-[11px] font-medium text-[#1D4ED8]">
+                              Monthly Salary (Annual ÷ 12):{' '}
+                              {annualSalaryInput && Number(annualSalaryInput) > 0
+                                ? formatInr(Number(annualSalaryInput) / 12)
+                                : '₹0.00'}
+                            </p>
+                          </div>
+                        ) : (
+                          <div>
+                            <label className="mb-1 block text-[12px] font-semibold text-[#334155]">
+                              Employee Hourly Salary Rate (₹/hr)
+                            </label>
+                            <input
+                              type="number"
+                              step="0.01"
+                              min="0.01"
+                              placeholder="e.g. 800"
+                              value={rateSalary}
+                              onChange={(e) => setRateSalary(e.target.value)}
+                              className="w-full rounded-xl border border-[#CBD5E1] px-3 py-2 text-[13px]"
+                            />
+                          </div>
+                        )}
                         <div>
                           <label className="mb-1 block text-[12px] font-semibold text-[#334155]">
                             Client Hourly Billing Rate (₹/hr)
@@ -1696,18 +1779,39 @@ export function AdminEmployeeWorkspace() {
                       </div>
 
                       <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-[#DBEAFE] bg-[#EFF6FF] p-4">
-                        <div>
-                          <p className="text-[12px] font-semibold text-[#1E40AF]">
-                            Projected Profit / Loss Per Hour
-                          </p>
-                          <p
-                            className={`text-[18px] font-bold ${
-                              previewProfitPerHour >= 0 ? 'text-[#047857]' : 'text-[#B91C1C]'
-                            }`}
-                          >
-                            {formatInr(previewProfitPerHour)}/hr ({previewMargin}% margin)
-                          </p>
-                        </div>
+                        {salaryTypeMode === 'FIXED_ANNUAL' ? (
+                          <div>
+                            <p className="text-[12px] font-semibold text-[#1E40AF]">
+                              Fixed Annual Compensation Summary
+                            </p>
+                            <p className="text-[15px] font-bold text-[#0F172A]">
+                              Annual:{' '}
+                              {annualSalaryInput && Number(annualSalaryInput) > 0
+                                ? formatInr(Number(annualSalaryInput))
+                                : '₹0.00'}{' '}
+                              · Monthly:{' '}
+                              {annualSalaryInput && Number(annualSalaryInput) > 0
+                                ? formatInr(Number(annualSalaryInput) / 12)
+                                : '₹0.00'}
+                            </p>
+                            <p className="text-[11px] text-[#475569]">
+                              Supports joining-date proration &amp; unpaid leave deductions; no deduction for fewer logged hours.
+                            </p>
+                          </div>
+                        ) : (
+                          <div>
+                            <p className="text-[12px] font-semibold text-[#1E40AF]">
+                              Projected Profit / Loss Per Hour
+                            </p>
+                            <p
+                              className={`text-[18px] font-bold ${
+                                previewProfitPerHour >= 0 ? 'text-[#047857]' : 'text-[#B91C1C]'
+                              }`}
+                            >
+                              {formatInr(previewProfitPerHour)}/hr ({previewMargin}% margin)
+                            </p>
+                          </div>
+                        )}
                         <button
                           type="submit"
                           disabled={savingRates}
@@ -1726,9 +1830,20 @@ export function AdminEmployeeWorkspace() {
                           {(employee.salaryRates || []).map((r: any) => (
                             <div
                               key={r.id}
-                              className="flex items-center justify-between rounded-xl border border-[#F1F5F9] bg-[#F8FAFC] px-3 py-2 text-[12.5px]"
+                              className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#F1F5F9] bg-[#F8FAFC] px-3 py-2 text-[12.5px]"
                             >
-                              <span className="font-bold text-[#0F172A]">{formatInr(r.hourlyRate)}/hr</span>
+                              <div>
+                                <span className="mr-2 rounded bg-[#EFF6FF] px-1.5 py-0.5 text-[10px] font-semibold text-[#1D4ED8]">
+                                  {r.salaryType === 'FIXED_ANNUAL' ? 'FIXED' : 'HOURLY'}
+                                </span>
+                                {r.salaryType === 'FIXED_ANNUAL' ? (
+                                  <span className="font-bold text-[#0F172A]">
+                                    {formatInr(r.annualSalary)}/yr ({formatInr(r.monthlySalary)}/mo)
+                                  </span>
+                                ) : (
+                                  <span className="font-bold text-[#0F172A]">{formatInr(r.hourlyRate)}/hr</span>
+                                )}
+                              </div>
                               <span className="text-[#64748B]">
                                 {r.effectiveFrom} → {r.effectiveTo || 'Present'}
                               </span>

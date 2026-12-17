@@ -4,6 +4,7 @@ import {
   PaymentMethod,
   Prisma,
   Role,
+  SalaryType,
   WorkLogApprovalStatus,
 } from '@prisma/client';
 import PDFDocument from 'pdfkit';
@@ -36,8 +37,20 @@ const optionalRateField = (minExclusive: boolean, label: string) =>
       .optional()
   );
 
+const optionalAnnualField = z.preprocess(
+  (val) => (val === '' || val === null || val === undefined ? undefined : val),
+  z
+    .coerce.number({ error: 'Annual salary must be a valid number.' })
+    .refine((n) => Number.isFinite(n), 'Annual salary must be a valid number.')
+    .refine((n) => n > 0, 'Annual salary must be greater than 0.')
+    .refine((n) => n <= 100000000, 'Annual salary cannot exceed 10,00,00,000.')
+    .optional()
+);
+
 const financialRatesSchema = z.object({
+  salaryType: z.enum(['HOURLY', 'FIXED_ANNUAL']).optional(),
   salaryHourlyRate: optionalRateField(true, 'Employee hourly salary rate'),
+  annualSalary: optionalAnnualField,
   billingHourlyRate: optionalRateField(false, 'Client hourly billing rate'),
   effectiveFrom: z
     .string()
@@ -87,6 +100,7 @@ router.get('/overview', async (req, res, next) => {
       month: typeof q.month === 'string' ? q.month : undefined,
       employeeId: typeof q.employeeId === 'string' ? q.employeeId : undefined,
       managerId: typeof q.managerId === 'string' ? q.managerId : undefined,
+      accountStatus: typeof q.accountStatus === 'string' ? q.accountStatus : undefined,
       profitFilter: typeof q.profitFilter === 'string' ? q.profitFilter : undefined,
       paymentStatus: typeof q.paymentStatus === 'string' ? q.paymentStatus : undefined,
       search: typeof q.search === 'string' ? q.search : undefined,
@@ -125,8 +139,13 @@ router.post('/rates/:employeeId', async (req, res, next) => {
       return;
     }
 
-    const { salaryHourlyRate, billingHourlyRate, effectiveFrom } = parsed.data;
-    if (salaryHourlyRate === undefined && billingHourlyRate === undefined) {
+    const { salaryType, salaryHourlyRate, annualSalary, billingHourlyRate, effectiveFrom } = parsed.data;
+    const isFixedAnnual = salaryType === 'FIXED_ANNUAL';
+    const hasSalaryInput = isFixedAnnual
+      ? annualSalary !== undefined
+      : salaryHourlyRate !== undefined;
+
+    if (!hasSalaryInput && billingHourlyRate === undefined) {
       res.status(400).json({ error: 'Provide at least one rate to update.' });
       return;
     }
@@ -140,47 +159,33 @@ router.post('/rates/:employeeId', async (req, res, next) => {
     const effDate = parseDateISO(effectiveFrom);
     const dayBefore = new Date(effDate.getTime() - 86400000);
 
-    type RateTableDelegate = {
-      findMany: (args: any) => Promise<Array<{ id: string; effectiveFrom: Date; effectiveTo: Date | null }>>;
-      update: (args: any) => Promise<any>;
-      create: (args: any) => Promise<any>;
-    };
-
-    const upsertEffectiveRate = async (
-      delegate: RateTableDelegate,
+    const upsertBillingRate = async (
+      txClient: Prisma.TransactionClient,
       hourlyRateNum: number
     ) => {
-      const existing = await delegate.findMany({
+      const existing = await txClient.clientBillingRate.findMany({
         where: { employeeId: emp.id },
         orderBy: { effectiveFrom: 'asc' },
       });
-
       const rateDecimal = new Prisma.Decimal(hourlyRateNum.toFixed(2));
       const sameDateRecord = existing.find((r) => r.effectiveFrom.getTime() === effDate.getTime());
-
       if (sameDateRecord) {
-        return delegate.update({
+        return txClient.clientBillingRate.update({
           where: { id: sameDateRecord.id },
-          data: {
-            hourlyRate: rateDecimal,
-            createdBy: req.auth!.userId,
-          },
+          data: { hourlyRate: rateDecimal, createdBy: req.auth!.userId },
         });
       }
-
       for (const r of existing) {
         if (r.effectiveFrom < effDate && (!r.effectiveTo || r.effectiveTo >= effDate)) {
-          await delegate.update({
+          await txClient.clientBillingRate.update({
             where: { id: r.id },
             data: { effectiveTo: dayBefore },
           });
         }
       }
-
       const nextRate = existing.find((r) => r.effectiveFrom > effDate);
       const effectiveTo = nextRate ? new Date(nextRate.effectiveFrom.getTime() - 86400000) : null;
-
-      return delegate.create({
+      return txClient.clientBillingRate.create({
         data: {
           employeeId: emp.id,
           hourlyRate: rateDecimal,
@@ -191,15 +196,72 @@ router.post('/rates/:employeeId', async (req, res, next) => {
       });
     };
 
-    const saved = await prisma.$transaction(async (tx) => {
-      const salaryRate =
-        salaryHourlyRate !== undefined
-          ? await upsertEffectiveRate(tx.salaryRate, salaryHourlyRate)
+    const upsertSalaryRate = async (txClient: Prisma.TransactionClient) => {
+      const existing = await txClient.salaryRate.findMany({
+        where: { employeeId: emp.id },
+        orderBy: { effectiveFrom: 'asc' },
+      });
+
+      const resolvedSalaryType = isFixedAnnual ? SalaryType.FIXED_ANNUAL : SalaryType.HOURLY;
+      const annualDec =
+        isFixedAnnual && annualSalary !== undefined
+          ? new Prisma.Decimal(annualSalary.toFixed(2))
           : null;
+      const monthlyDec =
+        isFixedAnnual && annualSalary !== undefined
+          ? new Prisma.Decimal((annualSalary / 12).toFixed(2))
+          : null;
+      const hourlyDec =
+        !isFixedAnnual && salaryHourlyRate !== undefined
+          ? new Prisma.Decimal(salaryHourlyRate.toFixed(2))
+          : new Prisma.Decimal('0.00');
+
+      const sameDateRecord = existing.find((r) => r.effectiveFrom.getTime() === effDate.getTime());
+      if (sameDateRecord) {
+        return txClient.salaryRate.update({
+          where: { id: sameDateRecord.id },
+          data: {
+            salaryType: resolvedSalaryType,
+            hourlyRate: hourlyDec,
+            annualSalary: annualDec,
+            monthlySalary: monthlyDec,
+            createdBy: req.auth!.userId,
+          },
+        });
+      }
+
+      for (const r of existing) {
+        if (r.effectiveFrom < effDate && (!r.effectiveTo || r.effectiveTo >= effDate)) {
+          await txClient.salaryRate.update({
+            where: { id: r.id },
+            data: { effectiveTo: dayBefore },
+          });
+        }
+      }
+
+      const nextRate = existing.find((r) => r.effectiveFrom > effDate);
+      const effectiveTo = nextRate ? new Date(nextRate.effectiveFrom.getTime() - 86400000) : null;
+
+      return txClient.salaryRate.create({
+        data: {
+          employeeId: emp.id,
+          salaryType: resolvedSalaryType,
+          hourlyRate: hourlyDec,
+          annualSalary: annualDec,
+          monthlySalary: monthlyDec,
+          effectiveFrom: effDate,
+          effectiveTo,
+          createdBy: req.auth!.userId,
+        },
+      });
+    };
+
+    const saved = await prisma.$transaction(async (tx) => {
+      const salaryRate = hasSalaryInput ? await upsertSalaryRate(tx) : null;
 
       const billingRate =
         billingHourlyRate !== undefined
-          ? await upsertEffectiveRate(tx.clientBillingRate, billingHourlyRate)
+          ? await upsertBillingRate(tx, billingHourlyRate)
           : null;
 
       await recordAuditLog({
@@ -207,7 +269,17 @@ router.post('/rates/:employeeId', async (req, res, next) => {
         action: 'EMPLOYEE_FINANCIAL_RATES_UPDATED',
         entityType: 'EMPLOYEE_PROFILE',
         entityId: emp.id,
-        newValue: { salaryHourlyRate, billingHourlyRate, effectiveFrom },
+        newValue: {
+          salaryType: isFixedAnnual ? 'FIXED_ANNUAL' : 'HOURLY',
+          salaryHourlyRate,
+          annualSalary,
+          monthlySalary:
+            isFixedAnnual && annualSalary !== undefined
+              ? Number((annualSalary / 12).toFixed(2))
+              : undefined,
+          billingHourlyRate,
+          effectiveFrom,
+        },
         ipAddress: req.ip,
         tx,
       });
@@ -220,7 +292,10 @@ router.post('/rates/:employeeId', async (req, res, next) => {
       salaryRate: saved.salaryRate
         ? {
             id: saved.salaryRate.id,
+            salaryType: saved.salaryRate.salaryType,
             hourlyRate: Number(saved.salaryRate.hourlyRate),
+            annualSalary: saved.salaryRate.annualSalary ? Number(saved.salaryRate.annualSalary) : null,
+            monthlySalary: saved.salaryRate.monthlySalary ? Number(saved.salaryRate.monthlySalary) : null,
             effectiveFrom: formatDateISO(saved.salaryRate.effectiveFrom),
             effectiveTo: saved.salaryRate.effectiveTo
               ? formatDateISO(saved.salaryRate.effectiveTo)
@@ -528,6 +603,7 @@ router.get('/export/pdf', async (req, res, next) => {
       month: typeof q.month === 'string' ? q.month : undefined,
       employeeId: typeof q.employeeId === 'string' ? q.employeeId : undefined,
       managerId: typeof q.managerId === 'string' ? q.managerId : undefined,
+      accountStatus: typeof q.accountStatus === 'string' ? q.accountStatus : undefined,
       profitFilter: typeof q.profitFilter === 'string' ? q.profitFilter : undefined,
       paymentStatus: typeof q.paymentStatus === 'string' ? q.paymentStatus : undefined,
       search: typeof q.search === 'string' ? q.search : undefined,

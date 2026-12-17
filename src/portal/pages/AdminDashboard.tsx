@@ -2589,7 +2589,7 @@ export function AdminDashboard() {
           managers={managers}
           todayISO={getTodayKolkataISO()}
           onViewEmployeeFinance={(empId) => {
-            navigate(`/admin/employees/${empId}?section=profit_loss`);
+            navigate(`/admin/employees/${empId}?section=billing_salary_overview`);
           }}
         />
       )}

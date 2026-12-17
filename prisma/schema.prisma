@@ -60,6 +60,11 @@ enum PayrollStatus {
   CANCELLED
 }
 
+enum SalaryType {
+  HOURLY
+  FIXED_ANNUAL
+}
+
 enum PaymentMethod {
   BANK_TRANSFER
   NEFT
@@ -337,14 +342,17 @@ model WorkLogHistory {
 }
 
 model SalaryRate {
-  id            String    @id @default(cuid())
-  employeeId    String    @map("employee_id")
-  hourlyRate    Decimal   @db.Decimal(12, 2) @map("hourly_rate")
-  currency      String    @default("INR")
-  effectiveFrom DateTime  @db.Date @map("effective_from")
-  effectiveTo   DateTime? @db.Date @map("effective_to")
-  createdBy     String    @map("created_by")
-  createdAt     DateTime  @default(now()) @map("created_at")
+  id            String     @id @default(cuid())
+  employeeId    String     @map("employee_id")
+  salaryType    SalaryType @default(HOURLY) @map("salary_type")
+  hourlyRate    Decimal    @db.Decimal(12, 2) @map("hourly_rate")
+  annualSalary  Decimal?   @db.Decimal(14, 2) @map("annual_salary")
+  monthlySalary Decimal?   @db.Decimal(14, 2) @map("monthly_salary")
+  currency      String     @default("INR")
+  effectiveFrom DateTime   @db.Date @map("effective_from")
+  effectiveTo   DateTime?  @db.Date @map("effective_to")
+  createdBy     String     @map("created_by")
+  createdAt     DateTime   @default(now()) @map("created_at")
 
   employee EmployeeProfile @relation(fields: [employeeId], references: [id], onDelete: Restrict)
 

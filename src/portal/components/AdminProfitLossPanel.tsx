@@ -63,8 +63,24 @@ export function AdminProfitLossPanel({
   const [mgrFilter, setMgrFilter] = useState('');
   const [profitFilter, setProfitFilter] = useState('all');
   const [payStatusFilter, setPayStatusFilter] = useState('all');
+  const [accountStatusFilter, setAccountStatusFilter] = useState('all');
   const [search, setSearch] = useState('');
-  const [sortBy, setSortBy] = useState<'fullName' | 'totalRevenue' | 'grossProfitOrLoss' | 'approvedHours'>('grossProfitOrLoss');
+  const [sortBy, setSortBy] = useState<
+    | 'fullName'
+    | 'employeeCode'
+    | 'dateOfJoining'
+    | 'billingRate'
+    | 'approvedHours'
+    | 'workingDays'
+    | 'totalRevenue'
+    | 'annualPayableSalary'
+    | 'monthlyPayableSalary'
+    | 'totalSalaryExpense'
+    | 'salaryPaid'
+    | 'pendingSalary'
+    | 'grossProfitOrLoss'
+    | 'profitMarginPercent'
+  >('grossProfitOrLoss');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
   const [page, setPage] = useState(1);
   const pageSize = 15;
@@ -110,11 +126,12 @@ export function AdminProfitLossPanel({
     }
     if (empFilter) qs.set('employeeId', empFilter);
     if (mgrFilter) qs.set('managerId', mgrFilter);
+    if (accountStatusFilter !== 'all') qs.set('accountStatus', accountStatusFilter);
     if (profitFilter !== 'all') qs.set('profitFilter', profitFilter);
     if (payStatusFilter !== 'all') qs.set('paymentStatus', payStatusFilter);
     if (search.trim()) qs.set('search', search.trim());
     return qs.toString();
-  }, [period, customFrom, customTo, monthWise, empFilter, mgrFilter, profitFilter, payStatusFilter, search]);
+  }, [period, customFrom, customTo, monthWise, empFilter, mgrFilter, accountStatusFilter, profitFilter, payStatusFilter, search]);
 
   const loadFinance = useCallback(async () => {
     const qs = buildQuery();
@@ -159,8 +176,8 @@ export function AdminProfitLossPanel({
   const sortedRows = useMemo(() => {
     const rows: any[] = [...(data?.employees || [])];
     rows.sort((a, b) => {
-      const va = a[sortBy];
-      const vb = b[sortBy];
+      const va = a[sortBy] ?? (typeof b[sortBy] === 'string' ? '' : -Infinity);
+      const vb = b[sortBy] ?? (typeof a[sortBy] === 'string' ? '' : -Infinity);
       if (typeof va === 'string' && typeof vb === 'string') {
         return sortDir === 'asc' ? va.localeCompare(vb) : vb.localeCompare(va);
       }
@@ -168,6 +185,91 @@ export function AdminProfitLossPanel({
     });
     return rows;
   }, [data?.employees, sortBy, sortDir]);
+
+  const summaryTotals = useMemo(() => {
+    const tot = sortedRows.reduce(
+      (acc, r) => {
+        acc.workingHours += Number(r.approvedHours || 0);
+        acc.workingDays += Number(r.workingDays || 0);
+        acc.totalClientBill += Number(r.totalRevenue || 0);
+        acc.annualSalary += Number(r.annualPayableSalary || 0);
+        acc.monthlySalary += Number(r.monthlyPayableSalary || 0);
+        acc.actualSalary += Number(r.totalSalaryExpense || 0);
+        acc.salaryPaid += Number(r.salaryPaid || 0);
+        acc.pendingSalary += Number(r.pendingSalary || 0);
+        acc.grossProfit += Number(r.grossProfitOrLoss || 0);
+        return acc;
+      },
+      {
+        workingHours: 0,
+        workingDays: 0,
+        totalClientBill: 0,
+        annualSalary: 0,
+        monthlySalary: 0,
+        actualSalary: 0,
+        salaryPaid: 0,
+        pendingSalary: 0,
+        grossProfit: 0,
+      }
+    );
+    const marginPercent =
+      tot.totalClientBill > 0
+        ? Number(((tot.grossProfit / tot.totalClientBill) * 100).toFixed(2))
+        : null;
+    return { ...tot, marginPercent };
+  }, [sortedRows]);
+
+  const exportRows = useMemo(() => {
+    const mapped = sortedRows.map((row, idx) => ({
+      'Sr. No.': idx + 1,
+      'Employee Status': row.accountStatus || '—',
+      'Employee ID': row.employeeCode,
+      'Resource Name': row.fullName,
+      'Joining Date': row.dateOfJoining || 'Not Set',
+      'Client Billing Rate (INR/hr)': row.billingRate !== null ? row.billingRate : 'Not Configured',
+      'Working Hours': row.approvedHours,
+      'Working Days': row.workingDays ?? 0,
+      'Total Client Bill (INR)': row.totalRevenue,
+      'Annual Payable Salary (INR)': row.annualPayableSalary !== null ? row.annualPayableSalary : 'Hourly',
+      'Monthly Payable Salary (INR)': row.monthlyPayableSalary !== null ? row.monthlyPayableSalary : 'Hourly',
+      'Actual Salary Payable (INR)': row.totalSalaryExpense,
+      'Salary Paid (INR)': row.salaryPaid,
+      'Pending Salary (INR)': row.pendingSalary,
+      'Gross Profit / Loss (INR)': row.grossProfitOrLoss,
+      'Profit Percentage (%)': row.profitMarginPercent !== null ? `${row.profitMarginPercent}%` : '—',
+    }));
+    if (mapped.length > 0) {
+      mapped.push({
+        'Sr. No.': 'TOTAL' as unknown as number,
+        'Employee Status': '',
+        'Employee ID': '',
+        'Resource Name': `Total (${sortedRows.length} Employees)`,
+        'Joining Date': '',
+        'Client Billing Rate (INR/hr)': '',
+        'Working Hours': Number(summaryTotals.workingHours.toFixed(2)),
+        'Working Days': summaryTotals.workingDays,
+        'Total Client Bill (INR)': Number(summaryTotals.totalClientBill.toFixed(2)),
+        'Annual Payable Salary (INR)': Number(summaryTotals.annualSalary.toFixed(2)),
+        'Monthly Payable Salary (INR)': Number(summaryTotals.monthlySalary.toFixed(2)),
+        'Actual Salary Payable (INR)': Number(summaryTotals.actualSalary.toFixed(2)),
+        'Salary Paid (INR)': Number(summaryTotals.salaryPaid.toFixed(2)),
+        'Pending Salary (INR)': Number(summaryTotals.pendingSalary.toFixed(2)),
+        'Gross Profit / Loss (INR)': Number(summaryTotals.grossProfit.toFixed(2)),
+        'Profit Percentage (%)':
+          summaryTotals.marginPercent !== null ? `${summaryTotals.marginPercent}%` : '—',
+      });
+    }
+    return mapped;
+  }, [sortedRows, summaryTotals]);
+
+  const toggleSort = (col: typeof sortBy) => {
+    if (sortBy === col) {
+      setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
+    } else {
+      setSortBy(col);
+      setSortDir('desc');
+    }
+  };
 
   const totalPages = Math.max(1, Math.ceil(sortedRows.length / pageSize));
   const pagedRows = sortedRows.slice((page - 1) * pageSize, page * pageSize);
@@ -277,8 +379,8 @@ export function AdminProfitLossPanel({
                   disabled={!data}
                   onClick={() =>
                     exportRowsToCsv(
-                      `lcaptech-pnl-${data?.period?.from || 'report'}.csv`,
-                      sortedRows
+                      `lcaptech-employee-financial-summary-${data?.period?.from || 'report'}.csv`,
+                      exportRows
                     )
                   }
                   className="inline-flex items-center gap-1 rounded-xl border border-[#E2E8F0] bg-white px-3 py-1.5 text-xs font-semibold text-[#0F172A]"
@@ -290,9 +392,9 @@ export function AdminProfitLossPanel({
                   disabled={!data}
                   onClick={() =>
                     exportRowsToExcel(
-                      `lcaptech-pnl-${data?.period?.from || 'report'}.xlsx`,
-                      'Profit & Loss',
-                      sortedRows
+                      `lcaptech-employee-financial-summary-${data?.period?.from || 'report'}.xlsx`,
+                      'Financial Summary',
+                      exportRows
                     )
                   }
                   className="inline-flex items-center gap-1 rounded-xl border border-[#E2E8F0] bg-white px-3 py-1.5 text-xs font-semibold text-[#0F172A]"
@@ -392,6 +494,18 @@ export function AdminProfitLossPanel({
                   {m.fullName}
                 </option>
               ))}
+            </select>
+
+            <select
+              value={accountStatusFilter}
+              onChange={(e) => setAccountStatusFilter(e.target.value)}
+              className="rounded-xl border border-[#E2E8F0] bg-white px-3 py-2"
+            >
+              <option value="all">All Employee Status</option>
+              <option value="ACTIVE">Active</option>
+              <option value="INACTIVE">Inactive</option>
+              <option value="PENDING_APPROVAL">Pending Approval</option>
+              <option value="PENDING_VERIFICATION">Pending Verification</option>
             </select>
 
             <select
@@ -524,131 +638,242 @@ export function AdminProfitLossPanel({
             </div>
           )}
 
-          {/* Employee-Wise P&L Table */}
+          {/* Consolidated Employee Financial Summary Table */}
           <div className="rounded-2xl border border-[#E2E8F0] bg-white shadow-xs overflow-hidden">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E2E8F0] bg-[#F8FAFC] px-4 py-3">
+              <div>
+                <h3 className="text-sm font-bold text-[#0F172A]">
+                  Consolidated Employee Financial Summary
+                </h3>
+                <p className="text-[11px] text-[#64748B]">
+                  {sortedRows.length} resources · Click any column header to sort or view individual Billing &amp; Salary Overview
+                </p>
+              </div>
+            </div>
             {loading ? (
               <div className="p-8 flex justify-center text-xs text-[#64748B]">
                 <Loader2 className="w-4 h-4 animate-spin text-[#1D4ED8]" />
               </div>
             ) : (
               <div className="overflow-x-auto">
-                <table className="w-full text-left text-xs">
+                <table className="w-full text-left text-[11.5px]">
                   <thead className="bg-[#F8FAFC] text-[#64748B] border-b border-[#E2E8F0]">
                     <tr>
-                      <th className="py-3 px-3 font-semibold">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setSortBy('fullName');
-                            setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
-                          }}
-                          className="hover:text-[#0F172A]"
-                        >
-                          Employee
+                      <th className="py-3 px-2.5 font-semibold whitespace-nowrap">Sr. No.</th>
+                      <th className="py-3 px-2.5 font-semibold whitespace-nowrap">Employee Status</th>
+                      <th className="py-3 px-2.5 font-semibold whitespace-nowrap">
+                        <button type="button" onClick={() => toggleSort('employeeCode')} className="hover:text-[#0F172A]">
+                          Employee ID
                         </button>
                       </th>
-                      <th className="py-3 px-3 font-semibold">Manager</th>
-                      <th className="py-3 px-3 font-semibold">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setSortBy('approvedHours');
-                            setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
-                          }}
-                        >
-                          Appr / Bill Hrs
+                      <th className="py-3 px-2.5 font-semibold whitespace-nowrap">
+                        <button type="button" onClick={() => toggleSort('fullName')} className="hover:text-[#0F172A]">
+                          Resource Name
                         </button>
                       </th>
-                      <th className="py-3 px-3 font-semibold">Sal / Bill Rate</th>
-                      <th className="py-3 px-3 font-semibold">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setSortBy('totalRevenue');
-                            setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
-                          }}
-                        >
-                          Revenue
+                      <th className="py-3 px-2.5 font-semibold whitespace-nowrap">
+                        <button type="button" onClick={() => toggleSort('dateOfJoining')} className="hover:text-[#0F172A]">
+                          Joining Date
                         </button>
                       </th>
-                      <th className="py-3 px-3 font-semibold">Salary Exp</th>
-                      <th className="py-3 px-3 font-semibold">Paid / Pend</th>
-                      <th className="py-3 px-3 font-semibold">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setSortBy('grossProfitOrLoss');
-                            setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
-                          }}
-                        >
-                          Gross P&amp;L
+                      <th className="py-3 px-2.5 font-semibold whitespace-nowrap">
+                        <button type="button" onClick={() => toggleSort('billingRate')} className="hover:text-[#0F172A]">
+                          Client Billing Rate
                         </button>
                       </th>
-                      <th className="py-3 px-3 font-semibold">Margin</th>
-                      <th className="py-3 px-3 font-semibold text-right">Details</th>
+                      <th className="py-3 px-2.5 font-semibold whitespace-nowrap">
+                        <button type="button" onClick={() => toggleSort('approvedHours')} className="hover:text-[#0F172A]">
+                          Working Hours
+                        </button>
+                      </th>
+                      <th className="py-3 px-2.5 font-semibold whitespace-nowrap">
+                        <button type="button" onClick={() => toggleSort('workingDays')} className="hover:text-[#0F172A]">
+                          Working Days
+                        </button>
+                      </th>
+                      <th className="py-3 px-2.5 font-semibold whitespace-nowrap">
+                        <button type="button" onClick={() => toggleSort('totalRevenue')} className="hover:text-[#0F172A]">
+                          Total Client Bill
+                        </button>
+                      </th>
+                      <th className="py-3 px-2.5 font-semibold whitespace-nowrap">
+                        <button type="button" onClick={() => toggleSort('annualPayableSalary')} className="hover:text-[#0F172A]">
+                          Annual Payable Salary
+                        </button>
+                      </th>
+                      <th className="py-3 px-2.5 font-semibold whitespace-nowrap">
+                        <button type="button" onClick={() => toggleSort('monthlyPayableSalary')} className="hover:text-[#0F172A]">
+                          Monthly Payable Salary
+                        </button>
+                      </th>
+                      <th className="py-3 px-2.5 font-semibold whitespace-nowrap">
+                        <button type="button" onClick={() => toggleSort('totalSalaryExpense')} className="hover:text-[#0F172A]">
+                          Actual Salary Payable
+                        </button>
+                      </th>
+                      <th className="py-3 px-2.5 font-semibold whitespace-nowrap">
+                        <button type="button" onClick={() => toggleSort('salaryPaid')} className="hover:text-[#0F172A]">
+                          Salary Paid
+                        </button>
+                      </th>
+                      <th className="py-3 px-2.5 font-semibold whitespace-nowrap">
+                        <button type="button" onClick={() => toggleSort('pendingSalary')} className="hover:text-[#0F172A]">
+                          Pending Salary
+                        </button>
+                      </th>
+                      <th className="py-3 px-2.5 font-semibold whitespace-nowrap">
+                        <button type="button" onClick={() => toggleSort('grossProfitOrLoss')} className="hover:text-[#0F172A]">
+                          Gross Profit / Loss
+                        </button>
+                      </th>
+                      <th className="py-3 px-2.5 font-semibold whitespace-nowrap">
+                        <button type="button" onClick={() => toggleSort('profitMarginPercent')} className="hover:text-[#0F172A]">
+                          Profit Percentage
+                        </button>
+                      </th>
+                      <th className="py-3 px-2.5 font-semibold text-right whitespace-nowrap">Details</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[#F1F5F9]">
-                    {pagedRows.map((row) => (
+                    {pagedRows.map((row, idx) => (
                       <tr key={row.employeeId} className="hover:bg-[#F8FAFC]">
-                        <td className="py-2.5 px-3">
-                          <p className="font-bold text-[#0F172A]">{row.fullName}</p>
-                          <p className="text-[11px] text-[#64748B]">{row.employeeCode}</p>
+                        <td className="py-2.5 px-2.5 tabular-nums text-[#64748B]">
+                          {(page - 1) * pageSize + idx + 1}
                         </td>
-                        <td className="py-2.5 px-3 text-[#475569]">{row.managerName}</td>
-                        <td className="py-2.5 px-3 tabular-nums">
-                          {row.approvedHours}h / {row.billableHours}h
+                        <td className="py-2.5 px-2.5 whitespace-nowrap">
+                          <span
+                            className={`inline-flex rounded-full border px-2 py-0.5 text-[10px] font-semibold ${
+                              row.accountStatus === 'ACTIVE'
+                                ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                                : row.accountStatus === 'INACTIVE'
+                                  ? 'border-red-200 bg-red-50 text-red-700'
+                                  : 'border-slate-200 bg-slate-50 text-slate-600'
+                            }`}
+                          >
+                            {(row.accountStatus || 'UNKNOWN').replace(/_/g, ' ')}
+                          </span>
                         </td>
-                        <td className="py-2.5 px-3 tabular-nums text-[11px]">
-                          <div>Sal: {row.salaryRate !== null ? `${formatInr(row.salaryRate)}/h` : '—'}</div>
-                          <div className="text-[#1D4ED8]">
-                            Bill:{' '}
-                            {row.billingRate !== null
-                              ? `${formatInr(row.billingRate)}/h`
-                              : 'Rate Not Configured'}
-                          </div>
+                        <td className="py-2.5 px-2.5 font-mono text-[11px] text-[#475569] whitespace-nowrap">
+                          {row.employeeCode}
                         </td>
-                        <td className="py-2.5 px-3 tabular-nums font-semibold text-[#1D4ED8]">
+                        <td className="py-2.5 px-2.5 font-bold text-[#0F172A] whitespace-nowrap">
+                          {row.fullName}
+                        </td>
+                        <td className="py-2.5 px-2.5 text-[#475569] whitespace-nowrap">
+                          {row.dateOfJoining || '—'}
+                        </td>
+                        <td className="py-2.5 px-2.5 tabular-nums whitespace-nowrap text-[#1D4ED8]">
+                          {row.billingRate !== null ? `${formatInr(row.billingRate)}/hr` : 'Not Set'}
+                        </td>
+                        <td className="py-2.5 px-2.5 tabular-nums whitespace-nowrap">
+                          {row.approvedHours}h
+                        </td>
+                        <td className="py-2.5 px-2.5 tabular-nums whitespace-nowrap">
+                          {row.workingDays ?? 0}d
+                        </td>
+                        <td className="py-2.5 px-2.5 tabular-nums font-semibold text-[#1D4ED8] whitespace-nowrap">
                           {formatInr(row.totalRevenue)}
                         </td>
-                        <td className="py-2.5 px-3 tabular-nums text-[#0F172A]">
+                        <td className="py-2.5 px-2.5 tabular-nums whitespace-nowrap text-[#0F172A]">
+                          {row.annualPayableSalary !== null
+                            ? formatInr(row.annualPayableSalary)
+                            : 'Hourly'}
+                        </td>
+                        <td className="py-2.5 px-2.5 tabular-nums whitespace-nowrap text-[#0F172A]">
+                          {row.monthlyPayableSalary !== null
+                            ? formatInr(row.monthlyPayableSalary)
+                            : 'Hourly'}
+                        </td>
+                        <td className="py-2.5 px-2.5 tabular-nums font-semibold text-[#0F172A] whitespace-nowrap">
                           {formatInr(row.totalSalaryExpense)}
                         </td>
-                        <td className="py-2.5 px-3 tabular-nums text-[11px]">
-                          <span className="text-emerald-700">{formatInr(row.salaryPaid)}</span> /{' '}
-                          <span className="text-amber-700">{formatInr(row.pendingSalary)}</span>
+                        <td className="py-2.5 px-2.5 tabular-nums text-emerald-700 whitespace-nowrap">
+                          {formatInr(row.salaryPaid)}
+                        </td>
+                        <td className="py-2.5 px-2.5 tabular-nums text-amber-700 whitespace-nowrap">
+                          {formatInr(row.pendingSalary)}
                         </td>
                         <td
-                          className={`py-2.5 px-3 tabular-nums font-bold ${
+                          className={`py-2.5 px-2.5 tabular-nums font-bold whitespace-nowrap ${
                             row.grossProfitOrLoss >= 0 ? 'text-emerald-700' : 'text-red-600'
                           }`}
                         >
                           {formatInr(row.grossProfitOrLoss)}
                         </td>
-                        <td className="py-2.5 px-3 tabular-nums">
-                          {row.profitMarginPercent !== null
-                            ? `${row.profitMarginPercent}%`
-                            : 'Rate Not Configured'}
+                        <td
+                          className={`py-2.5 px-2.5 tabular-nums font-semibold whitespace-nowrap ${
+                            row.grossProfitOrLoss >= 0 ? 'text-emerald-700' : 'text-red-600'
+                          }`}
+                        >
+                          {row.profitMarginPercent !== null ? `${row.profitMarginPercent}%` : '—'}
                         </td>
-                        <td className="py-2.5 px-3 text-right">
+                        <td className="py-2.5 px-2.5 text-right whitespace-nowrap">
                           <button
                             type="button"
                             onClick={() => onViewEmployeeFinance(row.employeeId)}
                             className="rounded-lg border border-[#BFDBFE] bg-[#EFF6FF] hover:bg-[#DBEAFE] px-2.5 py-1 font-semibold text-[#1D4ED8]"
                           >
-                            View Details
+                            View
                           </button>
                         </td>
                       </tr>
                     ))}
                     {pagedRows.length === 0 && (
                       <tr>
-                        <td colSpan={10} className="py-8 text-center text-[#64748B]">
+                        <td colSpan={17} className="py-8 text-center text-[#64748B]">
                           No employee financial records match these filters.
                         </td>
                       </tr>
                     )}
                   </tbody>
+                  {sortedRows.length > 0 && (
+                    <tfoot className="border-t-2 border-[#CBD5E1] bg-[#F8FAFC] font-bold text-[#0F172A]">
+                      <tr>
+                        <td className="py-3 px-2.5" colSpan={6}>
+                          Totals ({sortedRows.length} Resources)
+                        </td>
+                        <td className="py-3 px-2.5 tabular-nums whitespace-nowrap">
+                          {summaryTotals.workingHours.toFixed(2)}h
+                        </td>
+                        <td className="py-3 px-2.5 tabular-nums whitespace-nowrap">
+                          {summaryTotals.workingDays}d
+                        </td>
+                        <td className="py-3 px-2.5 tabular-nums text-[#1D4ED8] whitespace-nowrap">
+                          {formatInr(summaryTotals.totalClientBill)}
+                        </td>
+                        <td className="py-3 px-2.5 tabular-nums whitespace-nowrap">
+                          {formatInr(summaryTotals.annualSalary)}
+                        </td>
+                        <td className="py-3 px-2.5 tabular-nums whitespace-nowrap">
+                          {formatInr(summaryTotals.monthlySalary)}
+                        </td>
+                        <td className="py-3 px-2.5 tabular-nums whitespace-nowrap">
+                          {formatInr(summaryTotals.actualSalary)}
+                        </td>
+                        <td className="py-3 px-2.5 tabular-nums text-emerald-700 whitespace-nowrap">
+                          {formatInr(summaryTotals.salaryPaid)}
+                        </td>
+                        <td className="py-3 px-2.5 tabular-nums text-amber-700 whitespace-nowrap">
+                          {formatInr(summaryTotals.pendingSalary)}
+                        </td>
+                        <td
+                          className={`py-3 px-2.5 tabular-nums whitespace-nowrap ${
+                            summaryTotals.grossProfit >= 0 ? 'text-emerald-700' : 'text-red-600'
+                          }`}
+                        >
+                          {formatInr(summaryTotals.grossProfit)}
+                        </td>
+                        <td
+                          className={`py-3 px-2.5 tabular-nums whitespace-nowrap ${
+                            summaryTotals.grossProfit >= 0 ? 'text-emerald-700' : 'text-red-600'
+                          }`}
+                        >
+                          {summaryTotals.marginPercent !== null ? `${summaryTotals.marginPercent}%` : '—'}
+                        </td>
+                        <td className="py-3 px-2.5" />
+                      </tr>
+                    </tfoot>
+                  )}
                 </table>
               </div>
             )}

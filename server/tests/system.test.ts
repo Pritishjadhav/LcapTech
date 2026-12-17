@@ -1,4 +1,6 @@
 import fs from 'fs';
+import bcrypt from 'bcryptjs';
+import { AccountStatus, Prisma, Role, WorkLogApprovalStatus } from '@prisma/client';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import request from 'supertest';
 import { createApp } from '../src/index.js';
@@ -2506,5 +2508,150 @@ describe('LCAPTECH Employee Management & Payroll System (E2E API + DB)', () => {
 
     const preservedWorkLogs = await prisma.workLog.count({ where: { employeeId: empProfileId } });
     expect(preservedWorkLogs).toBeGreaterThan(0);
+  });
+
+  it('computes Fixed Annual & Hourly Billing & Salary Overview with distinct working days, proration, unpaid leave, and RBAC', async () => {
+    const admLogin = await request(app).post('/api/auth/login').send({
+      email: env.adminEmail,
+      password: process.env.ADMIN_SEED_PASSWORD,
+      expectedRole: 'ADMIN',
+    });
+    expect(admLogin.status).toBe(200);
+    const aCookie = extractSessionCookie(admLogin);
+    const fixedEmail = `fixed.sal.${Date.now()}@lcaptech.in`;
+    const fixedPass = 'FixedEmp@2026';
+    const fixedUser = await prisma.user.create({
+      data: {
+        email: fixedEmail,
+        passwordHash: await bcrypt.hash(fixedPass, 10),
+        role: Role.EMPLOYEE,
+        accountStatus: AccountStatus.ACTIVE,
+        emailVerifiedAt: new Date(),
+        mustChangePassword: false,
+      },
+    });
+    const fixedEmp = await prisma.employeeProfile.create({
+      data: {
+        userId: fixedUser.id,
+        employeeCode: `LCAP-FIX-${Date.now().toString().slice(-4)}`,
+        fullName: 'Fixed Salary Engineer',
+        dateOfJoining: new Date('2026-01-01T00:00:00.000Z'),
+      },
+    });
+
+    // 1. Configure Fixed Annual Salary ₹12,00,000 + Client Billing Rate ₹1,000/hr
+    const rateRes = await request(app)
+      .post(`/api/admin/finance/rates/${fixedEmp.id}`)
+      .set('Cookie', aCookie)
+      .send({
+        salaryType: 'FIXED_ANNUAL',
+        annualSalary: 1200000,
+        billingHourlyRate: 1000,
+        effectiveFrom: '2026-01-01',
+      });
+    expect(rateRes.status).toBe(201);
+    expect(rateRes.body.salaryRate.salaryType).toBe('FIXED_ANNUAL');
+    expect(rateRes.body.salaryRate.annualSalary).toBe(1200000);
+    expect(rateRes.body.salaryRate.monthlySalary).toBe(100000);
+
+    // 2. Add 2 approved work logs in 2026-11 (total 10 hours across 2 distinct dates: 4h + 6h)
+    await prisma.workLog.createMany({
+      data: [
+        {
+          employeeId: fixedEmp.id,
+          workDate: new Date('2026-11-05T00:00:00.000Z'),
+          hoursWorked: new Prisma.Decimal('4.00'),
+          projectName: 'Billing Test',
+          workDescription: 'Day 1 fixed salary work',
+          approvalStatus: WorkLogApprovalStatus.ADMIN_APPROVED,
+          isBillable: true,
+        },
+        {
+          employeeId: fixedEmp.id,
+          workDate: new Date('2026-11-06T00:00:00.000Z'),
+          hoursWorked: new Prisma.Decimal('6.00'),
+          projectName: 'Billing Test',
+          workDescription: 'Day 2 fixed salary work',
+          approvalStatus: WorkLogApprovalStatus.ADMIN_APPROVED,
+          isBillable: true,
+        },
+      ],
+    });
+
+    // 3. Verify November 2026 detail: 10h, 2 distinct working days (NOT 10/8), Client Bill = ₹10,000,
+    //    Monthly Fixed Salary = ₹1,00,000 (not deducted for working 10h), Gross Loss = -₹90,000, Margin = -900%
+    const novDetail = await request(app)
+      .get(`/api/admin/finance/employee/${fixedEmp.id}?month=2026-11`)
+      .set('Cookie', aCookie);
+    expect(novDetail.status).toBe(200);
+    expect(novDetail.body.salaryType).toBe('FIXED_ANNUAL');
+    expect(novDetail.body.annualPayableSalary).toBe(1200000);
+    expect(novDetail.body.monthlyPayableSalary).toBe(100000);
+    expect(novDetail.body.summary.totalApprovedHours).toBe(10);
+    expect(novDetail.body.summary.totalWorkingDays).toBe(2);
+    expect(novDetail.body.summary.totalRevenue).toBe(10000);
+    expect(novDetail.body.summary.totalSalaryExpense).toBe(100000);
+    expect(novDetail.body.summary.grossProfitOrLoss).toBe(-90000);
+    expect(novDetail.body.summary.profitMarginPercent).toBe(-900);
+
+    // 4. Add 3 days of approved UNPAID leave in 2026-11 -> deduction = (100000 * 3 / 30) = ₹10,000 -> payable = ₹90,000
+    await prisma.leaveRequest.create({
+      data: {
+        employeeId: fixedEmp.id,
+        leaveType: 'UNPAID',
+        fromDate: new Date('2026-11-10T00:00:00.000Z'),
+        toDate: new Date('2026-11-12T00:00:00.000Z'),
+        totalDays: new Prisma.Decimal('3.00'),
+        reason: 'Personal unpaid leave',
+        status: 'APPROVED',
+      },
+    });
+    const novWithLeave = await request(app)
+      .get(`/api/admin/finance/employee/${fixedEmp.id}?month=2026-11`)
+      .set('Cookie', aCookie);
+    expect(novWithLeave.status).toBe(200);
+    expect(novWithLeave.body.summary.unpaidLeaveDays).toBe(3);
+    expect(novWithLeave.body.summary.totalSalaryExpense).toBe(90000);
+
+    // 5. Verify zero revenue (2026-10 has 0 work logs) handles margin cleanly as null (no NaN/Infinity)
+    const octDetail = await request(app)
+      .get(`/api/admin/finance/employee/${fixedEmp.id}?month=2026-10`)
+      .set('Cookie', aCookie);
+    expect(octDetail.status).toBe(200);
+    expect(octDetail.body.summary.totalRevenue).toBe(0);
+    expect(octDetail.body.summary.profitMarginPercent).toBeNull();
+
+    // 6. Verify consolidated overview includes the new fields
+    const ovRes = await request(app)
+      .get('/api/admin/finance/overview?month=2026-11')
+      .set('Cookie', aCookie);
+    expect(ovRes.status).toBe(200);
+    const row = ovRes.body.employees.find((e: { employeeId: string }) => e.employeeId === fixedEmp.id);
+    expect(row).toBeDefined();
+    expect(row.accountStatus).toBe('ACTIVE');
+    expect(row.workingDays).toBe(2);
+    expect(row.annualPayableSalary).toBe(1200000);
+    expect(row.monthlyPayableSalary).toBe(100000);
+    expect(row.totalSalaryExpense).toBe(90000);
+
+    // 7. RBAC: Employee cannot access /api/admin/finance/* and /api/employee/overview never leaks billing/profit
+    const fixedLogin = await request(app).post('/api/auth/login').send({
+      email: fixedEmail,
+      password: fixedPass,
+      expectedRole: 'EMPLOYEE',
+    });
+    expect(fixedLogin.status).toBe(200);
+    const fixedCookie = extractSessionCookie(fixedLogin);
+    const forbiddenFin = await request(app)
+      .get(`/api/admin/finance/employee/${fixedEmp.id}`)
+      .set('Cookie', fixedCookie);
+    expect(forbiddenFin.status).toBe(403);
+
+    const empOv = await request(app).get('/api/employee/overview').set('Cookie', fixedCookie);
+    expect(empOv.status).toBe(200);
+    const bodyStr = JSON.stringify(empOv.body);
+    expect(bodyStr).not.toContain('billingRate');
+    expect(bodyStr).not.toContain('grossProfit');
+    expect(bodyStr).not.toContain('profitMargin');
   });
 });
