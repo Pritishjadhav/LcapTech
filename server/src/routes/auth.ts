@@ -81,6 +81,11 @@ router.post('/employee/signup', authRateLimiter, async (req, res, next) => {
     }
 
     const { fullName, email, password } = parsed.data;
+    const minPwLen = await getNumericSetting('SECURITY_PASSWORD_MIN_LENGTH', 8);
+    if (password.length < minPwLen) {
+      res.status(400).json({ error: `Password must be at least ${minPwLen} characters long.` });
+      return;
+    }
 
     if (env.adminEmail && email === env.adminEmail) {
       res.status(403).json({ error: 'This email address is reserved.' });
@@ -181,6 +186,7 @@ router.post('/verify-email', authRateLimiter, async (req, res, next) => {
       return;
     }
 
+    const requireAdminApproval = (await getSettingValue('REQUIRE_ADMIN_EMPLOYEE_ACTIVATION')) !== 'false';
     const verifySession = await prisma.$transaction(async (tx) => {
       await tx.emailVerificationToken.update({
         where: { id: tokenRecord.id },
@@ -189,7 +195,9 @@ router.post('/verify-email', authRateLimiter, async (req, res, next) => {
 
       const nextStatus =
         tokenRecord.user.accountStatus === AccountStatus.PENDING_VERIFICATION
-          ? AccountStatus.PENDING_ADMIN_ACTIVATION
+          ? requireAdminApproval
+            ? AccountStatus.PENDING_ADMIN_ACTIVATION
+            : AccountStatus.ACTIVE
           : tokenRecord.user.accountStatus;
 
       await tx.user.update({
@@ -613,6 +621,23 @@ router.post('/login', authRateLimiter, async (req, res, next) => {
         tx,
       });
 
+      if (isNewDevice && user.role === Role.ADMIN) {
+        const [inApp, emailAlert] = await Promise.all([
+          getSettingValue('SEC_ALERT_NEW_DEVICE_INAPP'),
+          getSettingValue('SEC_ALERT_NEW_DEVICE_EMAIL'),
+        ]);
+        if (inApp !== 'false') {
+          await createNotification({
+            userId: user.id,
+            notificationType: 'NEW_DEVICE_LOGIN',
+            title: 'New Device / IP Login Detected',
+            message: `Admin sign-in detected from ${uaSummary.deviceName} (${uaSummary.browser}) at IP ${req.ip || 'unknown'}.`,
+            ...(emailAlert !== 'false' ? { emailTo: user.email } : {}),
+            tx,
+          });
+        }
+      }
+
       return { session: updated, jwtToken };
     });
 
@@ -937,6 +962,11 @@ router.post('/change-password', requireAuth, async (req, res, next) => {
 
     const auth = req.auth!;
     const { currentPassword, newPassword } = parsed.data;
+    const minPwLen = await getNumericSetting('SECURITY_PASSWORD_MIN_LENGTH', 8);
+    if (newPassword.length < minPwLen) {
+      res.status(400).json({ error: `New password must be at least ${minPwLen} characters long.` });
+      return;
+    }
     const user = await prisma.user.findUnique({ where: { id: auth.userId } });
 
     if (!user) {
@@ -964,6 +994,11 @@ router.post('/change-password', requireAuth, async (req, res, next) => {
 
     const passwordHash = await bcrypt.hash(newPassword, 12);
 
+    const [pwAlertInApp, pwAlertEmail] = await Promise.all([
+      getSettingValue('SEC_ALERT_PASSWORD_CHANGED_INAPP'),
+      getSettingValue('SEC_ALERT_PASSWORD_CHANGED_EMAIL'),
+    ]);
+
     await prisma.$transaction(async (tx) => {
       await tx.user.update({
         where: { id: user.id },
@@ -980,14 +1015,16 @@ router.post('/change-password', requireAuth, async (req, res, next) => {
         data: { revokedAt: new Date() },
       });
 
-      await createNotification({
-        userId: user.id,
-        notificationType: 'PASSWORD_CHANGED',
-        title: 'Password Changed Successfully',
-        message: 'Your LCAPTECH portal password was changed and other active sessions were signed out.',
-        emailTo: user.email,
-        tx,
-      });
+      if (pwAlertInApp !== 'false') {
+        await createNotification({
+          userId: user.id,
+          notificationType: 'PASSWORD_CHANGED',
+          title: 'Password Changed Successfully',
+          message: 'Your LCAPTECH portal password was changed and other active sessions were signed out.',
+          ...(pwAlertEmail !== 'false' ? { emailTo: user.email } : {}),
+          tx,
+        });
+      }
 
       await recordAuditLog({
         performedBy: user.id,
@@ -1190,6 +1227,19 @@ router.post('/admin/2fa/enable', requireAuth, requireRole(Role.ADMIN), async (re
       entityId: auth.userId,
       ipAddress: req.ip,
     });
+    const [tfaInApp, tfaEmail] = await Promise.all([
+      getSettingValue('SEC_ALERT_2FA_CHANGE_INAPP'),
+      getSettingValue('SEC_ALERT_2FA_CHANGE_EMAIL'),
+    ]);
+    if (tfaInApp !== 'false') {
+      await createNotification({
+        userId: auth.userId,
+        notificationType: 'TWO_FACTOR_ENABLED',
+        title: 'Two-Factor Authentication Enabled',
+        message: 'TOTP two-factor authentication has been activated on your Administrator account.',
+        ...(tfaEmail !== 'false' ? { emailTo: auth.email } : {}),
+      });
+    }
     res.json({
       message: 'Two-factor authentication enabled successfully.',
       recoveryCodes,
@@ -1276,6 +1326,19 @@ router.post('/admin/2fa/disable', requireAuth, requireRole(Role.ADMIN), async (r
       entityId: auth.userId,
       ipAddress: req.ip,
     });
+    const [tfaInApp, tfaEmail] = await Promise.all([
+      getSettingValue('SEC_ALERT_2FA_CHANGE_INAPP'),
+      getSettingValue('SEC_ALERT_2FA_CHANGE_EMAIL'),
+    ]);
+    if (tfaInApp !== 'false') {
+      await createNotification({
+        userId: auth.userId,
+        notificationType: 'TWO_FACTOR_DISABLED',
+        title: 'Two-Factor Authentication Disabled',
+        message: 'TOTP two-factor authentication was disabled on your Administrator account.',
+        ...(tfaEmail !== 'false' ? { emailTo: auth.email } : {}),
+      });
+    }
     res.json({ message: 'Two-factor authentication disabled.' });
   } catch (err) {
     next(err);

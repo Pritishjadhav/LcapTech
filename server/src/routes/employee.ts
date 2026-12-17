@@ -23,7 +23,7 @@ import {
   requireRole,
 } from '../middleware/auth.js';
 import { recordAuditLog } from '../services/audit.js';
-import { getSettingValue } from '../services/settingsService.js';
+import { getNumericSetting, getSettingValue } from '../services/settingsService.js';
 import { createNotification } from '../services/notifications.js';
 import {
   generateSalaryReceiptPDF,
@@ -778,9 +778,18 @@ router.post('/documents/upload', docMemoryUpload.single('file'), async (req, res
       res.status(400).json({ error: 'Please select a file to upload.' });
       return;
     }
-    if (docType === 'photo' && req.file.mimetype === 'application/pdf') {
-      res.status(400).json({ error: 'Profile photograph must be an image (PNG, JPEG, or WebP).' });
-      return;
+    if (docType === 'photo') {
+      const allowPhoto = await getSettingValue('ALLOW_EMPLOYEE_PHOTO_UPLOAD');
+      if (allowPhoto === 'false') {
+        res.status(403).json({
+          error: 'Profile photo uploads are currently disabled by the administrator.',
+        });
+        return;
+      }
+      if (req.file.mimetype === 'application/pdf') {
+        res.status(400).json({ error: 'Profile photograph must be an image (PNG, JPEG, or WebP).' });
+        return;
+      }
     }
 
     const existing = await prisma.employeeProfile.findUnique({
@@ -932,6 +941,14 @@ router.post(
         startTime && endTime
           ? computeHoursFromTimes(startTime, endTime, breakMinutes ?? 0)
           : Number(parsed.data.hoursWorked);
+
+      const maxHoursPerDay = await getNumericSetting('WORK_MAX_HOURS_PER_DAY', 24);
+      if (computedHours > maxHoursPerDay) {
+        res.status(400).json({
+          error: `Working hours cannot exceed the configured maximum of ${maxHoursPerDay} hours per day.`,
+        });
+        return;
+      }
 
       if (isFutureKolkataDate(workDate)) {
         res.status(400).json({
@@ -1109,6 +1126,23 @@ router.put(
         startTime && endTime
           ? computeHoursFromTimes(startTime, endTime, breakMinutes ?? 0)
           : Number(parsed.data.hoursWorked);
+
+      const [maxHoursPerDay, allowEditPrev] = await Promise.all([
+        getNumericSetting('WORK_MAX_HOURS_PER_DAY', 24),
+        getSettingValue('WORK_ALLOW_EDIT_PREVIOUS_LOGS'),
+      ]);
+      if (computedHours > maxHoursPerDay) {
+        res.status(400).json({
+          error: `Working hours cannot exceed the configured maximum of ${maxHoursPerDay} hours per day.`,
+        });
+        return;
+      }
+      if (allowEditPrev === 'false' && workDate < getTodayKolkataISO()) {
+        res.status(403).json({
+          error: 'Editing previous-date work logs is currently disabled by the administrator.',
+        });
+        return;
+      }
 
       if (isFutureKolkataDate(workDate)) {
         res.status(400).json({ error: 'Future-date work entries are not permitted.' });
