@@ -22,7 +22,12 @@ import { env } from '../config/env.js';
 import { prisma } from '../config/prisma.js';
 import { requireAuth, requirePasswordChanged, requireRole, requireSuperAdmin } from '../middleware/auth.js';
 import { recordAuditLog } from '../services/audit.js';
-import { sendMail } from '../services/mailer.js';
+import { sendMail, sendTransactionalEmail } from '../services/mailer.js';
+import {
+  getAdminSettingsPayload,
+  SENSITIVE_SECURITY_KEYS,
+  validateSettingPair,
+} from '../services/settingsService.js';
 import { createNotification } from '../services/notifications.js';
 import { generateSalaryReceiptPDF, ReceiptSnapshotData } from '../services/pdfReceipt.js';
 import { computeEmployeeFinancialDetail } from '../services/financeService.js';
@@ -5410,10 +5415,10 @@ router.get('/audit-logs', async (_req, res, next) => {
   }
 });
 
-router.get('/settings', async (_req, res, next) => {
+router.get('/settings', async (req, res, next) => {
   try {
-    const settings = await prisma.systemSetting.findMany({ orderBy: { key: 'asc' } });
-    res.json({ settings });
+    const payload = await getAdminSettingsPayload(req.auth?.sessionId);
+    res.json(payload);
   } catch (err) {
     next(err);
   }
@@ -5421,27 +5426,207 @@ router.get('/settings', async (_req, res, next) => {
 
 router.put('/settings', async (req, res, next) => {
   try {
-    const updates = Array.isArray(req.body?.settings) ? req.body.settings : [];
+    const rawUpdates = Array.isArray(req.body?.settings) ? req.body.settings : [];
+    const validated: Array<{ key: string; value: string }> = [];
+    for (const item of rawUpdates) {
+      if (item?.key && item?.value !== undefined) {
+        validated.push(validateSettingPair(String(item.key), item.value));
+      }
+    }
+
+    if (validated.length === 0) {
+      res.status(400).json({ error: 'No valid settings were provided.' });
+      return;
+    }
+
+    const existingRows = await prisma.systemSetting.findMany({
+      where: { key: { in: validated.map((v) => v.key) } },
+    });
+    const existingMap = new Map(existingRows.map((r) => [r.key, r.value]));
+
+    const changedPairs = validated.filter((v) => existingMap.get(v.key) !== v.value);
+    const touchesSensitiveSecurity = changedPairs.some((v) => SENSITIVE_SECURITY_KEYS.has(v.key));
+
+    if (touchesSensitiveSecurity) {
+      const confirmPassword =
+        typeof req.body?.confirmPassword === 'string' ? req.body.confirmPassword : '';
+      if (!confirmPassword) {
+        res.status(403).json({
+          error: 'Administrator password confirmation is required to modify security or session settings.',
+          requiresPasswordConfirmation: true,
+        });
+        return;
+      }
+      const adminUser = await prisma.user.findUnique({
+        where: { id: req.auth!.userId },
+        select: { passwordHash: true },
+      });
+      const validPw = adminUser ? await bcrypt.compare(confirmPassword, adminUser.passwordHash) : false;
+      if (!validPw) {
+        res.status(403).json({
+          error: 'Incorrect administrator password. Security settings were not modified.',
+          requiresPasswordConfirmation: true,
+        });
+        return;
+      }
+    }
+
+    const oldDiff: Record<string, string> = {};
+    const newDiff: Record<string, string> = {};
+    for (const item of changedPairs) {
+      oldDiff[item.key] = existingMap.get(item.key) ?? '(default)';
+      newDiff[item.key] = item.key === 'ORG_LOGO_URL' ? '[UPDATED_LOGO]' : item.value;
+    }
+
     await prisma.$transaction(async (tx) => {
-      for (const item of updates) {
-        if (item?.key && item?.value !== undefined) {
-          await tx.systemSetting.upsert({
-            where: { key: String(item.key) },
-            update: { value: String(item.value), updatedBy: req.auth!.userId },
-            create: { key: String(item.key), value: String(item.value), updatedBy: req.auth!.userId },
-          });
-        }
+      for (const item of validated) {
+        await tx.systemSetting.upsert({
+          where: { key: item.key },
+          update: { value: item.value, updatedBy: req.auth!.userId },
+          create: { key: item.key, value: item.value, updatedBy: req.auth!.userId },
+        });
       }
       await recordAuditLog({
         performedBy: req.auth!.userId,
         action: 'SYSTEM_SETTINGS_UPDATED',
         entityType: 'SYSTEM_SETTING',
         entityId: 'global',
+        previousValue: oldDiff,
+        newValue: newDiff,
         ipAddress: req.ip,
         tx,
       });
     });
-    res.json({ message: 'Settings updated.' });
+
+    const payload = await getAdminSettingsPayload(req.auth?.sessionId);
+    res.json({
+      message: `Organisation settings updated cleanly (${changedPairs.length || validated.length} setting${(changedPairs.length || validated.length) === 1 ? '' : 's'} saved).`,
+      ...payload,
+    });
+  } catch (err: any) {
+    if (err?.message && !err?.code) {
+      res.status(400).json({ error: err.message });
+      return;
+    }
+    next(err);
+  }
+});
+
+router.post('/settings/test-email', async (req, res, next) => {
+  try {
+    const adminUser = await prisma.user.findUnique({
+      where: { id: req.auth!.userId },
+      select: { email: true },
+    });
+    const rawRecipient =
+      typeof req.body?.recipient === 'string' && req.body.recipient.trim()
+        ? req.body.recipient.trim().toLowerCase()
+        : adminUser?.email || '';
+
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(rawRecipient)) {
+      res.status(400).json({ error: 'Please provide a valid recipient email address.' });
+      return;
+    }
+
+    const testedAt = new Date().toISOString();
+    try {
+      const delivery = await sendTransactionalEmail({
+        to: rawRecipient,
+        subject: 'LCAPTECH Organisation Settings — Email Configuration Test',
+        text: `This is an automated test email from the LCAPTECH Admin Control Centre verifying ${env.emailProvider.toUpperCase()} delivery at ${testedAt}.`,
+      });
+
+      const resultObj = {
+        status: 'SUCCESS',
+        mode: delivery.mode,
+        recipient: rawRecipient,
+        testedAt,
+        testedBy: adminUser?.email || req.auth!.userId,
+      };
+
+      await prisma.$transaction(async (tx) => {
+        await tx.systemSetting.upsert({
+          where: { key: 'LAST_TEST_EMAIL_RESULT' },
+          update: { value: JSON.stringify(resultObj), updatedBy: req.auth!.userId },
+          create: {
+            key: 'LAST_TEST_EMAIL_RESULT',
+            value: JSON.stringify(resultObj),
+            updatedBy: req.auth!.userId,
+          },
+        });
+        await recordAuditLog({
+          performedBy: req.auth!.userId,
+          action: 'TEST_EMAIL_SENT',
+          entityType: 'SYSTEM_SETTING',
+          entityId: 'email_test',
+          newValue: resultObj,
+          ipAddress: req.ip,
+          tx,
+        });
+      });
+
+      res.json({
+        message: `Test email sent successfully to ${rawRecipient}.`,
+        result: resultObj,
+      });
+    } catch (mailErr: any) {
+      const resultObj = {
+        status: 'FAILED',
+        recipient: rawRecipient,
+        testedAt,
+        testedBy: adminUser?.email || req.auth!.userId,
+        error: mailErr?.message || 'Email delivery failed.',
+      };
+      await prisma.systemSetting.upsert({
+        where: { key: 'LAST_TEST_EMAIL_RESULT' },
+        update: { value: JSON.stringify(resultObj), updatedBy: req.auth!.userId },
+        create: {
+          key: 'LAST_TEST_EMAIL_RESULT',
+          value: JSON.stringify(resultObj),
+          updatedBy: req.auth!.userId,
+        },
+      });
+      res.status(502).json({
+        error: resultObj.error,
+        result: resultObj,
+      });
+    }
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.delete('/settings/sessions/:sessionId', async (req, res, next) => {
+  try {
+    const sessionId = String(req.params.sessionId);
+    if (req.auth?.sessionId && sessionId === req.auth.sessionId) {
+      res.status(400).json({ error: 'Cannot revoke your own current active session from this list.' });
+      return;
+    }
+
+    const existing = await prisma.session.findUnique({ where: { id: sessionId } });
+    if (!existing || existing.revokedAt) {
+      res.status(404).json({ error: 'Active session not found.' });
+      return;
+    }
+
+    await prisma.$transaction(async (tx) => {
+      await tx.session.update({
+        where: { id: sessionId },
+        data: { revokedAt: new Date() },
+      });
+      await recordAuditLog({
+        performedBy: req.auth!.userId,
+        action: 'SESSION_REVOKED',
+        entityType: 'SESSION',
+        entityId: sessionId,
+        newValue: { targetUserId: existing.userId },
+        ipAddress: req.ip,
+        tx,
+      });
+    });
+
+    res.json({ message: 'Session revoked successfully.' });
   } catch (err) {
     next(err);
   }

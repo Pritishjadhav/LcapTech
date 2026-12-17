@@ -47,6 +47,7 @@ import { AdminLeaveManagementPanel } from '../components/AdminLeaveManagementPan
 import { AdminManagementPanel } from '../components/AdminManagementPanel';
 import { useRealtimeSync } from '../hooks/useRealtimeSync';
 import { AdminProfitLossPanel } from '../components/AdminProfitLossPanel';
+import { AdminSettingsControlCentre } from '../components/AdminSettingsControlCentre';
 import { AdminEmployeeFinanceTab } from '../components/AdminEmployeeFinanceTab';
 import { AdminSalarySlipsWorkspaceSection } from '../components/AdminSalarySlipPanel';
 import { AccountRemovalModal, AccountTarget } from '../components/AccountRemovalModal';
@@ -2546,42 +2547,7 @@ export function AdminDashboard() {
       )}
 
       {/* SETTINGS */}
-      {activeTab === 'settings' && (
-        <form
-          onSubmit={handleSaveSettings}
-          className="max-w-2xl rounded-2xl border border-[#E2E8F0] bg-white p-6 space-y-4"
-        >
-          <div className="flex items-center gap-2">
-            <Sliders className="w-4 h-4 text-[#1D4ED8]" />
-            <h2 className="font-heading text-lg font-bold text-[#0F172A]">
-              Organisation &amp; Portal Settings
-            </h2>
-          </div>
-          <div className="space-y-3">
-            {settings.map((s, idx) => (
-              <div key={s.key} className="grid grid-cols-1 sm:grid-cols-3 gap-2 items-center">
-                <label className="text-xs font-semibold text-[#475569] uppercase">{s.key}</label>
-                <input
-                  type="text"
-                  value={s.value}
-                  onChange={(e) => {
-                    const next = [...settings];
-                    next[idx] = { ...next[idx], value: e.target.value };
-                    setSettings(next);
-                  }}
-                  className="sm:col-span-2 rounded-xl border border-[#E2E8F0] px-3 py-2 text-xs"
-                />
-              </div>
-            ))}
-          </div>
-          <button
-            type="submit"
-            className="rounded-xl bg-[#1D4ED8] hover:bg-[#1E40AF] px-5 py-2 text-xs font-semibold text-white"
-          >
-            Save Settings
-          </button>
-        </form>
-      )}
+      {activeTab === 'settings' && <AdminSettingsControlCentre />}
 
       {activeTab === 'profit_loss' && (
         <AdminProfitLossPanel

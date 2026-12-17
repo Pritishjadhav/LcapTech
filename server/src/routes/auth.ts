@@ -17,6 +17,7 @@ import {
 import { recordAuditLog } from '../services/audit.js';
 import { sendMail } from '../services/mailer.js';
 import { createNotification } from '../services/notifications.js';
+import { getNumericSetting, getSettingValue } from '../services/settingsService.js';
 import {
   completePasswordResetWithToken,
   RecoveryServiceError,
@@ -48,6 +49,13 @@ function nextEmployeeCodeSuffix(seq: number): string {
  */
 router.post('/employee/signup', authRateLimiter, async (req, res, next) => {
   try {
+    const allowReg = await getSettingValue('ALLOW_EMPLOYEE_REGISTRATION');
+    if (allowReg === 'false') {
+      res.status(403).json({ error: 'New employee registration is currently disabled by the administrator.' });
+      return;
+    }
+    const idPrefix = (await getSettingValue('EMPLOYEE_ID_PREFIX')) || 'LCAP-EMP-';
+
     const parsed = employeeSignupSchema.safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({ error: parsed.error.issues[0]?.message || 'Validation failed.' });
@@ -73,7 +81,8 @@ router.post('/employee/signup', authRateLimiter, async (req, res, next) => {
 
     const createdUser = await prisma.$transaction(async (tx) => {
       const count = await tx.employeeProfile.count();
-      const employeeCode = nextEmployeeCodeSuffix(count + 1);
+      const baseCode = nextEmployeeCodeSuffix(count + 1);
+      const employeeCode = idPrefix !== 'LCAP-EMP-' ? baseCode.replace(/^LCAP-EMP-/, idPrefix) : baseCode;
 
       const user = await tx.user.create({
         data: {
@@ -375,9 +384,16 @@ router.post('/login', authRateLimiter, async (req, res, next) => {
 
     const passwordMatches = await bcrypt.compare(password, user.passwordHash);
     if (!passwordMatches) {
+      const [maxFailedAttempts, lockoutMinutes] = await Promise.all([
+        getNumericSetting('SECURITY_MAX_FAILED_ATTEMPTS', 5),
+        getNumericSetting('SECURITY_LOCKOUT_MINUTES', 15),
+      ]);
       const isExpiredLock = Boolean(user.lockedUntil && user.lockedUntil <= new Date());
       const nextAttempts = isExpiredLock ? 1 : user.failedLoginAttempts + 1;
-      const lockedUntil = nextAttempts >= 5 ? new Date(Date.now() + 15 * 60 * 1000) : null;
+      const lockedUntil =
+        nextAttempts >= maxFailedAttempts
+          ? new Date(Date.now() + lockoutMinutes * 60 * 1000)
+          : null;
       await prisma.user.update({
         where: { id: user.id },
         data: { failedLoginAttempts: nextAttempts, lockedUntil },
@@ -423,8 +439,9 @@ router.post('/login', authRateLimiter, async (req, res, next) => {
     }
 
     const rawSessionIdPlaceholder = generateRandomToken(32);
+    const sessionTtlHours = await getNumericSetting('SESSION_TTL_HOURS', 24);
     const expiresAt = new Date(
-      Date.now() + (rememberMe ? 30 * 24 : 24) * 60 * 60 * 1000
+      Date.now() + (rememberMe ? 30 * 24 : sessionTtlHours) * 60 * 60 * 1000
     );
 
     const session = await prisma.$transaction(async (tx) => {

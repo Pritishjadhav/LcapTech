@@ -2654,4 +2654,123 @@ describe('LCAPTECH Employee Management & Payroll System (E2E API + DB)', () => {
     expect(bodyStr).not.toContain('grossProfit');
     expect(bodyStr).not.toContain('profitMargin');
   });
+
+  it('persists Organisation Settings, enforces security confirmation & mandatory protections, blocks secrets, and enforces RBAC', async () => {
+    const admLogin = await request(app).post('/api/auth/login').send({
+      email: env.adminEmail,
+      password: process.env.ADMIN_SEED_PASSWORD,
+      expectedRole: 'ADMIN',
+    });
+    expect(admLogin.status).toBe(200);
+    const aCookie = extractSessionCookie(admLogin);
+
+    // 1. Fetch settings payload & verify no secrets are exposed
+    const getRes = await request(app).get('/api/admin/settings').set('Cookie', aCookie);
+    expect(getRes.status).toBe(200);
+    expect(getRes.body.values.COMPANY_NAME).toBeDefined();
+    expect(getRes.body.environment.emailProvider).toBeDefined();
+    const rawJson = JSON.stringify(getRes.body);
+    expect(rawJson).not.toContain(env.jwtSecret);
+    expect(rawJson).not.toContain(env.encryptionKey);
+    if (env.resendApiKey) expect(rawJson).not.toContain(env.resendApiKey);
+
+    // 2. Mandatory security alerts cannot be disabled
+    const lockedRes = await request(app)
+      .put('/api/admin/settings')
+      .set('Cookie', aCookie)
+      .send({
+        settings: [{ key: 'NOTIF_SECURITY_ALERTS', value: 'false' }],
+      });
+    expect(lockedRes.status).toBe(400);
+
+    // 3. Sensitive security setting requires confirmPassword
+    const noPwRes = await request(app)
+      .put('/api/admin/settings')
+      .set('Cookie', aCookie)
+      .send({
+        settings: [{ key: 'SECURITY_MAX_FAILED_ATTEMPTS', value: '6' }],
+      });
+    expect(noPwRes.status).toBe(403);
+
+    const withPwRes = await request(app)
+      .put('/api/admin/settings')
+      .set('Cookie', aCookie)
+      .send({
+        settings: [
+          { key: 'SECURITY_MAX_FAILED_ATTEMPTS', value: '6' },
+          { key: 'COMPANY_NAME', value: 'LCAPTECH Enterprise' },
+          { key: 'ALLOW_EMPLOYEE_REGISTRATION', value: 'false' },
+        ],
+        confirmPassword: process.env.ADMIN_SEED_PASSWORD,
+      });
+    expect(withPwRes.status).toBe(200);
+    expect(withPwRes.body.values.COMPANY_NAME).toBe('LCAPTECH Enterprise');
+    expect(withPwRes.body.values.SECURITY_MAX_FAILED_ATTEMPTS).toBe('6');
+
+    // 4. Registration disabled setting is genuinely enforced
+    const blockedSignup = await request(app).post('/api/auth/employee/signup').send({
+      fullName: 'Blocked User',
+      email: `blocked.${Date.now()}@example.com`,
+      password: 'Password@123',
+    });
+    expect(blockedSignup.status).toBe(403);
+
+    // Restore defaults cleanly
+    await request(app)
+      .put('/api/admin/settings')
+      .set('Cookie', aCookie)
+      .send({
+        settings: [
+          { key: 'COMPANY_NAME', value: 'LCAPTECH' },
+          { key: 'ALLOW_EMPLOYEE_REGISTRATION', value: 'true' },
+          { key: 'SECURITY_MAX_FAILED_ATTEMPTS', value: '5' },
+        ],
+        confirmPassword: process.env.ADMIN_SEED_PASSWORD,
+      });
+
+    // 5. Test Email endpoint works cleanly with transport
+    setTestEmailTransport(async () => ({ delivered: true, id: 'test-settings-mail' }));
+    try {
+      const testMailRes = await request(app)
+        .post('/api/admin/settings/test-email')
+        .set('Cookie', aCookie)
+        .send({});
+      expect(testMailRes.status).toBe(200);
+      expect(testMailRes.body.result.status).toBe('SUCCESS');
+    } finally {
+      setTestEmailTransport(null);
+    }
+
+    // 6. RBAC: Active Employee blocked from /api/admin/settings with 403
+    const activeEmpEmail = `rbac.settings.${Date.now()}@lcaptech.in`;
+    const activeEmpPass = 'RbacEmp@2026';
+    const activeEmpUser = await prisma.user.create({
+      data: {
+        email: activeEmpEmail,
+        passwordHash: await bcrypt.hash(activeEmpPass, 10),
+        role: Role.EMPLOYEE,
+        accountStatus: AccountStatus.ACTIVE,
+        emailVerifiedAt: new Date(),
+        mustChangePassword: false,
+      },
+    });
+    await prisma.employeeProfile.create({
+      data: {
+        userId: activeEmpUser.id,
+        employeeCode: `LCAP-SET-${Date.now().toString().slice(-4)}`,
+        fullName: 'Settings RBAC Tester',
+      },
+    });
+    const activeEmpLogin = await request(app).post('/api/auth/login').send({
+      email: activeEmpEmail,
+      password: activeEmpPass,
+      expectedRole: 'EMPLOYEE',
+    });
+    expect(activeEmpLogin.status).toBe(200);
+    const activeEmpCookie = extractSessionCookie(activeEmpLogin);
+    const empCheck = await request(app)
+      .get('/api/admin/settings')
+      .set('Cookie', activeEmpCookie);
+    expect(empCheck.status).toBe(403);
+  });
 });

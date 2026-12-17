@@ -23,6 +23,7 @@ import {
   requireRole,
 } from '../middleware/auth.js';
 import { recordAuditLog } from '../services/audit.js';
+import { getSettingValue } from '../services/settingsService.js';
 import { createNotification } from '../services/notifications.js';
 import {
   generateSalaryReceiptPDF,
@@ -530,6 +531,14 @@ router.get('/profile', async (req, res, next) => {
  */
 router.put('/profile', async (req, res, next) => {
   try {
+    const allowEdit = await getSettingValue('ALLOW_EMPLOYEE_PROFILE_EDIT');
+    if (allowEdit === 'false') {
+      res.status(403).json({
+        error: 'Employee self-service profile editing is currently disabled by the administrator.',
+      });
+      return;
+    }
+
     const parsed = employeeProfileSchema.safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({ error: parsed.error.issues[0]?.message || 'Validation error.' });
