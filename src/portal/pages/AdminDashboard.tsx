@@ -48,6 +48,7 @@ import { AdminManagementPanel } from '../components/AdminManagementPanel';
 import { useRealtimeSync } from '../hooks/useRealtimeSync';
 import { AdminProfitLossPanel } from '../components/AdminProfitLossPanel';
 import { AdminSettingsControlCentre } from '../components/AdminSettingsControlCentre';
+import { AdminSecurityCentre } from '../components/AdminSecurityCentre';
 import { AdminEmployeeFinanceTab } from '../components/AdminEmployeeFinanceTab';
 import { AdminSalarySlipsWorkspaceSection } from '../components/AdminSalarySlipPanel';
 import { AccountRemovalModal, AccountTarget } from '../components/AccountRemovalModal';
@@ -2570,7 +2571,7 @@ export function AdminDashboard() {
 
       {activeTab === 'notifications' && <NotificationsPanel onNavigateTab={setTab} />}
       {activeTab === 'admins' && <AdminManagementPanel />}
-      {activeTab === 'security' && <ChangePasswordPanel />}
+      {activeTab === 'security' && <AdminSecurityCentre />}
 
       {/* Create Employee Modal */}
       {showCreateEmp && (

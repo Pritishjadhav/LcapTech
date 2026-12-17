@@ -8,6 +8,7 @@ import { env } from './config/env.js';
 import { prisma } from './config/prisma.js';
 import { apiRateLimiter, csrfOriginCheck } from './middleware/auth.js';
 import adminRoutes from './routes/admin.js';
+import adminSecurityRoutes from './routes/adminSecurity.js';
 import authRoutes from './routes/auth.js';
 import employeeRoutes from './routes/employee.js';
 import managerRoutes from './routes/manager.js';
@@ -80,6 +81,7 @@ export function createApp() {
   app.use('/api/notifications', notificationRoutes);
   app.use('/api/leaves', leaveRoutes);
   app.use('/api/admin/finance', financeRoutes);
+  app.use('/api/admin/security', adminSecurityRoutes);
   app.use('/api/events', eventsRoutes);
 
   // Serve built Vite SPA & agentic discovery files in production if `dist/` exists

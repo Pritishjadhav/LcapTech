@@ -122,9 +122,12 @@ model User {
   accountStatus       AccountStatus @default(PENDING_VERIFICATION) @map("account_status")
   emailVerifiedAt     DateTime?     @map("email_verified_at")
   mustChangePassword  Boolean       @default(false) @map("must_change_password")
-  twoFactorEnabled    Boolean       @default(false) @map("two_factor_enabled")
-  twoFactorSecret     String?       @map("two_factor_secret")
-  failedLoginAttempts Int           @default(0) @map("failed_login_attempts")
+  twoFactorEnabled       Boolean       @default(false) @map("two_factor_enabled")
+  twoFactorSecret        String?       @map("two_factor_secret")
+  twoFactorRecoveryCodes Json?         @map("two_factor_recovery_codes")
+  twoFactorLastOtpStep   String?       @map("two_factor_last_otp_step")
+  lastPasswordChangedAt  DateTime?     @map("last_password_changed_at")
+  failedLoginAttempts    Int           @default(0) @map("failed_login_attempts")
   lockedUntil         DateTime?     @map("locked_until")
   createdAt           DateTime      @default(now()) @map("created_at")
   updatedAt           DateTime      @updatedAt @map("updated_at")
@@ -140,6 +143,7 @@ model User {
   managerInviteTokens     ManagerInviteToken[]
   notifications           Notification[]
   auditLogs               AuditLog[]               @relation("AuditPerformedBy")
+  loginActivities         LoginActivity[]
 
   @@index([role, accountStatus])
   @@index([deletedAt])
@@ -575,12 +579,36 @@ model Session {
   userAgent                 String?   @map("user_agent")
   ipAddress                 String?   @map("ip_address")
   sensitiveAccessVerifiedAt DateTime? @map("sensitive_access_verified_at")
+  lastActiveAt              DateTime  @default(now()) @map("last_active_at")
   createdAt                 DateTime  @default(now()) @map("created_at")
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId, expiresAt])
   @@map("sessions")
+}
+
+model LoginActivity {
+  id            String   @id @default(cuid())
+  userId        String?  @map("user_id")
+  email         String
+  role          Role
+  status        String
+  ipAddress     String?  @map("ip_address")
+  userAgent     String?  @map("user_agent")
+  deviceName    String?  @map("device_name")
+  browser       String?
+  os            String?
+  failureReason String?  @map("failure_reason")
+  isSuspicious  Boolean  @default(false) @map("is_suspicious")
+  createdAt     DateTime @default(now()) @map("created_at")
+
+  user User? @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([userId, createdAt])
+  @@index([email, createdAt])
+  @@index([status, createdAt])
+  @@map("login_activities")
 }
 
 model PasswordResetToken {

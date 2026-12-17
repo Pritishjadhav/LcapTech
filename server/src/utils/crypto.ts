@@ -169,17 +169,80 @@ export function generateTotpCode(secret: string, windowOffset = 0): string {
 }
 
 export function verifyTotpCode(secret: string, token: string): boolean {
-  const normalized = String(token || '').replace(/\s+/g, '');
-  if (!/^\d{6}$/.test(normalized)) return false;
+  return verifyTotpCodeWithStep(secret, token).valid;
+}
 
+export function verifyTotpCodeWithStep(
+  secret: string,
+  token: string
+): { valid: boolean; step?: string } {
+  const normalized = String(token || '').replace(/\s+/g, '');
+  if (!/^\d{6}$/.test(normalized)) return { valid: false };
+
+  const baseCounter = Math.floor(Date.now() / 1000 / 30);
   for (const offset of [-1, 0, 1]) {
     const expected = generateTotpCode(secret, offset);
     if (
       crypto.timingSafeEqual(Buffer.from(expected, 'utf8'), Buffer.from(normalized, 'utf8'))
     ) {
-      return true;
+      return { valid: true, step: String(baseCounter + offset) };
     }
   }
-  return false;
+  return { valid: false };
+}
+
+export function generateRecoveryCodes(count = 8): string[] {
+  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  const codes: string[] = [];
+  for (let i = 0; i < count; i++) {
+    let raw = '';
+    const bytes = crypto.randomBytes(8);
+    for (let j = 0; j < 8; j++) {
+      raw += alphabet[bytes[j] % alphabet.length];
+    }
+    codes.push(`${raw.slice(0, 4)}-${raw.slice(4, 8)}`);
+  }
+  return codes;
+}
+
+export function parseUserAgentSummary(ua?: string | null): {
+  deviceName: string;
+  browser: string;
+  os: string;
+} {
+  const s = ua || '';
+  if (!s) {
+    return { deviceName: 'Unknown Device', browser: 'Unknown Browser', os: 'Unknown OS' };
+  }
+
+  let os = 'Unknown OS';
+  if (/Windows NT/i.test(s)) os = 'Windows';
+  else if (/Mac OS X|Macintosh/i.test(s)) os = 'macOS';
+  else if (/iPhone|iPad|iPod/i.test(s)) os = 'iOS';
+  else if (/Android/i.test(s)) os = 'Android';
+  else if (/Linux/i.test(s)) os = 'Linux';
+
+  let browser = 'Unknown Browser';
+  if (/Edg\//i.test(s)) browser = 'Microsoft Edge';
+  else if (/OPR\//i.test(s)) browser = 'Opera';
+  else if (/Chrome\//i.test(s) && !/Edg\//i.test(s)) browser = 'Google Chrome';
+  else if (/Firefox\//i.test(s)) browser = 'Mozilla Firefox';
+  else if (/Safari\//i.test(s) && !/Chrome\//i.test(s)) browser = 'Safari';
+  else if (/supertest|node/i.test(s)) browser = 'API Client';
+
+  const deviceName =
+    /iPhone/i.test(s)
+      ? 'iPhone'
+      : /iPad/i.test(s)
+        ? 'iPad'
+        : /Android/i.test(s)
+          ? 'Android Device'
+          : /Macintosh/i.test(s)
+            ? 'Mac Desktop'
+            : /Windows/i.test(s)
+              ? 'Windows PC'
+              : `${os} Device`;
+
+  return { deviceName, browser, os };
 }
 

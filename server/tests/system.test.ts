@@ -8,7 +8,7 @@ import { prisma } from '../src/config/prisma.js';
 import { env } from '../src/config/env.js';
 import { setTestEmailTransport } from '../src/services/mailer.js';
 import { signSessionJwt } from '../src/middleware/auth.js';
-import { generateRandomToken, hashToken } from '../src/utils/crypto.js';
+import { generateRandomToken, generateTotpCode, hashToken } from '../src/utils/crypto.js';
 import { getTodayKolkataISO, parseDateISO } from '../src/utils/dates.js';
 import { amountToIndianWords, multiplyHoursAndRate } from '../src/utils/money.js';
 
@@ -53,6 +53,18 @@ function addDaysISO(dateISO: string, days: number): string {
 
 describe('LCAPTECH Employee Management & Payroll System (E2E API + DB)', () => {
   beforeAll(async () => {
+    await prisma.otpUsageEvent.deleteMany({});
+    await prisma.systemSetting.deleteMany({
+      where: {
+        key: {
+          in: [
+            'EMAIL_PASSWORD_RESET_ENABLED',
+            'OTP_LIMIT_DAILY_ENABLED',
+            'OTP_FAIL_DAILY_ENABLED',
+          ],
+        },
+      },
+    });
     const adminPassword = process.env.ADMIN_SEED_PASSWORD;
     if (!adminPassword || !env.adminEmail) {
       throw new Error('ADMIN_EMAIL and ADMIN_SEED_PASSWORD must be configured in .env');
@@ -2914,6 +2926,9 @@ describe('LCAPTECH Employee Management & Payroll System (E2E API + DB)', () => {
       expect(empAnalytics.status).toBe(403);
     } finally {
       setTestEmailTransport(null);
+      await prisma.systemSetting.deleteMany({
+        where: { key: 'EMAIL_PASSWORD_RESET_ENABLED' },
+      });
       await request(app)
         .put('/api/admin/settings')
         .set('Cookie', aCookie)
@@ -2926,5 +2941,155 @@ describe('LCAPTECH Employee Management & Payroll System (E2E API + DB)', () => {
           confirmPassword: process.env.ADMIN_SEED_PASSWORD,
         });
     }
+  });
+
+  it('enforces Security & Account Protection Centre: 8-char password change, encrypted 2FA + QR + replay guard + recovery codes, session revocation, login activity & RBAC', async () => {
+    const admPass = process.env.ADMIN_SEED_PASSWORD!;
+    const admLogin1 = await request(app).post('/api/auth/login').send({
+      email: env.adminEmail,
+      password: admPass,
+      expectedRole: 'ADMIN',
+    });
+    expect(admLogin1.status).toBe(200);
+    const aCookie1 = extractSessionCookie(admLogin1);
+
+    const admLogin2 = await request(app).post('/api/auth/login').send({
+      email: env.adminEmail,
+      password: admPass,
+      expectedRole: 'ADMIN',
+    });
+    expect(admLogin2.status).toBe(200);
+    const aCookie2 = extractSessionCookie(admLogin2);
+
+    // 1. Security Overview & Sessions
+    const ovRes = await request(app).get('/api/admin/security/overview').set('Cookie', aCookie1);
+    expect(ovRes.status).toBe(200);
+    expect(ovRes.body.activeSessionsCount).toBeGreaterThanOrEqual(2);
+
+    const sessRes = await request(app).get('/api/admin/security/sessions').set('Cookie', aCookie1);
+    expect(sessRes.status).toBe(200);
+    expect(sessRes.body.sessions.some((s: { isCurrent: boolean }) => s.isCurrent)).toBe(true);
+
+    // 2. Revoke other sessions immediately blocks aCookie2
+    const revokeOthers = await request(app)
+      .post('/api/admin/security/sessions/revoke-others')
+      .set('Cookie', aCookie1);
+    expect(revokeOthers.status).toBe(200);
+
+    const revokedCheck = await request(app).get('/api/auth/me').set('Cookie', aCookie2);
+    expect(revokedCheck.status).toBe(401);
+
+    // 3. 2FA Setup (QR + encrypted secret) & Enable (recovery codes)
+    const setupRes = await request(app)
+      .post('/api/auth/admin/2fa/setup')
+      .set('Cookie', aCookie1);
+    expect(setupRes.status).toBe(200);
+    expect(setupRes.body.secret).toBeTruthy();
+    expect(setupRes.body.qrCodeDataUrl).toContain('data:image/png;base64,');
+
+    const totpSecret = setupRes.body.secret as string;
+    const validCode = generateTotpCode(totpSecret, 0);
+
+    const enableRes = await request(app)
+      .post('/api/auth/admin/2fa/enable')
+      .set('Cookie', aCookie1)
+      .send({ code: validCode });
+    expect(enableRes.status).toBe(200);
+    expect(Array.isArray(enableRes.body.recoveryCodes)).toBe(true);
+    expect(enableRes.body.recoveryCodes.length).toBe(8);
+    const recoveryCode1 = enableRes.body.recoveryCodes[0] as string;
+
+    // Verify DB stores encrypted secret (not plaintext)
+    const dbAdm = await prisma.user.findUniqueOrThrow({ where: { email: env.adminEmail } });
+    expect(dbAdm.twoFactorSecret).not.toBe(totpSecret);
+
+    // 4. Login requires 2FA, blocks OTP replay in same window, accepts single-use recovery code once
+    const prompt2fa = await request(app).post('/api/auth/login').send({
+      email: env.adminEmail,
+      password: admPass,
+      expectedRole: 'ADMIN',
+    });
+    expect(prompt2fa.status).toBe(200);
+    expect(prompt2fa.body.requiresTwoFactor).toBe(true);
+
+    // Replaying the same TOTP step used during enable is rejected
+    const replayLogin = await request(app).post('/api/auth/login').send({
+      email: env.adminEmail,
+      password: admPass,
+      expectedRole: 'ADMIN',
+      totpCode: validCode,
+    });
+    expect(replayLogin.status).toBe(401);
+
+    // Single-use recovery code succeeds once, fails on reuse
+    const recLoginOk = await request(app).post('/api/auth/login').send({
+      email: env.adminEmail,
+      password: admPass,
+      expectedRole: 'ADMIN',
+      totpCode: recoveryCode1,
+    });
+    expect(recLoginOk.status).toBe(200);
+
+    const recLoginReuse = await request(app).post('/api/auth/login').send({
+      email: env.adminEmail,
+      password: admPass,
+      expectedRole: 'ADMIN',
+      totpCode: recoveryCode1,
+    });
+    expect(recLoginReuse.status).toBe(401);
+
+    // 5. Disable 2FA requires password confirmation
+    const disableNoPw = await request(app)
+      .post('/api/auth/admin/2fa/disable')
+      .set('Cookie', aCookie1)
+      .send({});
+    expect(disableNoPw.status).toBe(400);
+
+    const disableOk = await request(app)
+      .post('/api/auth/admin/2fa/disable')
+      .set('Cookie', aCookie1)
+      .send({ password: admPass });
+    expect(disableOk.status).toBe(200);
+
+    // 6. 8-character password change works and updates lastPasswordChangedAt
+    const newAdmPass = 'Adm@2026'; // exactly 8 chars
+    const chgOk = await request(app)
+      .post('/api/auth/change-password')
+      .set('Cookie', aCookie1)
+      .send({
+        currentPassword: admPass,
+        newPassword: newAdmPass,
+        confirmNewPassword: newAdmPass,
+      });
+    expect(chgOk.status).toBe(200);
+
+    // Restore original seed password
+    await request(app)
+      .post('/api/auth/change-password')
+      .set('Cookie', aCookie1)
+      .send({
+        currentPassword: newAdmPass,
+        newPassword: admPass,
+        confirmNewPassword: admPass,
+      });
+
+    // 7. Login activity & Security alerts & RBAC
+    const actRes = await request(app)
+      .get('/api/admin/security/login-activity?period=today')
+      .set('Cookie', aCookie1);
+    expect(actRes.status).toBe(200);
+    expect(actRes.body.items.length).toBeGreaterThan(0);
+
+    const alertsRes = await request(app)
+      .put('/api/admin/security/alerts')
+      .set('Cookie', aCookie1)
+      .send({ alerts: { SEC_ALERT_NEW_DEVICE_EMAIL: false } });
+    expect(alertsRes.status).toBe(200);
+    expect(alertsRes.body.alerts.SEC_ALERT_NEW_DEVICE_EMAIL).toBe(false);
+
+    const empSecBlocked = await request(app)
+      .get('/api/admin/security/overview')
+      .set('Cookie', empCookie);
+    expect([401, 403]).toContain(empSecBlocked.status);
   });
 });

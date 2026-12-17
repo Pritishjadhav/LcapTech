@@ -1,7 +1,8 @@
 import { Router } from 'express';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
-import { AccountStatus, Role } from '@prisma/client';
+import QRCode from 'qrcode';
+import { AccountStatus, Prisma, Role } from '@prisma/client';
 import { z } from 'zod';
 import { env } from '../config/env.js';
 import { prisma } from '../config/prisma.js';
@@ -25,11 +26,28 @@ import {
   verifyPasswordResetOtp,
 } from '../services/passwordRecovery.js';
 import {
+  decryptField,
+  encryptField,
   generateRandomToken,
+  generateRecoveryCodes,
   generateTotpSecret,
   hashToken,
-  verifyTotpCode,
+  parseUserAgentSummary,
+  verifyTotpCodeWithStep,
 } from '../utils/crypto.js';
+
+function decryptTotpSecret(stored: string): string {
+  try {
+    return decryptField(stored) || stored;
+  } catch {
+    return stored;
+  }
+}
+
+interface StoredRecoveryCode {
+  hash: string;
+  usedAt: string | null;
+}
 import {
   changePasswordSchema,
   employeeSignupSchema,
@@ -374,6 +392,22 @@ router.post('/login', authRateLimiter, async (req, res, next) => {
         1,
         Math.ceil((user.lockedUntil.getTime() - Date.now()) / 60000)
       );
+      const uaSummary = parseUserAgentSummary(req.get('user-agent'));
+      await prisma.loginActivity.create({
+        data: {
+          userId: user.id,
+          email: user.email,
+          role: user.role,
+          status: 'LOCKED',
+          ipAddress: req.ip || null,
+          userAgent: req.get('user-agent') || null,
+          deviceName: uaSummary.deviceName,
+          browser: uaSummary.browser,
+          os: uaSummary.os,
+          failureReason: 'Account temporarily locked',
+          isSuspicious: true,
+        },
+      });
       res.status(423).json({
         error: `Account temporarily locked due to repeated failed attempts. Please try again in ${remainingMinutes} minute${remainingMinutes === 1 ? '' : 's'} or contact your administrator.`,
         lockedUntil: user.lockedUntil,
@@ -382,6 +416,7 @@ router.post('/login', authRateLimiter, async (req, res, next) => {
       return;
     }
 
+    const uaSummary = parseUserAgentSummary(req.get('user-agent'));
     const passwordMatches = await bcrypt.compare(password, user.passwordHash);
     if (!passwordMatches) {
       const [maxFailedAttempts, lockoutMinutes] = await Promise.all([
@@ -394,9 +429,35 @@ router.post('/login', authRateLimiter, async (req, res, next) => {
         nextAttempts >= maxFailedAttempts
           ? new Date(Date.now() + lockoutMinutes * 60 * 1000)
           : null;
-      await prisma.user.update({
-        where: { id: user.id },
-        data: { failedLoginAttempts: nextAttempts, lockedUntil },
+      await prisma.$transaction(async (tx) => {
+        await tx.user.update({
+          where: { id: user.id },
+          data: { failedLoginAttempts: nextAttempts, lockedUntil },
+        });
+        await tx.loginActivity.create({
+          data: {
+            userId: user.id,
+            email: user.email,
+            role: user.role,
+            status: lockedUntil ? 'LOCKED' : 'FAILED',
+            ipAddress: req.ip || null,
+            userAgent: req.get('user-agent') || null,
+            deviceName: uaSummary.deviceName,
+            browser: uaSummary.browser,
+            os: uaSummary.os,
+            failureReason: lockedUntil ? 'Max failed attempts reached (locked)' : 'Invalid password',
+            isSuspicious: nextAttempts >= 3,
+          },
+        });
+        await recordAuditLog({
+          performedBy: user.id,
+          action: lockedUntil ? 'ACCOUNT_LOCKED' : 'USER_LOGIN_FAILED',
+          entityType: 'USER',
+          entityId: user.id,
+          newValue: { attempts: nextAttempts, locked: Boolean(lockedUntil) },
+          ipAddress: req.ip,
+          tx,
+        });
       });
       res.status(401).json({ error: 'Invalid email or password.' });
       return;
@@ -424,19 +485,72 @@ router.post('/login', authRateLimiter, async (req, res, next) => {
       return;
     }
 
+    let nextTotpStep: string | undefined;
+    let nextRecoveryCodes: StoredRecoveryCode[] | undefined;
+
     if (user.twoFactorEnabled) {
       if (!totpCode) {
         res.status(200).json({
           requiresTwoFactor: true,
-          message: 'Enter the 6-digit authenticator verification code.',
+          message: 'Enter the 6-digit authenticator verification code or a recovery code.',
         });
         return;
       }
-      if (!user.twoFactorSecret || !verifyTotpCode(user.twoFactorSecret, totpCode)) {
-        res.status(401).json({ error: 'Invalid two-factor verification code.' });
-        return;
+
+      const plainSecret = user.twoFactorSecret ? decryptTotpSecret(user.twoFactorSecret) : '';
+      const totpCheck = plainSecret ? verifyTotpCodeWithStep(plainSecret, totpCode) : { valid: false };
+
+      if (totpCheck.valid && totpCheck.step) {
+        if (user.twoFactorLastOtpStep === totpCheck.step) {
+          res.status(401).json({
+            error: 'This verification code has already been used. Please wait for the next 30-second code.',
+          });
+          return;
+        }
+        nextTotpStep = totpCheck.step;
+      } else {
+        // Check single-use recovery code
+        const normalizedRecovery = totpCode.trim().toUpperCase();
+        const recoveryHash = hashToken(normalizedRecovery);
+        const existingCodes = Array.isArray(user.twoFactorRecoveryCodes)
+          ? (user.twoFactorRecoveryCodes as unknown as StoredRecoveryCode[])
+          : [];
+        const matchIdx = existingCodes.findIndex(
+          (c) => c.hash === recoveryHash && !c.usedAt
+        );
+        if (matchIdx === -1) {
+          await prisma.loginActivity.create({
+            data: {
+              userId: user.id,
+              email: user.email,
+              role: user.role,
+              status: 'FAILED',
+              ipAddress: req.ip || null,
+              userAgent: req.get('user-agent') || null,
+              deviceName: uaSummary.deviceName,
+              browser: uaSummary.browser,
+              os: uaSummary.os,
+              failureReason: 'Invalid 2FA code',
+              isSuspicious: true,
+            },
+          });
+          res.status(401).json({ error: 'Invalid two-factor verification or recovery code.' });
+          return;
+        }
+        nextRecoveryCodes = existingCodes.map((c, idx) =>
+          idx === matchIdx ? { ...c, usedAt: new Date().toISOString() } : c
+        );
       }
     }
+
+    const priorSuccess = await prisma.loginActivity.findFirst({
+      where: { userId: user.id, status: 'SUCCESS' },
+      orderBy: { createdAt: 'desc' },
+      select: { ipAddress: true },
+    });
+    const isNewDevice = Boolean(
+      priorSuccess && req.ip && priorSuccess.ipAddress && priorSuccess.ipAddress !== req.ip
+    );
 
     const rawSessionIdPlaceholder = generateRandomToken(32);
     const sessionTtlHours = await getNumericSetting('SESSION_TTL_HOURS', 24);
@@ -447,7 +561,29 @@ router.post('/login', authRateLimiter, async (req, res, next) => {
     const session = await prisma.$transaction(async (tx) => {
       await tx.user.update({
         where: { id: user.id },
-        data: { failedLoginAttempts: 0, lockedUntil: null },
+        data: {
+          failedLoginAttempts: 0,
+          lockedUntil: null,
+          ...(nextTotpStep ? { twoFactorLastOtpStep: nextTotpStep } : {}),
+          ...(nextRecoveryCodes
+            ? { twoFactorRecoveryCodes: nextRecoveryCodes as unknown as Prisma.InputJsonValue }
+            : {}),
+        },
+      });
+
+      await tx.loginActivity.create({
+        data: {
+          userId: user.id,
+          email: user.email,
+          role: user.role,
+          status: 'SUCCESS',
+          ipAddress: req.ip || null,
+          userAgent: req.get('user-agent') || null,
+          deviceName: uaSummary.deviceName,
+          browser: uaSummary.browser,
+          os: uaSummary.os,
+          isSuspicious: isNewDevice,
+        },
       });
 
       const createdSession = await tx.session.create({
@@ -831,7 +967,11 @@ router.post('/change-password', requireAuth, async (req, res, next) => {
     await prisma.$transaction(async (tx) => {
       await tx.user.update({
         where: { id: user.id },
-        data: { passwordHash, mustChangePassword: false },
+        data: {
+          passwordHash,
+          mustChangePassword: false,
+          lastPasswordChangedAt: new Date(),
+        },
       });
 
       // Invalidate all other active sessions cleanly
@@ -998,13 +1138,19 @@ router.post('/admin/2fa/setup', requireAuth, requireRole(Role.ADMIN), async (req
   try {
     const auth = req.auth!;
     const secret = generateTotpSecret(20);
+    const encryptedSecret = encryptField(secret);
     await prisma.user.update({
       where: { id: auth.userId },
-      data: { twoFactorSecret: secret },
+      data: { twoFactorSecret: encryptedSecret },
     });
 
     const otpauthUrl = `otpauth://totp/LCAPTECH:${encodeURIComponent(auth.email)}?secret=${secret}&issuer=LCAPTECH`;
-    res.json({ secret, otpauthUrl });
+    const qrCodeDataUrl = await QRCode.toDataURL(otpauthUrl, {
+      width: 220,
+      margin: 2,
+      color: { dark: '#0F172A', light: '#FFFFFF' },
+    });
+    res.json({ secret, otpauthUrl, qrCodeDataUrl });
   } catch (err) {
     next(err);
   }
@@ -1016,14 +1162,26 @@ router.post('/admin/2fa/enable', requireAuth, requireRole(Role.ADMIN), async (re
     const code = String(req.body?.code || '').trim();
     const user = await prisma.user.findUnique({ where: { id: auth.userId } });
 
-    if (!user?.twoFactorSecret || !verifyTotpCode(user.twoFactorSecret, code)) {
+    const plainSecret = user?.twoFactorSecret ? decryptTotpSecret(user.twoFactorSecret) : '';
+    const check = plainSecret ? verifyTotpCodeWithStep(plainSecret, code) : { valid: false };
+    if (!check.valid || !check.step) {
       res.status(400).json({ error: 'Invalid verification code.' });
       return;
     }
 
+    const recoveryCodes = generateRecoveryCodes(8);
+    const storedCodes: StoredRecoveryCode[] = recoveryCodes.map((c) => ({
+      hash: hashToken(c),
+      usedAt: null,
+    }));
+
     await prisma.user.update({
       where: { id: auth.userId },
-      data: { twoFactorEnabled: true },
+      data: {
+        twoFactorEnabled: true,
+        twoFactorLastOtpStep: check.step,
+        twoFactorRecoveryCodes: storedCodes as unknown as Prisma.InputJsonValue,
+      },
     });
     await recordAuditLog({
       performedBy: auth.userId,
@@ -1032,18 +1190,84 @@ router.post('/admin/2fa/enable', requireAuth, requireRole(Role.ADMIN), async (re
       entityId: auth.userId,
       ipAddress: req.ip,
     });
-    res.json({ message: 'Two-factor authentication enabled successfully.' });
+    res.json({
+      message: 'Two-factor authentication enabled successfully.',
+      recoveryCodes,
+    });
   } catch (err) {
     next(err);
   }
 });
 
+router.post(
+  '/admin/2fa/recovery-codes/regenerate',
+  requireAuth,
+  requireRole(Role.ADMIN),
+  async (req, res, next) => {
+    try {
+      const auth = req.auth!;
+      const password = String(req.body?.password || '');
+      if (!password) {
+        res.status(400).json({ error: 'Administrator password confirmation is required.' });
+        return;
+      }
+      const user = await prisma.user.findUnique({ where: { id: auth.userId } });
+      if (!user || !user.twoFactorEnabled) {
+        res.status(400).json({ error: 'Two-factor authentication must be enabled first.' });
+        return;
+      }
+      const matches = await bcrypt.compare(password, user.passwordHash);
+      if (!matches) {
+        res.status(403).json({ error: 'Incorrect administrator password.' });
+        return;
+      }
+
+      const recoveryCodes = generateRecoveryCodes(8);
+      const storedCodes: StoredRecoveryCode[] = recoveryCodes.map((c) => ({
+        hash: hashToken(c),
+        usedAt: null,
+      }));
+      await prisma.user.update({
+        where: { id: auth.userId },
+        data: { twoFactorRecoveryCodes: storedCodes as unknown as Prisma.InputJsonValue },
+      });
+      await recordAuditLog({
+        performedBy: auth.userId,
+        action: 'ADMIN_2FA_RECOVERY_REGENERATED',
+        entityType: 'USER',
+        entityId: auth.userId,
+        ipAddress: req.ip,
+      });
+      res.json({ message: 'New single-use recovery codes generated.', recoveryCodes });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
 router.post('/admin/2fa/disable', requireAuth, requireRole(Role.ADMIN), async (req, res, next) => {
   try {
     const auth = req.auth!;
+    const password = String(req.body?.password || '');
+    if (!password) {
+      res.status(400).json({ error: 'Administrator password confirmation is required to disable 2FA.' });
+      return;
+    }
+    const user = await prisma.user.findUnique({ where: { id: auth.userId } });
+    const matches = user ? await bcrypt.compare(password, user.passwordHash) : false;
+    if (!matches) {
+      res.status(403).json({ error: 'Incorrect administrator password.' });
+      return;
+    }
+
     await prisma.user.update({
       where: { id: auth.userId },
-      data: { twoFactorEnabled: false, twoFactorSecret: null },
+      data: {
+        twoFactorEnabled: false,
+        twoFactorSecret: null,
+        twoFactorRecoveryCodes: Prisma.DbNull,
+        twoFactorLastOtpStep: null,
+      },
     });
     await recordAuditLog({
       performedBy: auth.userId,
