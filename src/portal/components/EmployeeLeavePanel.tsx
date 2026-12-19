@@ -4,12 +4,16 @@ import {
   AlertCircle,
   Calendar as CalendarIcon,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   Clock,
   Loader2,
   Send,
+  X,
   XCircle,
 } from 'lucide-react';
 import { apiRequest } from '../api/client';
+import { useRealtimeSync } from '../hooks/useRealtimeSync';
 
 interface EmployeeLeavePanelProps {
   todayISO: string;
@@ -66,8 +70,17 @@ export function EmployeeLeavePanel({ todayISO, onLeaveChanged }: EmployeeLeavePa
   const [reason, setReason] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
-  // Interactive calendar month
+  // Interactive calendar month & selected date details
   const [calMonth, setCalMonth] = useState<string>(currentMonth);
+  const [selectedCalDate, setSelectedCalDate] = useState<string | null>(null);
+
+  const shiftCalMonth = useCallback((delta: number) => {
+    setCalMonth((prev) => {
+      const [y, m] = prev.split('-').map(Number);
+      const d = new Date(Date.UTC(y, m - 1 + delta, 1));
+      return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
+    });
+  }, []);
 
   const loadSummary = useCallback(async () => {
     const qs = new URLSearchParams();
@@ -101,6 +114,12 @@ export function EmployeeLeavePanel({ todayISO, onLeaveChanged }: EmployeeLeavePa
       loadSummary();
     }
   }, [filterMode, monthWise, loadSummary]);
+
+  useRealtimeSync(true, (evt) => {
+    if (evt.type === 'leave.updated') {
+      loadSummary();
+    }
+  });
 
   const previewDays = useMemo(
     () => countWorkingDaysPreview(fromDate, durationType === 'HALF_DAY' ? fromDate : toDate, durationType),
@@ -159,20 +178,32 @@ export function EmployeeLeavePanel({ todayISO, onLeaveChanged }: EmployeeLeavePa
     const startWeekday = firstDay.getUTCDay(); // 0=Sun
     const requests: any[] = data?.requests || [];
 
-    const cells: Array<{ iso: string | null; day: number | null; status: string | null; isSun: boolean }> = [];
+    const cells: Array<{
+      iso: string | null;
+      day: number | null;
+      status: string | null;
+      isSun: boolean;
+      leave: any | null;
+    }> = [];
     for (let i = 0; i < startWeekday; i += 1) {
-      cells.push({ iso: null, day: null, status: null, isSun: false });
+      cells.push({ iso: null, day: null, status: null, isSun: false, leave: null });
     }
     for (let d = 1; d <= daysInMonth; d += 1) {
       const iso = `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
       const wd = new Date(Date.UTC(y, m - 1, d)).getUTCDay();
-      const matching = requests.find(
-        (r) => r.status !== 'CANCELLED' && r.fromDate <= iso && r.toDate >= iso
-      );
-      cells.push({ iso, day: d, status: matching?.status || null, isSun: wd === 0 });
+      const matching =
+        requests.find(
+          (r) => r.status !== 'CANCELLED' && r.fromDate <= iso && r.toDate >= iso
+        ) || null;
+      cells.push({ iso, day: d, status: matching?.status || null, isSun: wd === 0, leave: matching });
     }
     return cells;
   }, [calMonth, data?.requests]);
+
+  const selectedCalCell = useMemo(
+    () => (selectedCalDate ? calendarCells.find((c) => c.iso === selectedCalDate) || null : null),
+    [selectedCalDate, calendarCells]
+  );
 
   const bal = data?.balance;
   const emp = data?.employee;
@@ -420,71 +451,176 @@ export function EmployeeLeavePanel({ todayISO, onLeaveChanged }: EmployeeLeavePa
         </form>
 
         {/* Interactive Leave Calendar */}
-        <div className="lg:col-span-5 rounded-2xl border border-[#E2E8F0] bg-white p-5 shadow-xs space-y-3 text-xs">
-          <div className="flex items-center justify-between">
+        <div className="lg:col-span-5 rounded-2xl border border-[#DBEAFE] bg-white p-5 shadow-[0_4px_20px_-4px_rgba(37,99,235,0.08)] space-y-3.5 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#F1F5F9] pb-3">
             <h3 className="font-heading text-sm font-bold text-[#0F172A] flex items-center gap-1.5">
               <CalendarIcon className="w-4 h-4 text-[#1D4ED8]" />
               <span>Leave Calendar</span>
             </h3>
-            <input
-              type="month"
-              value={calMonth}
-              onChange={(e) => setCalMonth(e.target.value)}
-              className="rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1 text-xs"
-            />
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                aria-label="Previous month"
+                onClick={() => shiftCalMonth(-1)}
+                className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-[#E2E8F0] bg-white text-[#475569] hover:border-[#93C5FD] hover:bg-[#EFF6FF] hover:text-[#1D4ED8] transition-colors"
+              >
+                <ChevronLeft className="h-3.5 w-3.5" />
+              </button>
+              <input
+                type="month"
+                aria-label="Select month and year"
+                value={calMonth}
+                onChange={(e) => {
+                  if (e.target.value) setCalMonth(e.target.value);
+                }}
+                className="rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1 text-xs font-medium text-[#0F172A] focus:border-[#3B82F6] focus:outline-none"
+              />
+              <button
+                type="button"
+                aria-label="Next month"
+                onClick={() => shiftCalMonth(1)}
+                className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-[#E2E8F0] bg-white text-[#475569] hover:border-[#93C5FD] hover:bg-[#EFF6FF] hover:text-[#1D4ED8] transition-colors"
+              >
+                <ChevronRight className="h-3.5 w-3.5" />
+              </button>
+            </div>
           </div>
 
-          <div className="grid grid-cols-7 gap-1 text-center text-[10px] font-semibold text-[#64748B]">
-            {['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map((d) => (
-              <div key={d} className="py-1">
+          <div className="grid grid-cols-7 gap-1 text-center text-[10px] font-semibold uppercase tracking-wide text-[#64748B]">
+            {['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map((d, i) => (
+              <div key={d} className={`py-1 ${i === 0 ? 'text-[#94A3B8]' : ''}`}>
                 {d}
               </div>
             ))}
           </div>
 
-          <div className="grid grid-cols-7 gap-1">
+          <div className="grid grid-cols-7 gap-1.5">
             {calendarCells.map((cell, idx) => {
-              if (!cell.iso) return <div key={`empty-${idx}`} className="h-9" />;
+              if (!cell.iso) return <div key={`empty-${idx}`} className="h-9 sm:h-10" />;
+              const isToday = cell.iso === todayISO;
+              const isSelected = cell.iso === selectedCalDate;
               const tone =
                 cell.status === 'APPROVED'
-                  ? 'bg-emerald-50 border-emerald-200 text-emerald-800 font-bold'
+                  ? 'bg-emerald-50 border-emerald-200 text-emerald-800 font-bold hover:bg-emerald-100/80'
                   : cell.status === 'PENDING_ADMIN_APPROVAL' || cell.status === 'PENDING_MANAGER_APPROVAL'
-                    ? 'bg-amber-50 border-amber-200 text-amber-800 font-bold'
+                    ? 'bg-amber-50 border-amber-200 text-amber-800 font-bold hover:bg-amber-100/80'
                     : cell.status === 'REJECTED'
-                      ? 'bg-red-50 border-red-200 text-red-700'
+                      ? 'bg-red-50 border-red-200 text-red-700 font-semibold hover:bg-red-100/80'
                       : cell.isSun
-                        ? 'bg-[#F8FAFC] border-transparent text-[#94A3B8]'
-                        : 'bg-white border-[#E2E8F0] text-[#0F172A] hover:border-[#1D4ED8]';
+                        ? 'bg-slate-100/80 border-slate-200/70 text-slate-400 hover:bg-slate-100'
+                        : 'bg-white border-[#E2E8F0] text-[#0F172A] hover:border-[#60A5FA] hover:bg-[#EFF6FF]/60';
+              const todayRing = isToday
+                ? 'ring-2 ring-[#2563EB] ring-offset-1 border-[#2563EB]'
+                : isSelected
+                  ? 'ring-2 ring-[#93C5FD] ring-offset-1'
+                  : '';
+              const hoverAnim = !shouldReduceMotion ? 'hover:-translate-y-0.5' : '';
               return (
                 <button
                   key={cell.iso}
                   type="button"
-                  disabled={cell.isSun}
                   onClick={() => {
                     if (!cell.iso) return;
-                    setFromDate(cell.iso);
-                    setToDate(cell.iso);
+                    setSelectedCalDate(cell.iso);
+                    if (!cell.isSun) {
+                      setFromDate(cell.iso);
+                      setToDate(cell.iso);
+                    }
                   }}
-                  className={`h-9 rounded-lg border text-xs transition-colors ${tone}`}
-                  title={cell.status ? `${cell.iso}: ${cell.status.replace(/_/g, ' ')}` : cell.iso}
+                  className={`relative flex h-9 sm:h-10 items-center justify-center rounded-lg border text-xs tabular-nums transition-all duration-150 ${tone} ${todayRing} ${hoverAnim}`}
+                  title={
+                    cell.status
+                      ? `${cell.iso}: ${cell.status.replace(/_/g, ' ')}`
+                      : cell.isSun
+                        ? `${cell.iso}: Weekly Holiday`
+                        : cell.iso
+                  }
                 >
-                  {cell.day}
+                  <span>{cell.day}</span>
+                  {isToday && (
+                    <span className="absolute bottom-1 h-1 w-1 rounded-full bg-[#2563EB]" />
+                  )}
                 </button>
               );
             })}
           </div>
 
-          <div className="flex flex-wrap items-center gap-3 pt-1 text-[10px] text-[#64748B]">
-            <span className="inline-flex items-center gap-1">
+          <div className="flex flex-wrap items-center gap-x-3.5 gap-y-1.5 border-t border-[#F1F5F9] pt-2.5 text-[10.5px] text-[#64748B]">
+            <span className="inline-flex items-center gap-1.5">
               <span className="h-2.5 w-2.5 rounded-full bg-emerald-400" /> Approved
             </span>
-            <span className="inline-flex items-center gap-1">
+            <span className="inline-flex items-center gap-1.5">
               <span className="h-2.5 w-2.5 rounded-full bg-amber-400" /> Pending
             </span>
-            <span className="inline-flex items-center gap-1">
+            <span className="inline-flex items-center gap-1.5">
               <span className="h-2.5 w-2.5 rounded-full bg-red-400" /> Rejected
             </span>
+            <span className="inline-flex items-center gap-1.5">
+              <span className="h-2.5 w-2.5 rounded-full bg-slate-300" /> Weekly Holiday
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <span className="h-2.5 w-2.5 rounded-full border-2 border-[#2563EB] bg-white" /> Today
+            </span>
           </div>
+
+          {selectedCalCell && (
+            <div className="rounded-xl border border-[#DBEAFE] bg-[#F8FAFC] p-3 space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-semibold text-[#0F172A] tabular-nums">
+                  {selectedCalCell.iso}
+                </span>
+                <div className="flex items-center gap-1.5">
+                  {selectedCalCell.leave ? (
+                    <span
+                      className={`rounded-full border px-2 py-0.5 text-[10px] font-bold ${
+                        selectedCalCell.status === 'APPROVED'
+                          ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                          : selectedCalCell.status === 'REJECTED'
+                            ? 'border-red-200 bg-red-50 text-red-700'
+                            : 'border-amber-200 bg-amber-50 text-amber-700'
+                      }`}
+                    >
+                      {selectedCalCell.status === 'APPROVED'
+                        ? 'Approved'
+                        : selectedCalCell.status === 'REJECTED'
+                          ? 'Rejected'
+                          : 'Pending Admin Approval'}
+                    </span>
+                  ) : selectedCalCell.isSun ? (
+                    <span className="rounded-full border border-slate-200 bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-600">
+                      Weekly Holiday
+                    </span>
+                  ) : (
+                    <span className="text-[10.5px] text-[#64748B]">Working Day · Selected in form</span>
+                  )}
+                  <button
+                    type="button"
+                    aria-label="Close date details"
+                    onClick={() => setSelectedCalDate(null)}
+                    className="rounded p-0.5 text-[#94A3B8] hover:text-[#475569]"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              </div>
+              {selectedCalCell.leave && (
+                <div className="text-[11px] text-[#475569] space-y-0.5">
+                  <p>
+                    <span className="font-semibold text-[#0F172A]">
+                      {selectedCalCell.leave.leaveType}
+                    </span>{' '}
+                    · {selectedCalCell.leave.durationType === 'HALF_DAY' ? 'Half Day' : 'Full Day'} ({selectedCalCell.leave.totalDays}d)
+                  </p>
+                  <p className="text-[#64748B]">Reason: {selectedCalCell.leave.reason}</p>
+                  {selectedCalCell.leave.rejectionReason && (
+                    <p className="text-red-600">
+                      Rejection: {selectedCalCell.leave.rejectionReason}
+                    </p>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
         </div>
       </div>
 
