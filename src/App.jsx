@@ -5,6 +5,7 @@ import { BackToTop } from './components/BackToTop';
 import { Hero } from './components/Hero';
 import { Navbar } from './components/Navbar';
 import { Stats } from './components/Stats';
+import { WinterSnowfall } from './components/WinterSnowfall';
 import { AuthProvider } from './portal/context/AuthContext';
 import {
   FullPageSessionLoader,
@@ -128,6 +129,7 @@ export function App() {
   return (
     <MotionConfig reducedMotion="user">
       <AuthProvider>
+        <WinterSnowfall />
         <Suspense fallback={<FullPageSessionLoader />}>
           <Routes>
           <Route
