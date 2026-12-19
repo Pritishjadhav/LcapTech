@@ -97,10 +97,12 @@ export function EmployeeLeavePanel({ todayISO, onLeaveChanged }: EmployeeLeavePa
   const [err, setErr] = useState('');
   const [msg, setMsg] = useState('');
 
-  // Apply Leave Form
+  // Apply Leave Form (empty by default so employee chooses dates explicitly)
   const [leaveType, setLeaveType] = useState<'PAID' | 'UNPAID'>('PAID');
-  const [fromDate, setFromDate] = useState(todayISO);
-  const [toDate, setToDate] = useState(todayISO);
+  const [fromDate, setFromDate] = useState('');
+  const [toDate, setToDate] = useState('');
+  const [fromFocused, setFromFocused] = useState(false);
+  const [toFocused, setToFocused] = useState(false);
   const [durationType, setDurationType] = useState<'FULL_DAY' | 'HALF_DAY'>('FULL_DAY');
   const [reason, setReason] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -111,11 +113,11 @@ export function EmployeeLeavePanel({ todayISO, onLeaveChanged }: EmployeeLeavePa
   const [selectionPhase, setSelectionPhase] = useState<'idle' | 'start_picked' | 'range_done'>('idle');
 
   const handleClearSelection = useCallback(() => {
-    setFromDate(minSelectableDate);
-    setToDate(minSelectableDate);
+    setFromDate('');
+    setToDate('');
     setSelectionPhase('idle');
     setSelectedCalDate(null);
-  }, [minSelectableDate]);
+  }, []);
 
   const shiftCalMonth = useCallback((delta: number) => {
     setCalMonth((prev) => {
@@ -179,6 +181,10 @@ export function EmployeeLeavePanel({ todayISO, onLeaveChanged }: EmployeeLeavePa
     setErr('');
     setMsg('');
     const effectiveTo = durationType === 'HALF_DAY' ? fromDate : toDate;
+    if (!fromDate || !effectiveTo) {
+      setErr('Please select both From Date and To Date.');
+      return;
+    }
     if (fromDate < minSelectableDate || effectiveTo < minSelectableDate) {
       setErr('Leave cannot be applied for past dates. Please select today or a future date.');
       return;
@@ -202,6 +208,9 @@ export function EmployeeLeavePanel({ todayISO, onLeaveChanged }: EmployeeLeavePa
       });
       setMsg(res.message);
       setReason('');
+      setFromDate('');
+      setToDate('');
+      setSelectionPhase('idle');
       await loadSummary();
       onLeaveChanged?.();
     } catch (e: any) {
@@ -446,34 +455,48 @@ export function EmployeeLeavePanel({ todayISO, onLeaveChanged }: EmployeeLeavePa
             <div>
               <label className="block font-semibold text-[#0F172A] mb-1">From Date</label>
               <input
-                type="date"
+                type={fromDate || fromFocused ? 'date' : 'text'}
                 required
+                placeholder="Select start date"
                 min={minSelectableDate}
                 value={fromDate}
+                onFocus={() => setFromFocused(true)}
+                onBlur={() => setFromFocused(false)}
                 onChange={(e) => {
                   const nextFrom = e.target.value;
                   setFromDate(nextFrom);
-                  if (durationType === 'HALF_DAY' || nextFrom > toDate) {
+                  if (durationType === 'HALF_DAY') {
                     setToDate(nextFrom);
+                    setSelectionPhase(nextFrom ? 'range_done' : 'idle');
+                  } else {
+                    if (toDate && nextFrom > toDate) {
+                      setToDate('');
+                      setSelectionPhase(nextFrom ? 'start_picked' : 'idle');
+                    } else {
+                      setSelectionPhase(nextFrom && toDate ? 'range_done' : nextFrom ? 'start_picked' : 'idle');
+                    }
                   }
-                  setSelectionPhase('range_done');
                 }}
-                className="w-full rounded-xl border border-[#E2E8F0] bg-white px-3 py-2"
+                className="w-full rounded-xl border border-[#E2E8F0] bg-white px-3 py-2 placeholder:text-[#94A3B8]"
               />
             </div>
             <div>
               <label className="block font-semibold text-[#0F172A] mb-1">To Date</label>
               <input
-                type="date"
+                type={effectiveEndISO || toFocused ? 'date' : 'text'}
                 required
+                placeholder="Select end date"
                 disabled={durationType === 'HALF_DAY'}
-                min={fromDate >= minSelectableDate ? fromDate : minSelectableDate}
-                value={durationType === 'HALF_DAY' ? fromDate : toDate}
+                min={fromDate && fromDate >= minSelectableDate ? fromDate : minSelectableDate}
+                value={effectiveEndISO}
+                onFocus={() => setToFocused(true)}
+                onBlur={() => setToFocused(false)}
                 onChange={(e) => {
-                  setToDate(e.target.value);
-                  setSelectionPhase('range_done');
+                  const nextTo = e.target.value;
+                  setToDate(nextTo);
+                  setSelectionPhase(fromDate && nextTo ? 'range_done' : fromDate ? 'start_picked' : 'idle');
                 }}
-                className="w-full rounded-xl border border-[#E2E8F0] bg-white px-3 py-2 disabled:bg-[#F8FAFC]"
+                className="w-full rounded-xl border border-[#E2E8F0] bg-white px-3 py-2 placeholder:text-[#94A3B8] disabled:bg-[#F8FAFC]"
               />
             </div>
           </div>
@@ -505,7 +528,13 @@ export function EmployeeLeavePanel({ todayISO, onLeaveChanged }: EmployeeLeavePa
 
           <button
             type="submit"
-            disabled={submitting || previewDays <= 0}
+            disabled={
+              submitting ||
+              !fromDate ||
+              !effectiveEndISO ||
+              previewDays <= 0 ||
+              reason.trim().length < 5
+            }
             className="inline-flex items-center gap-2 rounded-xl bg-[#1D4ED8] hover:bg-[#1E40AF] px-4 py-2.5 font-bold text-white disabled:opacity-50"
           >
             {submitting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
@@ -567,15 +596,16 @@ export function EmployeeLeavePanel({ todayISO, onLeaveChanged }: EmployeeLeavePa
               if (!cell.iso) return <div key={`empty-${idx}`} className="h-9 sm:h-10" />;
               const isToday = cell.iso === minSelectableDate;
               const isPast = cell.iso < minSelectableDate;
-              const isEndpoint =
+              const isStart = Boolean(fromDate && !isPast && cell.iso === fromDate);
+              const isEnd = Boolean(effectiveEndISO && !isPast && cell.iso === effectiveEndISO);
+              const isEndpoint = isStart || isEnd;
+              const isInRange = Boolean(
                 !isPast &&
-                (cell.iso === fromDate || cell.iso === effectiveEndISO) &&
-                fromDate >= minSelectableDate;
-              const isInRange =
-                !isPast &&
-                fromDate >= minSelectableDate &&
-                cell.iso > fromDate &&
-                cell.iso < effectiveEndISO;
+                  fromDate &&
+                  effectiveEndISO &&
+                  cell.iso > fromDate &&
+                  cell.iso < effectiveEndISO
+              );
               const isDisabled = isPast && !cell.leave;
 
               const tone = isEndpoint
@@ -587,19 +617,16 @@ export function EmployeeLeavePanel({ todayISO, onLeaveChanged }: EmployeeLeavePa
                     : cell.status === 'PENDING_ADMIN_APPROVAL' || cell.status === 'PENDING_MANAGER_APPROVAL'
                       ? `bg-amber-50 border-amber-200 text-amber-800 font-bold ${isPast ? 'opacity-75' : 'hover:bg-amber-100/80'}`
                       : cell.status === 'REJECTED'
-                        ? `bg-red-50 border-red-200 text-red-700 font-semibold ${isPast ? 'opacity-75' : 'hover:bg-red-100/80'}`
+                        ? `bg-rose-50 border-rose-200 text-rose-700 font-semibold ${isPast ? 'opacity-75' : 'hover:bg-rose-100/80'}`
                         : isPast
                           ? 'bg-slate-50/80 border-slate-100 text-slate-300 cursor-not-allowed'
                           : cell.isSun
                             ? 'bg-slate-100/80 border-slate-200/70 text-slate-400 hover:bg-slate-100'
-                            : 'bg-white border-[#E2E8F0] text-[#0F172A] hover:border-[#60A5FA] hover:bg-[#EFF6FF]/60';
+                            : isToday
+                              ? 'bg-white border-[#38BDF8] text-[#0F172A] font-semibold hover:bg-[#F5F3FF] hover:border-[#3B82F6]'
+                              : 'bg-white border-[#E2E8F0] text-[#0F172A] hover:bg-[#F5F3FF] hover:border-[#3B82F6]';
 
-              const todayRing =
-                isToday && !isEndpoint
-                  ? 'ring-2 ring-[#2563EB] ring-offset-1 border-[#2563EB]'
-                  : isToday && isEndpoint
-                    ? 'ring-2 ring-[#93C5FD] ring-offset-1'
-                    : '';
+              const todayRing = isToday && !isEndpoint ? 'ring-1 ring-[#38BDF8]/60' : '';
               const hoverAnim = !shouldReduceMotion && !isPast ? 'hover:-translate-y-0.5' : '';
 
               return (
@@ -621,11 +648,11 @@ export function EmployeeLeavePanel({ todayISO, onLeaveChanged }: EmployeeLeavePa
 
                     if (selectionPhase !== 'start_picked') {
                       setFromDate(cell.iso);
-                      setToDate(cell.iso);
+                      setToDate('');
                       setSelectionPhase('start_picked');
                     } else if (cell.iso < fromDate) {
                       setFromDate(cell.iso);
-                      setToDate(cell.iso);
+                      setToDate('');
                       setSelectionPhase('start_picked');
                     } else {
                       setToDate(cell.iso);
@@ -645,7 +672,7 @@ export function EmployeeLeavePanel({ todayISO, onLeaveChanged }: EmployeeLeavePa
                 >
                   <span>{cell.day}</span>
                   {isToday && (
-                    <span className="absolute bottom-1 h-1 w-1 rounded-full bg-[#2563EB]" />
+                    <span className="absolute bottom-1 h-1 w-1 rounded-full bg-[#0284C7]" />
                   )}
                 </button>
               );
@@ -663,13 +690,13 @@ export function EmployeeLeavePanel({ todayISO, onLeaveChanged }: EmployeeLeavePa
               <span className="h-2.5 w-2.5 rounded-full bg-amber-400" /> Pending
             </span>
             <span className="inline-flex items-center gap-1.5">
-              <span className="h-2.5 w-2.5 rounded-full bg-red-400" /> Rejected
+              <span className="h-2.5 w-2.5 rounded-full bg-rose-400" /> Rejected
             </span>
             <span className="inline-flex items-center gap-1.5">
               <span className="h-2.5 w-2.5 rounded-full bg-slate-300" /> Holiday
             </span>
             <span className="inline-flex items-center gap-1.5">
-              <span className="h-2.5 w-2.5 rounded-full border-2 border-[#2563EB] bg-white" /> Today
+              <span className="h-2.5 w-2.5 rounded-full border border-[#38BDF8] bg-white" /> Today
             </span>
           </div>
 
