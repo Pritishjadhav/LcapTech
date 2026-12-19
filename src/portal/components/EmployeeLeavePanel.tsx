@@ -33,6 +33,30 @@ function getKolkataCurrentMonth(): string {
   return `${y}-${m}`;
 }
 
+function getKolkataTodayISO(): string {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Kolkata',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(new Date());
+}
+
+function formatDateDDMMYYYY(iso: string | null | undefined): string {
+  if (!iso || !/^\d{4}-\d{2}-\d{2}$/.test(iso)) return '—';
+  const [y, m, d] = iso.split('-');
+  return `${d}/${m}/${y}`;
+}
+
+function countCalendarDaysInclusive(fromISO: string, toISO: string): number {
+  if (!fromISO || !toISO || fromISO > toISO) return 0;
+  const [fy, fm, fd] = fromISO.split('-').map(Number);
+  const [ty, tm, td] = toISO.split('-').map(Number);
+  const startMs = Date.UTC(fy, fm - 1, fd);
+  const endMs = Date.UTC(ty, tm - 1, td);
+  return Math.floor((endMs - startMs) / 86400000) + 1;
+}
+
 function countWorkingDaysPreview(fromISO: string, toISO: string, duration: 'FULL_DAY' | 'HALF_DAY'): number {
   if (!fromISO || !toISO || fromISO > toISO) return 0;
   if (duration === 'HALF_DAY') return fromISO === toISO ? 0.5 : 0;
@@ -51,17 +75,17 @@ function countWorkingDaysPreview(fromISO: string, toISO: string, duration: 'FULL
 export function EmployeeLeavePanel({ todayISO, onLeaveChanged }: EmployeeLeavePanelProps) {
   const shouldReduceMotion = Boolean(useReducedMotion());
   const currentMonth = useMemo(() => getKolkataCurrentMonth(), []);
-  const minSelectableDate = useMemo(
-    () =>
-      todayISO ||
-      new Intl.DateTimeFormat('en-CA', {
-        timeZone: 'Asia/Kolkata',
-        year: 'numeric',
-        month: '2-digit',
-        day: '2-digit',
-      }).format(new Date()),
-    [todayISO]
-  );
+  const [liveTodayISO, setLiveTodayISO] = useState<string>(() => getKolkataTodayISO());
+
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      const next = getKolkataTodayISO();
+      setLiveTodayISO((prev) => (prev === next ? prev : next));
+    }, 60000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  const minSelectableDate = liveTodayISO || todayISO;
 
   const [filterMode, setFilterMode] = useState<LeaveFilterMode>('month');
   const [monthWise, setMonthWise] = useState<string>(currentMonth);
@@ -81,9 +105,17 @@ export function EmployeeLeavePanel({ todayISO, onLeaveChanged }: EmployeeLeavePa
   const [reason, setReason] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
-  // Interactive calendar month & selected date details
+  // Interactive calendar month, range selection phase & selected date details
   const [calMonth, setCalMonth] = useState<string>(currentMonth);
   const [selectedCalDate, setSelectedCalDate] = useState<string | null>(null);
+  const [selectionPhase, setSelectionPhase] = useState<'idle' | 'start_picked' | 'range_done'>('idle');
+
+  const handleClearSelection = useCallback(() => {
+    setFromDate(minSelectableDate);
+    setToDate(minSelectableDate);
+    setSelectionPhase('idle');
+    setSelectedCalDate(null);
+  }, [minSelectableDate]);
 
   const shiftCalMonth = useCallback((delta: number) => {
     setCalMonth((prev) => {
@@ -135,6 +167,11 @@ export function EmployeeLeavePanel({ todayISO, onLeaveChanged }: EmployeeLeavePa
   const previewDays = useMemo(
     () => countWorkingDaysPreview(fromDate, durationType === 'HALF_DAY' ? fromDate : toDate, durationType),
     [fromDate, toDate, durationType]
+  );
+  const effectiveEndISO = durationType === 'HALF_DAY' ? fromDate : toDate;
+  const totalCalendarDays = useMemo(
+    () => countCalendarDaysInclusive(fromDate, effectiveEndISO),
+    [fromDate, effectiveEndISO]
   );
 
   const handleApplyLeave = async (e: React.FormEvent) => {
@@ -419,6 +456,7 @@ export function EmployeeLeavePanel({ todayISO, onLeaveChanged }: EmployeeLeavePa
                   if (durationType === 'HALF_DAY' || nextFrom > toDate) {
                     setToDate(nextFrom);
                   }
+                  setSelectionPhase('range_done');
                 }}
                 className="w-full rounded-xl border border-[#E2E8F0] bg-white px-3 py-2"
               />
@@ -431,7 +469,10 @@ export function EmployeeLeavePanel({ todayISO, onLeaveChanged }: EmployeeLeavePa
                 disabled={durationType === 'HALF_DAY'}
                 min={fromDate >= minSelectableDate ? fromDate : minSelectableDate}
                 value={durationType === 'HALF_DAY' ? fromDate : toDate}
-                onChange={(e) => setToDate(e.target.value)}
+                onChange={(e) => {
+                  setToDate(e.target.value);
+                  setSelectionPhase('range_done');
+                }}
                 className="w-full rounded-xl border border-[#E2E8F0] bg-white px-3 py-2 disabled:bg-[#F8FAFC]"
               />
             </div>
@@ -473,12 +514,17 @@ export function EmployeeLeavePanel({ todayISO, onLeaveChanged }: EmployeeLeavePa
         </form>
 
         {/* Interactive Leave Calendar */}
-        <div className="lg:col-span-5 rounded-2xl border border-[#DBEAFE] bg-white p-5 shadow-[0_4px_20px_-4px_rgba(37,99,235,0.08)] space-y-3.5 text-xs">
+        <div className="lg:col-span-5 rounded-2xl border border-[#DBEAFE] bg-white p-5 shadow-[0_4px_20px_-4px_rgba(37,99,235,0.08)] space-y-3 text-xs">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#F1F5F9] pb-3">
-            <h3 className="font-heading text-sm font-bold text-[#0F172A] flex items-center gap-1.5">
-              <CalendarIcon className="w-4 h-4 text-[#1D4ED8]" />
-              <span>Leave Calendar</span>
-            </h3>
+            <div>
+              <h3 className="font-heading text-sm font-bold text-[#0F172A] flex items-center gap-1.5">
+                <CalendarIcon className="w-4 h-4 text-[#1D4ED8]" />
+                <span>Leave Calendar</span>
+              </h3>
+              <p className="mt-0.5 text-[11px] text-[#64748B]">
+                Select your leave start and end dates.
+              </p>
+            </div>
             <div className="flex items-center gap-1">
               <button
                 type="button"
@@ -519,43 +565,82 @@ export function EmployeeLeavePanel({ todayISO, onLeaveChanged }: EmployeeLeavePa
           <div className="grid grid-cols-7 gap-1.5">
             {calendarCells.map((cell, idx) => {
               if (!cell.iso) return <div key={`empty-${idx}`} className="h-9 sm:h-10" />;
-              const isToday = cell.iso === todayISO;
-              const isSelected = cell.iso === selectedCalDate;
-              const tone =
-                cell.status === 'APPROVED'
-                  ? 'bg-emerald-50 border-emerald-200 text-emerald-800 font-bold hover:bg-emerald-100/80'
-                  : cell.status === 'PENDING_ADMIN_APPROVAL' || cell.status === 'PENDING_MANAGER_APPROVAL'
-                    ? 'bg-amber-50 border-amber-200 text-amber-800 font-bold hover:bg-amber-100/80'
-                    : cell.status === 'REJECTED'
-                      ? 'bg-red-50 border-red-200 text-red-700 font-semibold hover:bg-red-100/80'
-                      : cell.isSun
-                        ? 'bg-slate-100/80 border-slate-200/70 text-slate-400 hover:bg-slate-100'
-                        : 'bg-white border-[#E2E8F0] text-[#0F172A] hover:border-[#60A5FA] hover:bg-[#EFF6FF]/60';
-              const todayRing = isToday
-                ? 'ring-2 ring-[#2563EB] ring-offset-1 border-[#2563EB]'
-                : isSelected
-                  ? 'ring-2 ring-[#93C5FD] ring-offset-1'
-                  : '';
-              const hoverAnim = !shouldReduceMotion ? 'hover:-translate-y-0.5' : '';
+              const isToday = cell.iso === minSelectableDate;
+              const isPast = cell.iso < minSelectableDate;
+              const isEndpoint =
+                !isPast &&
+                (cell.iso === fromDate || cell.iso === effectiveEndISO) &&
+                fromDate >= minSelectableDate;
+              const isInRange =
+                !isPast &&
+                fromDate >= minSelectableDate &&
+                cell.iso > fromDate &&
+                cell.iso < effectiveEndISO;
+              const isDisabled = isPast && !cell.leave;
+
+              const tone = isEndpoint
+                ? 'bg-[#DBEAFE] border-2 border-[#1D4ED8] text-[#1E3A8A] font-bold shadow-2xs'
+                : isInRange
+                  ? 'bg-[#EFF6FF] border-[#93C5FD] text-[#1D4ED8] font-semibold'
+                  : cell.status === 'APPROVED'
+                    ? `bg-emerald-50 border-emerald-200 text-emerald-800 font-bold ${isPast ? 'opacity-75' : 'hover:bg-emerald-100/80'}`
+                    : cell.status === 'PENDING_ADMIN_APPROVAL' || cell.status === 'PENDING_MANAGER_APPROVAL'
+                      ? `bg-amber-50 border-amber-200 text-amber-800 font-bold ${isPast ? 'opacity-75' : 'hover:bg-amber-100/80'}`
+                      : cell.status === 'REJECTED'
+                        ? `bg-red-50 border-red-200 text-red-700 font-semibold ${isPast ? 'opacity-75' : 'hover:bg-red-100/80'}`
+                        : isPast
+                          ? 'bg-slate-50/80 border-slate-100 text-slate-300 cursor-not-allowed'
+                          : cell.isSun
+                            ? 'bg-slate-100/80 border-slate-200/70 text-slate-400 hover:bg-slate-100'
+                            : 'bg-white border-[#E2E8F0] text-[#0F172A] hover:border-[#60A5FA] hover:bg-[#EFF6FF]/60';
+
+              const todayRing =
+                isToday && !isEndpoint
+                  ? 'ring-2 ring-[#2563EB] ring-offset-1 border-[#2563EB]'
+                  : isToday && isEndpoint
+                    ? 'ring-2 ring-[#93C5FD] ring-offset-1'
+                    : '';
+              const hoverAnim = !shouldReduceMotion && !isPast ? 'hover:-translate-y-0.5' : '';
+
               return (
                 <button
                   key={cell.iso}
                   type="button"
+                  disabled={isDisabled}
                   onClick={() => {
                     if (!cell.iso) return;
                     setSelectedCalDate(cell.iso);
-                    if (!cell.isSun && cell.iso >= minSelectableDate) {
+                    if (cell.iso < minSelectableDate) return;
+
+                    if (durationType === 'HALF_DAY') {
                       setFromDate(cell.iso);
                       setToDate(cell.iso);
+                      setSelectionPhase('range_done');
+                      return;
+                    }
+
+                    if (selectionPhase !== 'start_picked') {
+                      setFromDate(cell.iso);
+                      setToDate(cell.iso);
+                      setSelectionPhase('start_picked');
+                    } else if (cell.iso < fromDate) {
+                      setFromDate(cell.iso);
+                      setToDate(cell.iso);
+                      setSelectionPhase('start_picked');
+                    } else {
+                      setToDate(cell.iso);
+                      setSelectionPhase('range_done');
                     }
                   }}
                   className={`relative flex h-9 sm:h-10 items-center justify-center rounded-lg border text-xs tabular-nums transition-all duration-150 ${tone} ${todayRing} ${hoverAnim}`}
                   title={
                     cell.status
-                      ? `${cell.iso}: ${cell.status.replace(/_/g, ' ')}`
-                      : cell.isSun
-                        ? `${cell.iso}: Weekly Holiday`
-                        : cell.iso
+                      ? `${formatDateDDMMYYYY(cell.iso)}: ${cell.status.replace(/_/g, ' ')}`
+                      : isPast
+                        ? `${formatDateDDMMYYYY(cell.iso)}: Past date (unavailable)`
+                        : cell.isSun
+                          ? `${formatDateDDMMYYYY(cell.iso)}: Weekly Holiday`
+                          : formatDateDDMMYYYY(cell.iso)
                   }
                 >
                   <span>{cell.day}</span>
@@ -567,7 +652,10 @@ export function EmployeeLeavePanel({ todayISO, onLeaveChanged }: EmployeeLeavePa
             })}
           </div>
 
-          <div className="flex flex-wrap items-center gap-x-3.5 gap-y-1.5 border-t border-[#F1F5F9] pt-2.5 text-[10.5px] text-[#64748B]">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-t border-[#F1F5F9] pt-2.5 text-[10.5px] text-[#64748B]">
+            <span className="inline-flex items-center gap-1.5">
+              <span className="h-2.5 w-2.5 rounded-full border border-[#1D4ED8] bg-[#DBEAFE]" /> Selected
+            </span>
             <span className="inline-flex items-center gap-1.5">
               <span className="h-2.5 w-2.5 rounded-full bg-emerald-400" /> Approved
             </span>
@@ -578,43 +666,67 @@ export function EmployeeLeavePanel({ todayISO, onLeaveChanged }: EmployeeLeavePa
               <span className="h-2.5 w-2.5 rounded-full bg-red-400" /> Rejected
             </span>
             <span className="inline-flex items-center gap-1.5">
-              <span className="h-2.5 w-2.5 rounded-full bg-slate-300" /> Weekly Holiday
+              <span className="h-2.5 w-2.5 rounded-full bg-slate-300" /> Holiday
             </span>
             <span className="inline-flex items-center gap-1.5">
               <span className="h-2.5 w-2.5 rounded-full border-2 border-[#2563EB] bg-white" /> Today
             </span>
           </div>
 
-          {selectedCalCell && (
-            <div className="rounded-xl border border-[#DBEAFE] bg-[#F8FAFC] p-3 space-y-1.5">
+          {/* Selected Leave Summary */}
+          <div className="rounded-xl border border-[#DBEAFE] bg-[#EFF6FF]/45 p-3 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] font-bold text-[#0F172A]">Selected Leave Summary</span>
+              <button
+                type="button"
+                onClick={handleClearSelection}
+                className="text-[11px] font-semibold text-[#1D4ED8] hover:text-[#1E40AF] underline underline-offset-2"
+              >
+                Clear Selection
+              </button>
+            </div>
+            <div className="grid grid-cols-2 gap-x-3 gap-y-1.5 text-[11px]">
+              <div>
+                <span className="text-[#64748B]">Start Date:</span>{' '}
+                <strong className="text-[#0F172A] tabular-nums">{formatDateDDMMYYYY(fromDate)}</strong>
+              </div>
+              <div>
+                <span className="text-[#64748B]">End Date:</span>{' '}
+                <strong className="text-[#0F172A] tabular-nums">{formatDateDDMMYYYY(effectiveEndISO)}</strong>
+              </div>
+              <div>
+                <span className="text-[#64748B]">Calendar Days:</span>{' '}
+                <strong className="text-[#0F172A] tabular-nums">{totalCalendarDays}</strong>
+              </div>
+              <div>
+                <span className="text-[#64748B]">Applicable Leave:</span>{' '}
+                <strong className="text-[#1D4ED8] tabular-nums">{previewDays} day(s)</strong>
+              </div>
+            </div>
+          </div>
+
+          {selectedCalCell && selectedCalCell.leave && (
+            <div className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-3 space-y-1.5">
               <div className="flex items-center justify-between gap-2">
                 <span className="font-semibold text-[#0F172A] tabular-nums">
-                  {selectedCalCell.iso}
+                  {formatDateDDMMYYYY(selectedCalCell.iso)}
                 </span>
                 <div className="flex items-center gap-1.5">
-                  {selectedCalCell.leave ? (
-                    <span
-                      className={`rounded-full border px-2 py-0.5 text-[10px] font-bold ${
-                        selectedCalCell.status === 'APPROVED'
-                          ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
-                          : selectedCalCell.status === 'REJECTED'
-                            ? 'border-red-200 bg-red-50 text-red-700'
-                            : 'border-amber-200 bg-amber-50 text-amber-700'
-                      }`}
-                    >
-                      {selectedCalCell.status === 'APPROVED'
-                        ? 'Approved'
+                  <span
+                    className={`rounded-full border px-2 py-0.5 text-[10px] font-bold ${
+                      selectedCalCell.status === 'APPROVED'
+                        ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
                         : selectedCalCell.status === 'REJECTED'
-                          ? 'Rejected'
-                          : 'Pending Admin Approval'}
-                    </span>
-                  ) : selectedCalCell.isSun ? (
-                    <span className="rounded-full border border-slate-200 bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-600">
-                      Weekly Holiday
-                    </span>
-                  ) : (
-                    <span className="text-[10.5px] text-[#64748B]">Working Day · Selected in form</span>
-                  )}
+                          ? 'border-red-200 bg-red-50 text-red-700'
+                          : 'border-amber-200 bg-amber-50 text-amber-700'
+                    }`}
+                  >
+                    {selectedCalCell.status === 'APPROVED'
+                      ? 'Approved'
+                      : selectedCalCell.status === 'REJECTED'
+                        ? 'Rejected'
+                        : 'Pending Admin Approval'}
+                  </span>
                   <button
                     type="button"
                     aria-label="Close date details"
@@ -625,22 +737,20 @@ export function EmployeeLeavePanel({ todayISO, onLeaveChanged }: EmployeeLeavePa
                   </button>
                 </div>
               </div>
-              {selectedCalCell.leave && (
-                <div className="text-[11px] text-[#475569] space-y-0.5">
-                  <p>
-                    <span className="font-semibold text-[#0F172A]">
-                      {selectedCalCell.leave.leaveType}
-                    </span>{' '}
-                    · {selectedCalCell.leave.durationType === 'HALF_DAY' ? 'Half Day' : 'Full Day'} ({selectedCalCell.leave.totalDays}d)
+              <div className="text-[11px] text-[#475569] space-y-0.5">
+                <p>
+                  <span className="font-semibold text-[#0F172A]">
+                    {selectedCalCell.leave.leaveType}
+                  </span>{' '}
+                  · {selectedCalCell.leave.durationType === 'HALF_DAY' ? 'Half Day' : 'Full Day'} ({selectedCalCell.leave.totalDays}d)
+                </p>
+                <p className="text-[#64748B]">Reason: {selectedCalCell.leave.reason}</p>
+                {selectedCalCell.leave.rejectionReason && (
+                  <p className="text-red-600">
+                    Rejection: {selectedCalCell.leave.rejectionReason}
                   </p>
-                  <p className="text-[#64748B]">Reason: {selectedCalCell.leave.reason}</p>
-                  {selectedCalCell.leave.rejectionReason && (
-                    <p className="text-red-600">
-                      Rejection: {selectedCalCell.leave.rejectionReason}
-                    </p>
-                  )}
-                </div>
-              )}
+                )}
+              </div>
             </div>
           )}
         </div>
