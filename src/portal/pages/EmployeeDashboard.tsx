@@ -10,6 +10,8 @@ import {
   CreditCard,
   Download,
   Edit3,
+  Eye,
+  EyeOff,
   FileSpreadsheet,
   History,
   IndianRupee,
@@ -164,6 +166,9 @@ export function EmployeeDashboard() {
   const [profileMsg, setProfileMsg] = useState('');
   const [profileErr, setProfileErr] = useState('');
   const [savingProfile, setSavingProfile] = useState(false);
+  const [revealedFields, setRevealedFields] = useState<Record<string, string>>({});
+  const [revealingField, setRevealingField] = useState<string | null>(null);
+  const initialProfileSnapshotRef = useRef<Record<string, any> | null>(null);
 
   // Work logs state
   const shouldReduceMotion = useReducedMotion();
@@ -294,7 +299,7 @@ export function EmployeeDashboard() {
       if (silent && profileDirtyRef.current) {
         return;
       }
-      setProfileForm({
+      const nextForm = {
         fullName: res.profile.fullName || '',
         gender: res.profile.gender || 'Prefer Not to Say',
         aadhaarNumber: '',
@@ -319,7 +324,9 @@ export function EmployeeDashboard() {
         accountNumber: '',
         confirmAccountNumber: '',
         ifscCode: res.profile.bankDetails?.ifscCode || '',
-      });
+      };
+      initialProfileSnapshotRef.current = nextForm;
+      setProfileForm(nextForm);
       setProfileDirty(false);
       // Enter edit mode automatically if profile isn't complete yet
       if (!silent && res.profile.profileCompletionPercent < 100 && !res.profile.hasAadhaar) {
@@ -522,6 +529,32 @@ export function EmployeeDashboard() {
     }
   };
 
+  const toggleRevealSensitiveField = async (
+    field: 'aadhaar' | 'pan' | 'uan' | 'pf' | 'esic' | 'bankAccount'
+  ) => {
+    if (revealedFields[field] !== undefined) {
+      setRevealedFields((prev) => {
+        const next = { ...prev };
+        delete next[field];
+        return next;
+      });
+      return;
+    }
+    setRevealingField(field);
+    setProfileErr('');
+    try {
+      const res = await apiRequest<{ field: string; value: string }>('/api/employee/profile/reveal', {
+        method: 'POST',
+        body: { field },
+      });
+      setRevealedFields((prev) => ({ ...prev, [field]: res.value || 'Not Provided' }));
+    } catch (err: any) {
+      setProfileErr(err?.message || 'Unable to reveal sensitive field.');
+    } finally {
+      setRevealingField(null);
+    }
+  };
+
   const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
     setProfileErr('');
@@ -530,21 +563,48 @@ export function EmployeeDashboard() {
       setProfileErr('Bank account number and confirmation do not match.');
       return;
     }
+
+    const base = initialProfileSnapshotRef.current || {};
+    const changedPayload: Record<string, any> = {};
+    const keys = Object.keys(profileForm) as Array<keyof typeof profileForm>;
+    for (const k of keys) {
+      if (k === 'confirmAccountNumber') continue;
+      const curVal = profileForm[k];
+      const prevVal = base[k];
+      if (curVal !== prevVal) {
+        if (k === 'panNumber' && typeof curVal === 'string') {
+          changedPayload[k] = curVal.toUpperCase();
+        } else if (k === 'ifscCode' && typeof curVal === 'string') {
+          changedPayload[k] = curVal.toUpperCase();
+        } else {
+          changedPayload[k] = curVal;
+        }
+      }
+    }
+    if (changedPayload.accountNumber) {
+      changedPayload.confirmAccountNumber = profileForm.confirmAccountNumber;
+    }
+
+    if (Object.keys(changedPayload).length === 0) {
+      setProfileEditing(false);
+      setProfileDirty(false);
+      setRevealedFields({});
+      setProfileMsg('No changes made.');
+      return;
+    }
+
     setSavingProfile(true);
     try {
       const res = await apiRequest<{ message: string }>('/api/employee/profile', {
-        method: 'PUT',
-        body: {
-          ...profileForm,
-          panNumber: profileForm.panNumber.toUpperCase(),
-          ifscCode: profileForm.ifscCode.toUpperCase(),
-        },
+        method: 'PATCH',
+        body: changedPayload,
       });
       setProfileMsg(res.message);
       setProfileEditing(false);
       setProfileDirty(false);
-      await loadProfile();
-      await loadOverview();
+      setRevealedFields({});
+      await loadProfile(true);
+      await loadOverview(true);
       await refreshUser();
     } catch (err: any) {
       setProfileErr(err.message || 'Unable to save profile.');
@@ -816,6 +876,8 @@ export function EmployeeDashboard() {
                 onClick={() => {
                   setProfileEditing(true);
                   setProfileMsg('');
+                  setProfileErr('');
+                  loadProfile(true);
                 }}
                 className="inline-flex items-center gap-2 rounded-xl bg-[#1D4ED8] hover:bg-[#1E40AF] px-4 py-2 text-xs font-semibold text-white"
               >
@@ -917,17 +979,36 @@ export function EmployeeDashboard() {
                 </div>
 
                 <div>
-                  <label className="block text-xs font-semibold text-[#0F172A] mb-1">
-                    Aadhaar Number (12 digits)
-                  </label>
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="text-xs font-semibold text-[#0F172A]">
+                      Aadhaar Number (12 digits)
+                    </label>
+                    {profileData?.hasAadhaar && (
+                      <button
+                        type="button"
+                        onClick={() => toggleRevealSensitiveField('aadhaar')}
+                        disabled={revealingField === 'aadhaar'}
+                        className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#1D4ED8] hover:text-[#1E40AF]"
+                      >
+                        {revealedFields.aadhaar !== undefined ? (
+                          <EyeOff className="h-3.5 w-3.5" />
+                        ) : (
+                          <Eye className="h-3.5 w-3.5" />
+                        )}
+                        <span>{revealedFields.aadhaar !== undefined ? 'Hide' : 'Show'}</span>
+                      </button>
+                    )}
+                  </div>
                   <input
                     type="text"
                     disabled={!profileEditing}
                     maxLength={12}
                     placeholder={
-                      profileData?.aadhaarMasked
-                        ? `Saved: ${profileData.aadhaarMasked} (leave blank to keep)`
-                        : '123456789012'
+                      revealedFields.aadhaar !== undefined
+                        ? `Saved: ${revealedFields.aadhaar}`
+                        : profileData?.aadhaarMasked
+                          ? `Saved: ${profileData.aadhaarMasked} (leave blank to keep)`
+                          : '123456789012'
                     }
                     value={profileForm.aadhaarNumber}
                     onChange={(e) => {
@@ -942,17 +1023,36 @@ export function EmployeeDashboard() {
                 </div>
 
                 <div>
-                  <label className="block text-xs font-semibold text-[#0F172A] mb-1">
-                    PAN Number (ABCDE1234F)
-                  </label>
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="text-xs font-semibold text-[#0F172A]">
+                      PAN Number (ABCDE1234F)
+                    </label>
+                    {profileData?.hasPan && (
+                      <button
+                        type="button"
+                        onClick={() => toggleRevealSensitiveField('pan')}
+                        disabled={revealingField === 'pan'}
+                        className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#1D4ED8] hover:text-[#1E40AF]"
+                      >
+                        {revealedFields.pan !== undefined ? (
+                          <EyeOff className="h-3.5 w-3.5" />
+                        ) : (
+                          <Eye className="h-3.5 w-3.5" />
+                        )}
+                        <span>{revealedFields.pan !== undefined ? 'Hide' : 'Show'}</span>
+                      </button>
+                    )}
+                  </div>
                   <input
                     type="text"
                     disabled={!profileEditing}
                     maxLength={10}
                     placeholder={
-                      profileData?.panMasked
-                        ? `Saved: ${profileData.panMasked} (leave blank to keep)`
-                        : 'ABCDE1234F'
+                      revealedFields.pan !== undefined
+                        ? `Saved: ${revealedFields.pan}`
+                        : profileData?.panMasked
+                          ? `Saved: ${profileData.panMasked} (leave blank to keep)`
+                          : 'ABCDE1234F'
                     }
                     value={profileForm.panNumber}
                     onChange={(e) => {
@@ -968,22 +1068,39 @@ export function EmployeeDashboard() {
                     <label className="text-xs font-semibold text-[#0F172A]">
                       UAN Number (12 digits)
                     </label>
-                    <label className="inline-flex items-center gap-1.5 text-[11px] text-[#475569]">
-                      <input
-                        type="checkbox"
-                        disabled={!profileEditing}
-                        checked={profileForm.uanNotApplicable}
-                        onChange={(e) => {
-                          setProfileDirty(true);
-                          setProfileForm({
-                            ...profileForm,
-                            uanNotApplicable: e.target.checked,
-                            uanNumber: e.target.checked ? '' : profileForm.uanNumber,
-                          });
-                        }}
-                      />
-                      <span>N/A</span>
-                    </label>
+                    <div className="flex items-center gap-2.5">
+                      {profileData?.hasUan && !profileForm.uanNotApplicable && (
+                        <button
+                          type="button"
+                          onClick={() => toggleRevealSensitiveField('uan')}
+                          disabled={revealingField === 'uan'}
+                          className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#1D4ED8] hover:text-[#1E40AF]"
+                        >
+                          {revealedFields.uan !== undefined ? (
+                            <EyeOff className="h-3.5 w-3.5" />
+                          ) : (
+                            <Eye className="h-3.5 w-3.5" />
+                          )}
+                          <span>{revealedFields.uan !== undefined ? 'Hide' : 'Show'}</span>
+                        </button>
+                      )}
+                      <label className="inline-flex items-center gap-1.5 text-[11px] text-[#475569]">
+                        <input
+                          type="checkbox"
+                          disabled={!profileEditing}
+                          checked={profileForm.uanNotApplicable}
+                          onChange={(e) => {
+                            setProfileDirty(true);
+                            setProfileForm({
+                              ...profileForm,
+                              uanNotApplicable: e.target.checked,
+                              uanNumber: e.target.checked ? '' : profileForm.uanNumber,
+                            });
+                          }}
+                        />
+                        <span>N/A</span>
+                      </label>
+                    </div>
                   </div>
                   <input
                     type="text"
@@ -992,9 +1109,11 @@ export function EmployeeDashboard() {
                     placeholder={
                       profileForm.uanNotApplicable
                         ? 'Marked as Not Applicable'
-                        : profileData?.uanMasked
-                          ? `Saved: ${profileData.uanMasked}`
-                          : '12-digit UAN'
+                        : revealedFields.uan !== undefined
+                          ? `Saved: ${revealedFields.uan}`
+                          : profileData?.uanMasked
+                            ? `Saved: ${profileData.uanMasked}`
+                            : '12-digit UAN'
                     }
                     value={profileForm.uanNumber}
                     onChange={(e) => {
@@ -1011,22 +1130,39 @@ export function EmployeeDashboard() {
                 <div>
                   <div className="flex items-center justify-between mb-1">
                     <label className="text-xs font-semibold text-[#0F172A]">PF Account Number</label>
-                    <label className="inline-flex items-center gap-1.5 text-[11px] text-[#475569]">
-                      <input
-                        type="checkbox"
-                        disabled={!profileEditing}
-                        checked={profileForm.pfNotApplicable}
-                        onChange={(e) => {
-                          setProfileDirty(true);
-                          setProfileForm({
-                            ...profileForm,
-                            pfNotApplicable: e.target.checked,
-                            pfNumber: e.target.checked ? '' : profileForm.pfNumber,
-                          });
-                        }}
-                      />
-                      <span>N/A</span>
-                    </label>
+                    <div className="flex items-center gap-2.5">
+                      {profileData?.hasPf && !profileForm.pfNotApplicable && (
+                        <button
+                          type="button"
+                          onClick={() => toggleRevealSensitiveField('pf')}
+                          disabled={revealingField === 'pf'}
+                          className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#1D4ED8] hover:text-[#1E40AF]"
+                        >
+                          {revealedFields.pf !== undefined ? (
+                            <EyeOff className="h-3.5 w-3.5" />
+                          ) : (
+                            <Eye className="h-3.5 w-3.5" />
+                          )}
+                          <span>{revealedFields.pf !== undefined ? 'Hide' : 'Show'}</span>
+                        </button>
+                      )}
+                      <label className="inline-flex items-center gap-1.5 text-[11px] text-[#475569]">
+                        <input
+                          type="checkbox"
+                          disabled={!profileEditing}
+                          checked={profileForm.pfNotApplicable}
+                          onChange={(e) => {
+                            setProfileDirty(true);
+                            setProfileForm({
+                              ...profileForm,
+                              pfNotApplicable: e.target.checked,
+                              pfNumber: e.target.checked ? '' : profileForm.pfNumber,
+                            });
+                          }}
+                        />
+                        <span>N/A</span>
+                      </label>
+                    </div>
                   </div>
                   <input
                     type="text"
@@ -1034,9 +1170,11 @@ export function EmployeeDashboard() {
                     placeholder={
                       profileForm.pfNotApplicable
                         ? 'Marked as Not Applicable'
-                        : profileData?.pfMasked
-                          ? `Saved: ${profileData.pfMasked}`
-                          : 'MH/PUN/1234567'
+                        : revealedFields.pf !== undefined
+                          ? `Saved: ${revealedFields.pf}`
+                          : profileData?.pfMasked
+                            ? `Saved: ${profileData.pfMasked}`
+                            : 'MH/PUN/1234567'
                     }
                     value={profileForm.pfNumber}
                     onChange={(e) => {
@@ -1049,22 +1187,39 @@ export function EmployeeDashboard() {
                 <div>
                   <div className="flex items-center justify-between mb-1">
                     <label className="text-xs font-semibold text-[#0F172A]">ESIC Number</label>
-                    <label className="inline-flex items-center gap-1.5 text-[11px] text-[#475569]">
-                      <input
-                        type="checkbox"
-                        disabled={!profileEditing}
-                        checked={profileForm.esicNotApplicable}
-                        onChange={(e) => {
-                          setProfileDirty(true);
-                          setProfileForm({
-                            ...profileForm,
-                            esicNotApplicable: e.target.checked,
-                            esicNumber: e.target.checked ? '' : profileForm.esicNumber,
-                          });
-                        }}
-                      />
-                      <span>N/A</span>
-                    </label>
+                    <div className="flex items-center gap-2.5">
+                      {profileData?.hasEsic && !profileForm.esicNotApplicable && (
+                        <button
+                          type="button"
+                          onClick={() => toggleRevealSensitiveField('esic')}
+                          disabled={revealingField === 'esic'}
+                          className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#1D4ED8] hover:text-[#1E40AF]"
+                        >
+                          {revealedFields.esic !== undefined ? (
+                            <EyeOff className="h-3.5 w-3.5" />
+                          ) : (
+                            <Eye className="h-3.5 w-3.5" />
+                          )}
+                          <span>{revealedFields.esic !== undefined ? 'Hide' : 'Show'}</span>
+                        </button>
+                      )}
+                      <label className="inline-flex items-center gap-1.5 text-[11px] text-[#475569]">
+                        <input
+                          type="checkbox"
+                          disabled={!profileEditing}
+                          checked={profileForm.esicNotApplicable}
+                          onChange={(e) => {
+                            setProfileDirty(true);
+                            setProfileForm({
+                              ...profileForm,
+                              esicNotApplicable: e.target.checked,
+                              esicNumber: e.target.checked ? '' : profileForm.esicNumber,
+                            });
+                          }}
+                        />
+                        <span>N/A</span>
+                      </label>
+                    </div>
                   </div>
                   <input
                     type="text"
@@ -1072,9 +1227,11 @@ export function EmployeeDashboard() {
                     placeholder={
                       profileForm.esicNotApplicable
                         ? 'Marked as Not Applicable'
-                        : profileData?.esicMasked
-                          ? `Saved: ${profileData.esicMasked}`
-                          : '10-17 digit ESIC number'
+                        : revealedFields.esic !== undefined
+                          ? `Saved: ${revealedFields.esic}`
+                          : profileData?.esicMasked
+                            ? `Saved: ${profileData.esicMasked}`
+                            : '10-17 digit ESIC number'
                     }
                     value={profileForm.esicNumber}
                     onChange={(e) => {
@@ -1119,10 +1276,29 @@ export function EmployeeDashboard() {
 
               {/* Persistent Document & Photo Uploads */}
               <div className="mt-4 pt-4 border-t border-[#F1F5F9] grid grid-cols-1 md:grid-cols-3 gap-4">
-                <div className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-3">
-                  <p className="text-xs font-semibold text-[#0F172A]">Profile Photograph</p>
-                  <p className="text-[11px] text-[#64748B] mb-2">
-                    {profileData?.profilePhotoUrl ? 'Photo uploaded & saved' : 'PNG/JPG/WebP up to 2MB'}
+                <div className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-3 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-xs font-semibold text-[#0F172A]">Profile Photograph</p>
+                    {profileData?.profilePhotoUrl && (
+                      <a
+                        href={profileData.profilePhotoUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-[11px] font-semibold text-[#1D4ED8] hover:underline"
+                      >
+                        View
+                      </a>
+                    )}
+                  </div>
+                  {profileData?.profilePhotoUrl && (
+                    <img
+                      src={profileData.profilePhotoUrl}
+                      alt="Profile preview"
+                      className="h-12 w-12 rounded-xl border border-[#E2E8F0] object-cover"
+                    />
+                  )}
+                  <p className="text-[11px] text-[#64748B]">
+                    {profileData?.profilePhotoUrl ? 'Photo saved · Replace optional' : 'PNG/JPG/WebP up to 2MB'}
                   </p>
                   <input
                     type="file"
@@ -1135,9 +1311,21 @@ export function EmployeeDashboard() {
                     className="block w-full text-[11px] text-[#475569]"
                   />
                 </div>
-                <div className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-3">
-                  <p className="text-xs font-semibold text-[#0F172A]">Aadhaar Document</p>
-                  <p className="text-[11px] text-[#64748B] mb-2 truncate">
+                <div className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-3 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-xs font-semibold text-[#0F172A]">Aadhaar Document</p>
+                    {profileData?.aadhaarDocUrl && (
+                      <a
+                        href={profileData.aadhaarDocUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-[11px] font-semibold text-[#1D4ED8] hover:underline"
+                      >
+                        View
+                      </a>
+                    )}
+                  </div>
+                  <p className="text-[11px] text-[#64748B] truncate">
                     {profileData?.aadhaarDocName || 'PNG/JPG/PDF up to 2MB'}
                   </p>
                   <input
@@ -1151,9 +1339,21 @@ export function EmployeeDashboard() {
                     className="block w-full text-[11px] text-[#475569]"
                   />
                 </div>
-                <div className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-3">
-                  <p className="text-xs font-semibold text-[#0F172A]">PAN Document</p>
-                  <p className="text-[11px] text-[#64748B] mb-2 truncate">
+                <div className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-3 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-xs font-semibold text-[#0F172A]">PAN Document</p>
+                    {profileData?.panDocUrl && (
+                      <a
+                        href={profileData.panDocUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-[11px] font-semibold text-[#1D4ED8] hover:underline"
+                      >
+                        View
+                      </a>
+                    )}
+                  </div>
+                  <p className="text-[11px] text-[#64748B] truncate">
                     {profileData?.panDocName || 'PNG/JPG/PDF up to 2MB'}
                   </p>
                   <input
@@ -1243,44 +1443,6 @@ export function EmployeeDashboard() {
                   />
                 </div>
                 <div>
-                  <div className="flex items-center justify-between mb-1">
-                    <label className="text-xs font-semibold text-[#0F172A]">ESIC Number</label>
-                    <label className="inline-flex items-center gap-1.5 text-[11px] text-[#475569]">
-                      <input
-                        type="checkbox"
-                        disabled={!profileEditing}
-                        checked={profileForm.esicNotApplicable}
-                        onChange={(e) => {
-                          setProfileDirty(true);
-                          setProfileForm({
-                            ...profileForm,
-                            esicNotApplicable: e.target.checked,
-                            esicNumber: e.target.checked ? '' : profileForm.esicNumber,
-                          });
-                        }}
-                      />
-                      <span>N/A</span>
-                    </label>
-                  </div>
-                  <input
-                    type="text"
-                    disabled={!profileEditing || profileForm.esicNotApplicable}
-                    placeholder={
-                      profileForm.esicNotApplicable
-                        ? 'Marked as Not Applicable'
-                        : profileData?.esicMasked
-                          ? `Saved: ${profileData.esicMasked}`
-                          : '10-17 digit ESIC number'
-                    }
-                    value={profileForm.esicNumber}
-                    onChange={(e) => {
-                      setProfileDirty(true);
-                      setProfileForm({ ...profileForm, esicNumber: e.target.value });
-                    }}
-                    className="w-full rounded-xl border border-[#E2E8F0] px-3.5 py-2 text-sm disabled:bg-[#F8FAFC]"
-                  />
-                </div>
-                <div>
                   <label className="block text-xs font-semibold text-[#0F172A] mb-1">
                     Department
                   </label>
@@ -1328,44 +1490,6 @@ export function EmployeeDashboard() {
                   />
                 </div>
                 <div>
-                  <div className="flex items-center justify-between mb-1">
-                    <label className="text-xs font-semibold text-[#0F172A]">ESIC Number</label>
-                    <label className="inline-flex items-center gap-1.5 text-[11px] text-[#475569]">
-                      <input
-                        type="checkbox"
-                        disabled={!profileEditing}
-                        checked={profileForm.esicNotApplicable}
-                        onChange={(e) => {
-                          setProfileDirty(true);
-                          setProfileForm({
-                            ...profileForm,
-                            esicNotApplicable: e.target.checked,
-                            esicNumber: e.target.checked ? '' : profileForm.esicNumber,
-                          });
-                        }}
-                      />
-                      <span>N/A</span>
-                    </label>
-                  </div>
-                  <input
-                    type="text"
-                    disabled={!profileEditing || profileForm.esicNotApplicable}
-                    placeholder={
-                      profileForm.esicNotApplicable
-                        ? 'Marked as Not Applicable'
-                        : profileData?.esicMasked
-                          ? `Saved: ${profileData.esicMasked}`
-                          : '10-17 digit ESIC number'
-                    }
-                    value={profileForm.esicNumber}
-                    onChange={(e) => {
-                      setProfileDirty(true);
-                      setProfileForm({ ...profileForm, esicNumber: e.target.value });
-                    }}
-                    className="w-full rounded-xl border border-[#E2E8F0] px-3.5 py-2 text-sm disabled:bg-[#F8FAFC]"
-                  />
-                </div>
-                <div>
                   <label className="block text-xs font-semibold text-[#0F172A] mb-1">Bank Name</label>
                   <input
                     type="text"
@@ -1382,53 +1506,34 @@ export function EmployeeDashboard() {
                 </div>
                 <div>
                   <div className="flex items-center justify-between mb-1">
-                    <label className="text-xs font-semibold text-[#0F172A]">ESIC Number</label>
-                    <label className="inline-flex items-center gap-1.5 text-[11px] text-[#475569]">
-                      <input
-                        type="checkbox"
-                        disabled={!profileEditing}
-                        checked={profileForm.esicNotApplicable}
-                        onChange={(e) => {
-                          setProfileDirty(true);
-                          setProfileForm({
-                            ...profileForm,
-                            esicNotApplicable: e.target.checked,
-                            esicNumber: e.target.checked ? '' : profileForm.esicNumber,
-                          });
-                        }}
-                      />
-                      <span>N/A</span>
+                    <label className="text-xs font-semibold text-[#0F172A]">
+                      Bank Account Number
                     </label>
+                    {profileData?.bankDetails?.accountNumberMasked && (
+                      <button
+                        type="button"
+                        onClick={() => toggleRevealSensitiveField('bankAccount')}
+                        disabled={revealingField === 'bankAccount'}
+                        className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#1D4ED8] hover:text-[#1E40AF]"
+                      >
+                        {revealedFields.bankAccount !== undefined ? (
+                          <EyeOff className="h-3.5 w-3.5" />
+                        ) : (
+                          <Eye className="h-3.5 w-3.5" />
+                        )}
+                        <span>{revealedFields.bankAccount !== undefined ? 'Hide' : 'Show'}</span>
+                      </button>
+                    )}
                   </div>
-                  <input
-                    type="text"
-                    disabled={!profileEditing || profileForm.esicNotApplicable}
-                    placeholder={
-                      profileForm.esicNotApplicable
-                        ? 'Marked as Not Applicable'
-                        : profileData?.esicMasked
-                          ? `Saved: ${profileData.esicMasked}`
-                          : '10-17 digit ESIC number'
-                    }
-                    value={profileForm.esicNumber}
-                    onChange={(e) => {
-                      setProfileDirty(true);
-                      setProfileForm({ ...profileForm, esicNumber: e.target.value });
-                    }}
-                    className="w-full rounded-xl border border-[#E2E8F0] px-3.5 py-2 text-sm disabled:bg-[#F8FAFC]"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-[#0F172A] mb-1">
-                    Bank Account Number
-                  </label>
                   <input
                     type="password"
                     disabled={!profileEditing}
                     placeholder={
-                      profileData?.bankDetails?.accountNumberMasked
-                        ? `Saved: ${profileData.bankDetails.accountNumberMasked} (leave blank to keep)`
-                        : '9 to 18 digits'
+                      revealedFields.bankAccount !== undefined
+                        ? `Saved: ${revealedFields.bankAccount}`
+                        : profileData?.bankDetails?.accountNumberMasked
+                          ? `Saved: ${profileData.bankDetails.accountNumberMasked} (leave blank to keep)`
+                          : '9 to 18 digits'
                     }
                     value={profileForm.accountNumber}
                     onChange={(e) => {
@@ -1437,44 +1542,6 @@ export function EmployeeDashboard() {
                         ...profileForm,
                         accountNumber: e.target.value.replace(/\D/g, ''),
                       });
-                    }}
-                    className="w-full rounded-xl border border-[#E2E8F0] px-3.5 py-2 text-sm disabled:bg-[#F8FAFC]"
-                  />
-                </div>
-                <div>
-                  <div className="flex items-center justify-between mb-1">
-                    <label className="text-xs font-semibold text-[#0F172A]">ESIC Number</label>
-                    <label className="inline-flex items-center gap-1.5 text-[11px] text-[#475569]">
-                      <input
-                        type="checkbox"
-                        disabled={!profileEditing}
-                        checked={profileForm.esicNotApplicable}
-                        onChange={(e) => {
-                          setProfileDirty(true);
-                          setProfileForm({
-                            ...profileForm,
-                            esicNotApplicable: e.target.checked,
-                            esicNumber: e.target.checked ? '' : profileForm.esicNumber,
-                          });
-                        }}
-                      />
-                      <span>N/A</span>
-                    </label>
-                  </div>
-                  <input
-                    type="text"
-                    disabled={!profileEditing || profileForm.esicNotApplicable}
-                    placeholder={
-                      profileForm.esicNotApplicable
-                        ? 'Marked as Not Applicable'
-                        : profileData?.esicMasked
-                          ? `Saved: ${profileData.esicMasked}`
-                          : '10-17 digit ESIC number'
-                    }
-                    value={profileForm.esicNumber}
-                    onChange={(e) => {
-                      setProfileDirty(true);
-                      setProfileForm({ ...profileForm, esicNumber: e.target.value });
                     }}
                     className="w-full rounded-xl border border-[#E2E8F0] px-3.5 py-2 text-sm disabled:bg-[#F8FAFC]"
                   />
@@ -1494,44 +1561,6 @@ export function EmployeeDashboard() {
                         ...profileForm,
                         confirmAccountNumber: e.target.value.replace(/\D/g, ''),
                       });
-                    }}
-                    className="w-full rounded-xl border border-[#E2E8F0] px-3.5 py-2 text-sm disabled:bg-[#F8FAFC]"
-                  />
-                </div>
-                <div>
-                  <div className="flex items-center justify-between mb-1">
-                    <label className="text-xs font-semibold text-[#0F172A]">ESIC Number</label>
-                    <label className="inline-flex items-center gap-1.5 text-[11px] text-[#475569]">
-                      <input
-                        type="checkbox"
-                        disabled={!profileEditing}
-                        checked={profileForm.esicNotApplicable}
-                        onChange={(e) => {
-                          setProfileDirty(true);
-                          setProfileForm({
-                            ...profileForm,
-                            esicNotApplicable: e.target.checked,
-                            esicNumber: e.target.checked ? '' : profileForm.esicNumber,
-                          });
-                        }}
-                      />
-                      <span>N/A</span>
-                    </label>
-                  </div>
-                  <input
-                    type="text"
-                    disabled={!profileEditing || profileForm.esicNotApplicable}
-                    placeholder={
-                      profileForm.esicNotApplicable
-                        ? 'Marked as Not Applicable'
-                        : profileData?.esicMasked
-                          ? `Saved: ${profileData.esicMasked}`
-                          : '10-17 digit ESIC number'
-                    }
-                    value={profileForm.esicNumber}
-                    onChange={(e) => {
-                      setProfileDirty(true);
-                      setProfileForm({ ...profileForm, esicNumber: e.target.value });
                     }}
                     className="w-full rounded-xl border border-[#E2E8F0] px-3.5 py-2 text-sm disabled:bg-[#F8FAFC]"
                   />
@@ -1571,44 +1600,6 @@ export function EmployeeDashboard() {
                   />
                 </div>
                 <div>
-                  <div className="flex items-center justify-between mb-1">
-                    <label className="text-xs font-semibold text-[#0F172A]">ESIC Number</label>
-                    <label className="inline-flex items-center gap-1.5 text-[11px] text-[#475569]">
-                      <input
-                        type="checkbox"
-                        disabled={!profileEditing}
-                        checked={profileForm.esicNotApplicable}
-                        onChange={(e) => {
-                          setProfileDirty(true);
-                          setProfileForm({
-                            ...profileForm,
-                            esicNotApplicable: e.target.checked,
-                            esicNumber: e.target.checked ? '' : profileForm.esicNumber,
-                          });
-                        }}
-                      />
-                      <span>N/A</span>
-                    </label>
-                  </div>
-                  <input
-                    type="text"
-                    disabled={!profileEditing || profileForm.esicNotApplicable}
-                    placeholder={
-                      profileForm.esicNotApplicable
-                        ? 'Marked as Not Applicable'
-                        : profileData?.esicMasked
-                          ? `Saved: ${profileData.esicMasked}`
-                          : '10-17 digit ESIC number'
-                    }
-                    value={profileForm.esicNumber}
-                    onChange={(e) => {
-                      setProfileDirty(true);
-                      setProfileForm({ ...profileForm, esicNumber: e.target.value });
-                    }}
-                    className="w-full rounded-xl border border-[#E2E8F0] px-3.5 py-2 text-sm disabled:bg-[#F8FAFC]"
-                  />
-                </div>
-                <div>
                   <label className="block text-xs font-semibold text-[#0F172A] mb-1">
                     Account Type
                   </label>
@@ -1632,9 +1623,16 @@ export function EmployeeDashboard() {
                 <button
                   type="button"
                   onClick={() => {
+                    if (profileDirty && !window.confirm('Discard unsaved profile changes?')) {
+                      return;
+                    }
+                    if (initialProfileSnapshotRef.current) {
+                      setProfileForm(initialProfileSnapshotRef.current as any);
+                    }
                     setProfileEditing(false);
                     setProfileDirty(false);
-                    loadProfile();
+                    setRevealedFields({});
+                    setProfileErr('');
                   }}
                   className="rounded-xl border border-[#E2E8F0] bg-white px-5 py-2.5 text-xs font-semibold text-[#475569] hover:text-[#0F172A]"
                 >
@@ -1646,7 +1644,7 @@ export function EmployeeDashboard() {
                   className="inline-flex items-center gap-2 rounded-xl bg-[#1D4ED8] hover:bg-[#1E40AF] px-6 py-2.5 text-xs font-semibold text-white disabled:opacity-60"
                 >
                   {savingProfile ? <Loader2 className="w-4 h-4 animate-spin" /> : null}
-                  <span>Save Profile</span>
+                  <span>Save Changes</span>
                 </button>
               </div>
             )}

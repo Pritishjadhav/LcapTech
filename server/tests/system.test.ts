@@ -577,6 +577,43 @@ describe('LCAPTECH Employee Management & Payroll System (E2E API + DB)', () => {
       expect(goodReveal.body.panNumber).toBe('ABCDE1234F');
       expect(goodReveal.body.bankAccountNumber).toBe('987654321012');
     }
+
+    // Employee self-reveal & partial profile update (preserving unchanged DB fields)
+    const empRevealAadhaar = await request(app)
+      .post('/api/employee/profile/reveal')
+      .set('Cookie', empCookie)
+      .send({ field: 'aadhaar' });
+    expect(empRevealAadhaar.status).toBe(200);
+    expect(empRevealAadhaar.body.value).toBe('123456789012');
+
+    const empRevealBank = await request(app)
+      .post('/api/employee/profile/reveal')
+      .set('Cookie', empCookie)
+      .send({ field: 'bankAccount' });
+    expect(empRevealBank.status).toBe(200);
+    expect(empRevealBank.body.value).toBe('987654321012');
+
+    const noOpPatch = await request(app)
+      .patch('/api/employee/profile')
+      .set('Cookie', empCookie)
+      .send({});
+    expect(noOpPatch.status).toBe(200);
+    expect(noOpPatch.body.unchanged).toBe(true);
+
+    const partialPhonePatch = await request(app)
+      .patch('/api/employee/profile')
+      .set('Cookie', empCookie)
+      .send({ phoneNumber: '+91 9822011223' });
+    expect(partialPhonePatch.status).toBe(200);
+
+    const afterPartialRes = await request(app)
+      .get('/api/employee/profile')
+      .set('Cookie', empCookie);
+    expect(afterPartialRes.status).toBe(200);
+    expect(afterPartialRes.body.profile.phoneNumber).toBe('+91 9822011223');
+    expect(afterPartialRes.body.profile.aadhaarMasked).toBe('XXXX-XXXX-9012');
+    expect(afterPartialRes.body.profile.bankDetails.bankName).toBe('HDFC Bank');
+    expect(afterPartialRes.body.profile.profileCompletionPercent).toBe(100);
   });
 
   it('rejects future dates, enforces duplicate work log rule, and enforces two-stage manager + admin approval workflow', async () => {

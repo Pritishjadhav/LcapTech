@@ -40,74 +40,81 @@ export const changePasswordSchema = z
     path: ['confirmNewPassword'],
   });
 
-export const employeeProfileSchema = z
-  .object({
-    fullName: z.string().trim().min(2).max(100),
-    gender: z.enum(['Male', 'Female', 'Non-Binary', 'Prefer Not to Say']),
-    aadhaarNumber: z
-      .string()
-      .trim()
-      .regex(/^\d{12}$/, 'Aadhaar number must be exactly 12 digits.')
-      .optional()
-      .or(z.literal('')),
-    panNumber: z
-      .string()
-      .trim()
-      .toUpperCase()
-      .regex(/^[A-Z]{5}[0-9]{4}[A-Z]$/, 'PAN must follow format ABCDE1234F.')
-      .optional()
-      .or(z.literal('')),
-    phoneNumber: z
-      .string()
-      .trim()
-      .regex(/^[+\d\s().-]{10,16}$/, 'Enter a valid 10 to 16 digit phone number.'),
-    uanNumber: z
-      .string()
-      .trim()
-      .regex(/^\d{12}$/, 'UAN must be exactly 12 digits.')
-      .optional()
-      .or(z.literal('')),
-    uanNotApplicable: z.boolean().optional().default(false),
-    pfNumber: z.string().trim().min(6).max(30).optional().or(z.literal('')),
-    pfNotApplicable: z.boolean().optional().default(false),
-    esicNumber: z.string().trim().min(6).max(30).optional().or(z.literal('')),
-    esicNotApplicable: z.boolean().optional().default(false),
-    dateOfJoining: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Date must be YYYY-MM-DD.').optional().or(z.literal('')),
-    dateOfBirth: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Date of birth must be YYYY-MM-DD.').optional().or(z.literal('')),
-    residentialAddress: z.string().trim().max(400).optional().or(z.literal('')),
-    profilePhotoUrl: z.string().trim().max(3_000_000).optional().or(z.literal('')),
-    aadhaarDocUrl: z.string().trim().max(3_000_000).optional().or(z.literal('')),
-    aadhaarDocName: z.string().trim().max(200).optional().or(z.literal('')),
-    panDocUrl: z.string().trim().max(3_000_000).optional().or(z.literal('')),
-    panDocName: z.string().trim().max(200).optional().or(z.literal('')),
-    designation: z.string().trim().max(80).optional(),
-    department: z.string().trim().max(80).optional(),
-    reportingManagerId: z.string().trim().optional().or(z.literal('')),
-    accountHolderName: z.string().trim().min(2, 'Account holder name is required.').max(100),
-    bankName: z.string().trim().min(2, 'Bank name is required.').max(100),
-    branchName: z.string().trim().max(120).optional().or(z.literal('')),
-    accountType: z.string().trim().max(50).optional().or(z.literal('')),
-    accountNumber: z
-      .string()
-      .trim()
-      .regex(/^\d{9,18}$/, 'Bank account number must be 9 to 18 digits.')
-      .optional()
-      .or(z.literal('')),
-    confirmAccountNumber: z.string().trim().optional().or(z.literal('')),
-    ifscCode: z
-      .string()
-      .trim()
-      .toUpperCase()
-      .regex(/^[A-Z]{4}0[A-Z0-9]{6}$/, 'IFSC code must follow format ABCD0123456.'),
-  })
-  .refine(
-    (data) =>
-      !data.accountNumber || data.accountNumber === data.confirmAccountNumber,
-    {
-      message: 'Bank account numbers do not match.',
-      path: ['confirmAccountNumber'],
-    }
-  );
+const employeeProfileBaseSchema = z.object({
+  fullName: z.string().trim().min(2).max(100),
+  gender: z.enum(['Male', 'Female', 'Non-Binary', 'Prefer Not to Say']),
+  aadhaarNumber: z
+    .string()
+    .trim()
+    .regex(/^\d{12}$/, 'Aadhaar number must be exactly 12 digits.')
+    .optional()
+    .or(z.literal('')),
+  panNumber: z
+    .string()
+    .trim()
+    .toUpperCase()
+    .regex(/^[A-Z]{5}[0-9]{4}[A-Z]$/, 'PAN must follow format ABCDE1234F.')
+    .optional()
+    .or(z.literal('')),
+  phoneNumber: z
+    .string()
+    .trim()
+    .regex(/^[+\d\s().-]{10,16}$/, 'Enter a valid 10 to 16 digit phone number.'),
+  uanNumber: z
+    .string()
+    .trim()
+    .regex(/^\d{12}$/, 'UAN must be exactly 12 digits.')
+    .optional()
+    .or(z.literal('')),
+  uanNotApplicable: z.boolean().optional().default(false),
+  pfNumber: z.string().trim().min(6).max(30).optional().or(z.literal('')),
+  pfNotApplicable: z.boolean().optional().default(false),
+  esicNumber: z.string().trim().min(6).max(30).optional().or(z.literal('')),
+  esicNotApplicable: z.boolean().optional().default(false),
+  dateOfJoining: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Date must be YYYY-MM-DD.').optional().or(z.literal('')),
+  dateOfBirth: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Date of birth must be YYYY-MM-DD.').optional().or(z.literal('')),
+  residentialAddress: z.string().trim().max(400).optional().or(z.literal('')),
+  profilePhotoUrl: z.string().trim().max(3_000_000).optional().or(z.literal('')),
+  aadhaarDocUrl: z.string().trim().max(3_000_000).optional().or(z.literal('')),
+  aadhaarDocName: z.string().trim().max(200).optional().or(z.literal('')),
+  panDocUrl: z.string().trim().max(3_000_000).optional().or(z.literal('')),
+  panDocName: z.string().trim().max(200).optional().or(z.literal('')),
+  designation: z.string().trim().max(80).optional(),
+  department: z.string().trim().max(80).optional(),
+  reportingManagerId: z.string().trim().optional().or(z.literal('')),
+  accountHolderName: z.string().trim().min(2, 'Account holder name is required.').max(100),
+  bankName: z.string().trim().min(2, 'Bank name is required.').max(100),
+  branchName: z.string().trim().max(120).optional().or(z.literal('')),
+  accountType: z.string().trim().max(50).optional().or(z.literal('')),
+  accountNumber: z
+    .string()
+    .trim()
+    .regex(/^\d{9,18}$/, 'Bank account number must be 9 to 18 digits.')
+    .optional()
+    .or(z.literal('')),
+  confirmAccountNumber: z.string().trim().optional().or(z.literal('')),
+  ifscCode: z
+    .string()
+    .trim()
+    .toUpperCase()
+    .regex(/^[A-Z]{4}0[A-Z0-9]{6}$/, 'IFSC code must follow format ABCD0123456.'),
+});
+
+export const employeeProfileSchema = employeeProfileBaseSchema.refine(
+  (data) => !data.accountNumber || data.accountNumber === data.confirmAccountNumber,
+  {
+    message: 'Bank account numbers do not match.',
+    path: ['confirmAccountNumber'],
+  }
+);
+
+export const employeePartialProfileSchema = employeeProfileBaseSchema.partial().refine(
+  (data) => !data.accountNumber || data.accountNumber === data.confirmAccountNumber,
+  {
+    message: 'Bank account numbers do not match.',
+    path: ['confirmAccountNumber'],
+  }
+);
 
 const timePattern = /^([01]\d|2[0-3]):[0-5]\d$/;
 
