@@ -347,12 +347,17 @@ export function WinterSnowfall() {
       lastMoveMs: 0,
     };
 
-    const updatePointer = (clientX: number, clientY: number) => {
+    const updatePointer = (clientX: number, clientY: number, isStart = false) => {
       const now = performance.now();
       const dt = Math.max(8, now - (pointer.lastMoveMs || now - 16)) / 1000;
-      if (pointer.active) {
-        pointer.vx = Math.max(-1200, Math.min(1200, (clientX - pointer.x) / dt));
-        pointer.vy = Math.max(-1200, Math.min(1200, (clientY - pointer.y) / dt));
+      if (pointer.active && !isStart) {
+        const instVx = Math.max(-1400, Math.min(1400, (clientX - pointer.x) / dt));
+        const instVy = Math.max(-1400, Math.min(1400, (clientY - pointer.y) / dt));
+        pointer.vx = pointer.vx * 0.35 + instVx * 0.65;
+        pointer.vy = pointer.vy * 0.35 + instVy * 0.65;
+      } else if (isStart) {
+        pointer.vx = 0;
+        pointer.vy = 0;
       }
       pointer.x = clientX;
       pointer.y = clientY;
@@ -361,6 +366,9 @@ export function WinterSnowfall() {
     };
 
     const onPointerMove = (e: PointerEvent) => updatePointer(e.clientX, e.clientY);
+    const onTouchStart = (e: TouchEvent) => {
+      if (e.touches[0]) updatePointer(e.touches[0].clientX, e.touches[0].clientY, true);
+    };
     const onTouchMove = (e: TouchEvent) => {
       if (e.touches[0]) updatePointer(e.touches[0].clientX, e.touches[0].clientY);
     };
@@ -394,7 +402,10 @@ export function WinterSnowfall() {
     mo?.observe(document.body, { childList: true, subtree: true });
 
     window.addEventListener('pointermove', onPointerMove, { passive: true });
+    window.addEventListener('touchstart', onTouchStart, { passive: true });
     window.addEventListener('touchmove', onTouchMove, { passive: true });
+    window.addEventListener('touchend', onPointerLeave, { passive: true });
+    window.addEventListener('touchcancel', onPointerLeave, { passive: true });
     window.addEventListener('pointerleave', onPointerLeave, { passive: true });
     window.addEventListener('resize', onResize, { passive: true });
     window.addEventListener('scroll', onScroll, { passive: true, capture: true });
@@ -430,9 +441,11 @@ export function WinterSnowfall() {
 
     const brushAccumulatedSnow = () => {
       if (!pointer.active) return;
-      const brushRadius = 32;
       const speedMag = Math.hypot(pointer.vx, pointer.vy);
-      const strength = Math.min(1, 0.48 + speedMag / 700);
+      if (speedMag < 10) return;
+
+      const brushRadius = 30;
+      const strength = Math.min(1, 0.35 + speedMag / 750);
 
       for (const s of surfaces) {
         if (
@@ -454,27 +467,27 @@ export function WinterSnowfall() {
           if (dist > brushRadius || s.bins[b] <= 0.3) continue;
 
           const falloff = 1 - dist / brushRadius;
-          const removed = Math.min(s.bins[b], s.bins[b] * falloff * strength * 0.85 + 0.45);
+          const removed = Math.min(s.bins[b], s.bins[b] * falloff * strength * 0.72 + 0.35);
           s.bins[b] = Math.max(0, s.bins[b] - removed);
 
-          // Spawn multiple realistic falling snow fragments when breaking snow
+          // Spawn small snow particles moving in the cursor's direction, then falling under gravity
           const spawnCount = falloff > 0.55 ? 2 : 1;
           for (let k = 0; k < spawnCount; k++) {
-            if (displacedFlakes.length < 150 && Math.random() < 0.6 * falloff) {
+            if (displacedFlakes.length < 160 && Math.random() < 0.65 * falloff) {
               displacedFlakes.push({
                 x: binX + (Math.random() - 0.5) * 6,
-                y: s.top - s.bins[b] * 0.45 + (Math.random() - 0.5) * 2,
-                size: 2.2 + Math.random() * 3.2,
+                y: s.top - s.bins[b] * 0.5 + (Math.random() - 0.5) * 2,
+                size: 2.6 + Math.random() * 3.0,
                 layer: 1,
                 spriteIdx: Math.floor(Math.random() * SPRITE_VARIANTS),
-                vy: 45 + Math.random() * 75 + Math.max(0, pointer.vy * 0.18),
-                vx: pointer.vx * 0.24 + (Math.random() - 0.5) * 95,
+                vy: pointer.vy * 0.38 + 20 + Math.random() * 35,
+                vx: pointer.vx * 0.45 + (Math.random() - 0.5) * 28,
                 driftAmp: 8,
                 driftFreq: 1.2,
                 phase: Math.random() * Math.PI * 2,
                 angle: Math.random() * Math.PI * 2,
                 spin: (Math.random() - 0.5) * 2.5,
-                opacity: 0.88 + Math.random() * 0.12,
+                opacity: 0.9 + Math.random() * 0.1,
                 displaced: true,
               });
             }
@@ -563,26 +576,36 @@ export function WinterSnowfall() {
       const gentleWind = Math.sin(elapsedTotal * 0.28) * 10;
       const sway = Math.sin(elapsedTotal * f.driftFreq + f.phase) * f.driftAmp;
 
+      // Direction-based cursor/finger wind physics (radius 90-120px)
       if (pointer.active) {
-        const dx = f.x - pointer.x;
-        const dy = f.y - pointer.y;
-        const distSq = dx * dx + dy * dy;
-        const repelR = f.layer === 2 ? 125 : 105;
-        if (distSq < repelR * repelR && distSq > 1) {
-          const dist = Math.sqrt(distSq);
-          const force = (1 - dist / repelR) * 340;
-          f.vx += (dx / dist) * force * dt + pointer.vx * 0.12 * dt;
-          f.vy += (dy / dist) * force * 0.48 * dt;
+        const pointerSpeed = Math.hypot(pointer.vx, pointer.vy);
+        if (pointerSpeed > 8) {
+          const dx = f.x - pointer.x;
+          const dy = f.y - pointer.y;
+          const distSq = dx * dx + dy * dy;
+          const interactR = f.layer === 2 ? 120 : f.layer === 1 ? 105 : 90;
+          if (distSq < interactR * interactR) {
+            const dist = Math.sqrt(distSq);
+            const falloff = Math.pow(1 - dist / interactR, 1.25);
+            const accel = falloff * 2.6 * dt;
+            f.vx += pointer.vx * accel;
+            f.vy += pointer.vy * accel;
+          }
         }
       }
 
+      // Clamp extreme velocities for smooth, natural motion
+      f.vx = Math.max(-620, Math.min(620, f.vx));
+      f.vy = Math.max(-460, Math.min(620, f.vy));
+
       if (isDisplaced) {
-        f.vy += 185 * dt;
+        f.vy += 210 * dt;
       } else {
         const targetVy = f.layer === 0 ? 30 : f.layer === 1 ? 48 : 66;
-        f.vy = f.vy * 0.985 + targetVy * 0.015;
+        // Gravity gradually restores natural downward fall after upward/downward cursor impulses
+        f.vy += (targetVy - f.vy) * Math.min(1, 2.8 * dt);
       }
-      f.vx *= 0.955;
+      f.vx *= Math.pow(0.18, dt);
 
       f.x += (f.vx + sway * 0.45 + gentleWind * 0.35) * dt;
       f.y += f.vy * dt;
@@ -664,7 +687,10 @@ export function WinterSnowfall() {
       ro?.disconnect();
       mo?.disconnect();
       window.removeEventListener('pointermove', onPointerMove);
+      window.removeEventListener('touchstart', onTouchStart);
       window.removeEventListener('touchmove', onTouchMove);
+      window.removeEventListener('touchend', onPointerLeave);
+      window.removeEventListener('touchcancel', onPointerLeave);
       window.removeEventListener('pointerleave', onPointerLeave);
       window.removeEventListener('resize', onResize);
       window.removeEventListener('scroll', onScroll, true);
