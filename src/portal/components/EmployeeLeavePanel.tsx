@@ -51,6 +51,17 @@ function countWorkingDaysPreview(fromISO: string, toISO: string, duration: 'FULL
 export function EmployeeLeavePanel({ todayISO, onLeaveChanged }: EmployeeLeavePanelProps) {
   const shouldReduceMotion = Boolean(useReducedMotion());
   const currentMonth = useMemo(() => getKolkataCurrentMonth(), []);
+  const minSelectableDate = useMemo(
+    () =>
+      todayISO ||
+      new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'Asia/Kolkata',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+      }).format(new Date()),
+    [todayISO]
+  );
 
   const [filterMode, setFilterMode] = useState<LeaveFilterMode>('month');
   const [monthWise, setMonthWise] = useState<string>(currentMonth);
@@ -130,9 +141,18 @@ export function EmployeeLeavePanel({ todayISO, onLeaveChanged }: EmployeeLeavePa
     e.preventDefault();
     setErr('');
     setMsg('');
+    const effectiveTo = durationType === 'HALF_DAY' ? fromDate : toDate;
+    if (fromDate < minSelectableDate || effectiveTo < minSelectableDate) {
+      setErr('Leave cannot be applied for past dates. Please select today or a future date.');
+      return;
+    }
+    if (effectiveTo < fromDate) {
+      setErr('To Date must be on or after From Date.');
+      return;
+    }
+
     setSubmitting(true);
     try {
-      const effectiveTo = durationType === 'HALF_DAY' ? fromDate : toDate;
       const res = await apiRequest<{ message: string }>('/api/leaves/employee/apply', {
         method: 'POST',
         body: {
@@ -391,11 +411,13 @@ export function EmployeeLeavePanel({ todayISO, onLeaveChanged }: EmployeeLeavePa
               <input
                 type="date"
                 required
+                min={minSelectableDate}
                 value={fromDate}
                 onChange={(e) => {
-                  setFromDate(e.target.value);
-                  if (durationType === 'HALF_DAY' || e.target.value > toDate) {
-                    setToDate(e.target.value);
+                  const nextFrom = e.target.value;
+                  setFromDate(nextFrom);
+                  if (durationType === 'HALF_DAY' || nextFrom > toDate) {
+                    setToDate(nextFrom);
                   }
                 }}
                 className="w-full rounded-xl border border-[#E2E8F0] bg-white px-3 py-2"
@@ -407,7 +429,7 @@ export function EmployeeLeavePanel({ todayISO, onLeaveChanged }: EmployeeLeavePa
                 type="date"
                 required
                 disabled={durationType === 'HALF_DAY'}
-                min={fromDate}
+                min={fromDate >= minSelectableDate ? fromDate : minSelectableDate}
                 value={durationType === 'HALF_DAY' ? fromDate : toDate}
                 onChange={(e) => setToDate(e.target.value)}
                 className="w-full rounded-xl border border-[#E2E8F0] bg-white px-3 py-2 disabled:bg-[#F8FAFC]"
@@ -522,7 +544,7 @@ export function EmployeeLeavePanel({ todayISO, onLeaveChanged }: EmployeeLeavePa
                   onClick={() => {
                     if (!cell.iso) return;
                     setSelectedCalDate(cell.iso);
-                    if (!cell.isSun) {
+                    if (!cell.isSun && cell.iso >= minSelectableDate) {
                       setFromDate(cell.iso);
                       setToDate(cell.iso);
                     }

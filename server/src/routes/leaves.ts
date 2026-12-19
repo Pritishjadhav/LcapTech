@@ -22,7 +22,13 @@ import {
   rejectLeaveRequestByAdmin,
   validateLeaveBalanceForBreakdown,
 } from '../services/leaveService.js';
-import { formatDateISO, getMonthBoundsKolkata, parseDateISO, resolveDateRange } from '../utils/dates.js';
+import {
+  formatDateISO,
+  getMonthBoundsKolkata,
+  getTodayKolkataISO,
+  parseDateISO,
+  resolveDateRange,
+} from '../utils/dates.js';
 
 const router = Router();
 router.use(requireAuth, requirePasswordChanged);
@@ -556,6 +562,20 @@ router.post('/employee/apply', requireRole(Role.EMPLOYEE), async (req, res, next
     }
 
     const d = parsed.data;
+    const todayKolkataISO = getTodayKolkataISO();
+    if (d.fromDate < todayKolkataISO || d.toDate < todayKolkataISO) {
+      res.status(400).json({
+        error: 'Leave cannot be applied for past dates. Please select today or a future date.',
+      });
+      return;
+    }
+    if (d.toDate < d.fromDate) {
+      res.status(400).json({
+        error: 'To Date must be on or after From Date.',
+      });
+      return;
+    }
+
     const durationType = d.durationType as LeaveDurationType;
     const leaveType = d.leaveType as LeaveType;
     const fromDate = parseDateISO(d.fromDate);

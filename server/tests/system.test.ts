@@ -1042,6 +1042,41 @@ describe('LCAPTECH Employee Management & Payroll System (E2E API + DB)', () => {
     expect(sumBefore.body.balance.paid.totalAllocated).toBe(4);
     expect(sumBefore.body.balance.paid.available).toBe(4);
 
+    // 2b. Past-date leave application must be rejected (400)
+    const pastISO = addDaysISO(today, -1);
+    const pastApply = await request(app)
+      .post('/api/leaves/employee/apply')
+      .set('Cookie', empCookie)
+      .send({
+        leaveType: 'PAID',
+        fromDate: pastISO,
+        toDate: pastISO,
+        durationType: 'FULL_DAY',
+        reason: 'Attempting past date leave',
+      });
+    expect(pastApply.status).toBe(400);
+    expect(pastApply.body.error).toContain('past dates');
+
+    // 2c. Future leave across months/years allowed without maximum future date restriction
+    const farFutureDate = new Date(Date.UTC(new Date().getUTCFullYear() + 2, 5, 15));
+    if (farFutureDate.getUTCDay() === 0) farFutureDate.setUTCDate(farFutureDate.getUTCDate() + 1);
+    const farFutureISO = farFutureDate.toISOString().slice(0, 10);
+    const farFutureApply = await request(app)
+      .post('/api/leaves/employee/apply')
+      .set('Cookie', empCookie)
+      .send({
+        leaveType: 'PAID',
+        fromDate: farFutureISO,
+        toDate: farFutureISO,
+        durationType: 'FULL_DAY',
+        reason: 'Planned future vacation across years',
+      });
+    expect(farFutureApply.status).toBe(201);
+    await request(app)
+      .post(`/api/leaves/employee/${farFutureApply.body.request.id}/cancel`)
+      .set('Cookie', empCookie)
+      .send({});
+
     // 3. Employee applies for Half-Day Paid leave (0.5 day) directly to Admin
     const halfApply = await request(app)
       .post('/api/leaves/employee/apply')
