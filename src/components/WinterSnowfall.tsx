@@ -2,20 +2,24 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Snowflake } from 'lucide-react';
 
 const STORAGE_KEY = 'lcap_winter_snowfall';
-const BIN_SIZE = 6;
-const MAX_TRACKED_SURFACES = 28;
+const BIN_SIZE = 7;
+const MAX_TRACKED_SURFACES = 24;
 
 interface Flake {
   x: number;
   y: number;
   r: number;
+  layer: 0 | 1 | 2; // 0 = far bg, 1 = mid, 2 = foreground crystal
   vy: number;
   vx: number;
   driftAmp: number;
   driftFreq: number;
   phase: number;
+  angle: number;
+  spin: number;
   opacity: number;
-  tint: 'white' | 'ice' | 'frost';
+  isCrystal: boolean;
+  sparklePhase: number;
   displaced?: boolean;
 }
 
@@ -31,37 +35,76 @@ interface SurfaceSnow {
 }
 
 function createFlake(width: number, height: number, randomY: boolean): Flake {
-  const tier = Math.random();
-  const r = tier < 0.55 ? 1.5 + Math.random() * 1.0 : tier < 0.88 ? 2.6 + Math.random() * 1.2 : 3.9 + Math.random() * 1.3;
-  const vy = 26 + r * 11 + Math.random() * 14;
-  const tint: Flake['tint'] =
-    tier < 0.45 ? 'ice' : tier < 0.8 ? 'white' : 'frost';
+  const roll = Math.random();
+  const layer: 0 | 1 | 2 = roll < 0.36 ? 0 : roll < 0.82 ? 1 : 2;
+  const r =
+    layer === 0
+      ? 1.5 + Math.random() * 1.1
+      : layer === 1
+        ? 2.6 + Math.random() * 1.8
+        : 4.8 + Math.random() * 2.2;
+  const vy =
+    layer === 0
+      ? 22 + Math.random() * 14
+      : layer === 1
+        ? 38 + Math.random() * 22
+        : 52 + Math.random() * 26;
+  const isCrystal = layer === 2 || (layer === 1 && Math.random() < 0.22);
 
   return {
     x: Math.random() * width,
-    y: randomY ? Math.random() * height : -10 - Math.random() * 40,
+    y: randomY ? Math.random() * height : -14 - Math.random() * 45,
     r,
+    layer,
     vy,
-    vx: (Math.random() - 0.5) * 10,
-    driftAmp: 10 + Math.random() * 16,
-    driftFreq: 0.7 + Math.random() * 0.9,
+    vx: (Math.random() - 0.5) * 12,
+    driftAmp: layer === 0 ? 8 + Math.random() * 10 : 14 + Math.random() * 18,
+    driftFreq: 0.65 + Math.random() * 0.85,
     phase: Math.random() * Math.PI * 2,
-    opacity: 0.55 + Math.random() * 0.4,
-    tint,
+    angle: Math.random() * Math.PI * 2,
+    spin: (Math.random() - 0.5) * (isCrystal ? 1.4 : 0.6),
+    opacity:
+      layer === 0
+        ? 0.45 + Math.random() * 0.25
+        : layer === 1
+          ? 0.75 + Math.random() * 0.22
+          : 0.86 + Math.random() * 0.14,
+    isCrystal,
+    sparklePhase: Math.random() * Math.PI * 2,
   };
 }
 
-function isElementVisible(el: Element, rect: DOMRect, vw: number, vh: number): boolean {
-  if (rect.width < 56 || rect.height < 26) return false;
-  if (rect.width > vw * 0.95 && rect.height > vh * 0.82) return false;
+function isEligibleSurface(el: Element, rect: DOMRect, vw: number, vh: number): boolean {
+  const tag = el.tagName;
+  if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA' || tag === 'BUTTON') {
+    return false;
+  }
+  if (el.closest('form') && rect.height < 64) return false;
+  if (rect.width < 140 || rect.height < 42) return false;
+  if (rect.width > vw * 0.96 && rect.height > vh * 0.84) return false;
   if (rect.bottom < 0 || rect.top > vh || rect.right < 0 || rect.left > vw) return false;
-  if (rect.top < 4 || rect.top > vh - 12) return false;
+  if (rect.top < 2 || rect.top > vh - 16) return false;
 
   const style = window.getComputedStyle(el);
   if (style.display === 'none' || style.visibility === 'hidden' || Number(style.opacity) === 0) {
     return false;
   }
   return true;
+}
+
+function seedOrganicMounds(bins: Float32Array, maxDepth: number) {
+  const base = maxDepth * 0.36;
+  const p1 = Math.random() * Math.PI * 2;
+  const p2 = Math.random() * Math.PI * 2;
+  for (let i = 0; i < bins.length; i++) {
+    const t = i / Math.max(1, bins.length - 1);
+    const wave =
+      Math.sin(t * Math.PI * 3 + p1) * 0.35 +
+      Math.sin(t * Math.PI * 7 + p2) * 0.2 +
+      0.55;
+    const edgeTaper = Math.min(1, Math.min(i, bins.length - 1 - i) / 3);
+    bins[i] = Math.max(0.4, Math.min(maxDepth * 0.72, base * wave * edgeTaper));
+  }
 }
 
 export function WinterSnowfall() {
@@ -142,26 +185,25 @@ export function WinterSnowfall() {
       typeof navigator.hardwareConcurrency === 'number' &&
       navigator.hardwareConcurrency <= 4;
 
-    const baseCount = isMobile ? 28 : isTablet ? 48 : 80;
-    const targetFlakeCount = lowCores ? Math.round(baseCount * 0.7) : baseCount;
-    const maxAccumDepth = isMobile ? 5.5 : 8;
+    const baseCount = isMobile ? 38 : isTablet ? 68 : 110;
+    const targetFlakeCount = lowCores ? Math.round(baseCount * 0.72) : baseCount;
+    const maxAccumDepth = isMobile ? 6.5 : 9.5;
 
     const flakes: Flake[] = Array.from({ length: targetFlakeCount }, () =>
       createFlake(vw, vh, true)
     );
     const displacedFlakes: Flake[] = [];
-
     let surfaces: SurfaceSnow[] = [];
 
     const scanSurfaces = () => {
       const selector = [
         'header',
         'nav',
+        'aside',
         '.rounded-2xl',
         '.rounded-xl',
         '.rounded-\\[18px\\]',
         '.rounded-\\[20px\\]',
-        'button',
       ].join(',');
       const candidates = Array.from(document.querySelectorAll(selector));
       const next: SurfaceSnow[] = [];
@@ -169,21 +211,25 @@ export function WinterSnowfall() {
       for (const el of candidates) {
         if (el.getAttribute('data-snow-ignore') === 'true') continue;
         const rect = el.getBoundingClientRect();
-        if (!isElementVisible(el, rect, vw, vh)) continue;
+        if (!isEligibleSurface(el, rect, vw, vh)) continue;
 
-        // Avoid stacking snow on nested elements whose top edge coincides with a parent card
         if (
           next.some(
             (existing) =>
-              Math.abs(existing.top - rect.top) < 6 &&
-              rect.left >= existing.left - 4 &&
-              rect.right <= existing.left + existing.width + 4
+              Math.abs(existing.top - rect.top) < 8 &&
+              rect.left >= existing.left - 6 &&
+              rect.right <= existing.left + existing.width + 6
           )
         ) {
           continue;
         }
 
-        const binCount = Math.max(4, Math.ceil(rect.width / BIN_SIZE));
+        const binCount = Math.max(6, Math.ceil(rect.width / BIN_SIZE));
+        const style = window.getComputedStyle(el);
+        const rL = Math.min(parseFloat(style.borderTopLeftRadius) || 0, rect.width * 0.25, 20);
+        const rR = Math.min(parseFloat(style.borderTopRightRadius) || 0, rect.width * 0.25, 20);
+        const depth = Math.min(maxAccumDepth, Math.max(4.5, rect.height * 0.055));
+
         let bins = surfaceCacheRef.current.get(el);
         if (!bins || bins.length !== binCount) {
           const prev = bins;
@@ -191,13 +237,11 @@ export function WinterSnowfall() {
           if (prev) {
             const copyLen = Math.min(prev.length, binCount);
             for (let i = 0; i < copyLen; i++) bins[i] = prev[i];
+          } else {
+            seedOrganicMounds(bins, depth);
           }
           surfaceCacheRef.current.set(el, bins);
         }
-
-        const style = window.getComputedStyle(el);
-        const rL = Math.min(parseFloat(style.borderTopLeftRadius) || 0, rect.width * 0.25, 18);
-        const rR = Math.min(parseFloat(style.borderTopRightRadius) || 0, rect.width * 0.25, 18);
 
         next.push({
           el,
@@ -207,7 +251,7 @@ export function WinterSnowfall() {
           radiusLeft: rL,
           radiusRight: rR,
           bins,
-          maxDepth: el.tagName === 'BUTTON' ? Math.min(4.5, maxAccumDepth) : maxAccumDepth,
+          maxDepth: depth,
         });
 
         if (next.length >= MAX_TRACKED_SURFACES) break;
@@ -240,8 +284,8 @@ export function WinterSnowfall() {
       const now = performance.now();
       const dt = Math.max(8, now - (pointer.lastMoveMs || now - 16)) / 1000;
       if (pointer.active) {
-        pointer.vx = Math.max(-900, Math.min(900, (clientX - pointer.x) / dt));
-        pointer.vy = Math.max(-900, Math.min(900, (clientY - pointer.y) / dt));
+        pointer.vx = Math.max(-1100, Math.min(1100, (clientX - pointer.x) / dt));
+        pointer.vy = Math.max(-1100, Math.min(1100, (clientY - pointer.y) / dt));
       }
       pointer.x = clientX;
       pointer.y = clientY;
@@ -251,9 +295,7 @@ export function WinterSnowfall() {
 
     const onPointerMove = (e: PointerEvent) => updatePointer(e.clientX, e.clientY);
     const onTouchMove = (e: TouchEvent) => {
-      if (e.touches[0]) {
-        updatePointer(e.touches[0].clientX, e.touches[0].clientY);
-      }
+      if (e.touches[0]) updatePointer(e.touches[0].clientX, e.touches[0].clientY);
     };
     const onPointerLeave = () => {
       pointer.active = false;
@@ -281,11 +323,7 @@ export function WinterSnowfall() {
 
     const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(scheduleScan) : null;
     ro?.observe(document.body);
-
-    const mo =
-      typeof MutationObserver !== 'undefined'
-        ? new MutationObserver(scheduleScan)
-        : null;
+    const mo = typeof MutationObserver !== 'undefined' ? new MutationObserver(scheduleScan) : null;
     mo?.observe(document.body, { childList: true, subtree: true });
 
     window.addEventListener('pointermove', onPointerMove, { passive: true });
@@ -308,34 +346,84 @@ export function WinterSnowfall() {
     };
     document.addEventListener('visibilitychange', onVisibilityChange);
 
+    const drawCrystal = (f: Flake, sparkle: number) => {
+      ctx.save();
+      ctx.translate(f.x, f.y);
+      ctx.rotate(f.angle);
+
+      const alpha = Math.min(1, f.opacity * (0.85 + sparkle * 0.25));
+      ctx.shadowColor = `rgba(96, 165, 250, ${0.42 * alpha})`;
+      ctx.shadowBlur = 5;
+      ctx.strokeStyle = `rgba(255, 255, 255, ${alpha})`;
+      ctx.lineCap = 'round';
+      ctx.lineWidth = Math.max(1, f.r * 0.22);
+
+      const arm = f.r;
+      const branchPos = arm * 0.56;
+      const branchLen = arm * 0.34;
+
+      ctx.beginPath();
+      for (let k = 0; k < 6; k++) {
+        const a = (k * Math.PI) / 3;
+        const cos = Math.cos(a);
+        const sin = Math.sin(a);
+        ctx.moveTo(0, 0);
+        ctx.lineTo(cos * arm, sin * arm);
+
+        const bx = cos * branchPos;
+        const by = sin * branchPos;
+        ctx.moveTo(bx, by);
+        ctx.lineTo(bx + Math.cos(a + 0.55) * branchLen, by + Math.sin(a + 0.55) * branchLen);
+        ctx.moveTo(bx, by);
+        ctx.lineTo(bx + Math.cos(a - 0.55) * branchLen, by + Math.sin(a - 0.55) * branchLen);
+      }
+      ctx.stroke();
+
+      // Crisp bright center
+      ctx.beginPath();
+      ctx.arc(0, 0, Math.max(0.9, f.r * 0.2), 0, Math.PI * 2);
+      ctx.fillStyle = `rgba(255, 255, 255, ${alpha})`;
+      ctx.fill();
+      ctx.restore();
+    };
+
     const drawFlake = (f: Flake) => {
+      const sparkle = 0.5 + 0.5 * Math.sin(elapsedTotal * 3.2 + f.sparklePhase);
+      if (f.isCrystal) {
+        drawCrystal(f, sparkle);
+        return;
+      }
+
+      ctx.save();
+      const alpha = Math.min(1, f.opacity * (0.88 + sparkle * 0.14));
+      ctx.shadowColor =
+        f.layer === 0
+          ? `rgba(148, 163, 184, ${0.28 * alpha})`
+          : `rgba(100, 149, 237, ${0.38 * alpha})`;
+      ctx.shadowBlur = f.layer === 0 ? 3 : 5;
+
+      const grad = ctx.createRadialGradient(f.x, f.y, 0, f.x, f.y, f.r);
+      grad.addColorStop(0, `rgba(255, 255, 255, ${alpha})`);
+      grad.addColorStop(0.6, `rgba(248, 250, 252, ${alpha * 0.92})`);
+      grad.addColorStop(1, `rgba(224, 242, 254, 0)`);
+
       ctx.beginPath();
       ctx.arc(f.x, f.y, f.r, 0, Math.PI * 2);
-      if (f.tint === 'ice') {
-        ctx.fillStyle = `rgba(224, 242, 254, ${f.opacity})`;
-        ctx.strokeStyle = `rgba(147, 197, 253, ${f.opacity * 0.65})`;
-      } else if (f.tint === 'frost') {
-        ctx.fillStyle = `rgba(241, 245, 249, ${f.opacity})`;
-        ctx.strokeStyle = `rgba(148, 163, 184, ${f.opacity * 0.45})`;
-      } else {
-        ctx.fillStyle = `rgba(255, 255, 255, ${f.opacity})`;
-        ctx.strokeStyle = `rgba(186, 230, 253, ${f.opacity * 0.55})`;
-      }
-      ctx.lineWidth = 0.7;
+      ctx.fillStyle = grad;
       ctx.fill();
-      ctx.stroke();
+      ctx.restore();
     };
 
     const brushAccumulatedSnow = () => {
       if (!pointer.active) return;
-      const brushRadius = 26;
+      const brushRadius = 30;
       const speedMag = Math.hypot(pointer.vx, pointer.vy);
-      const strength = Math.min(1, 0.35 + speedMag / 900);
+      const strength = Math.min(1, 0.4 + speedMag / 800);
 
       for (const s of surfaces) {
         if (
-          pointer.y < s.top - 20 ||
-          pointer.y > s.top + 22 ||
+          pointer.y < s.top - 22 ||
+          pointer.y > s.top + 24 ||
           pointer.x < s.left - brushRadius ||
           pointer.x > s.left + s.width + brushRadius
         ) {
@@ -352,21 +440,25 @@ export function WinterSnowfall() {
           if (dist > brushRadius || s.bins[b] <= 0.25) continue;
 
           const falloff = 1 - dist / brushRadius;
-          const removed = Math.min(s.bins[b], s.bins[b] * falloff * strength * 0.75 + 0.3);
+          const removed = Math.min(s.bins[b], s.bins[b] * falloff * strength * 0.8 + 0.35);
           s.bins[b] = Math.max(0, s.bins[b] - removed);
 
-          if (displacedFlakes.length < 90 && Math.random() < 0.38 * falloff) {
+          if (displacedFlakes.length < 110 && Math.random() < 0.45 * falloff) {
             displacedFlakes.push({
-              x: binX + (Math.random() - 0.5) * 4,
+              x: binX + (Math.random() - 0.5) * 5,
               y: s.top - s.bins[b] * 0.5,
-              r: 1.4 + Math.random() * 1.4,
-              vy: 45 + Math.random() * 55 + Math.max(0, pointer.vy * 0.15),
-              vx: pointer.vx * 0.22 + (Math.random() - 0.5) * 65,
-              driftAmp: 6,
-              driftFreq: 1.2,
+              r: 1.8 + Math.random() * 2.0,
+              layer: 1,
+              vy: 42 + Math.random() * 65 + Math.max(0, pointer.vy * 0.16),
+              vx: pointer.vx * 0.25 + (Math.random() - 0.5) * 85,
+              driftAmp: 7,
+              driftFreq: 1.3,
               phase: Math.random() * Math.PI * 2,
-              opacity: 0.85,
-              tint: 'ice',
+              angle: Math.random() * Math.PI * 2,
+              spin: (Math.random() - 0.5) * 3.5,
+              opacity: 0.9,
+              isCrystal: Math.random() < 0.25,
+              sparklePhase: Math.random() * Math.PI * 2,
               displaced: true,
             });
           }
@@ -379,35 +471,32 @@ export function WinterSnowfall() {
         const len = s.bins.length;
         if (len < 3) continue;
 
-        // Smooth neighboring bins slightly for organic drifts
         for (let i = 1; i < len - 1; i++) {
           const avg = (s.bins[i - 1] + s.bins[i] * 2 + s.bins[i + 1]) * 0.25;
-          s.bins[i] = s.bins[i] * 0.92 + avg * 0.08;
+          s.bins[i] = s.bins[i] * 0.93 + avg * 0.07;
         }
 
-        let hasSnow = false;
+        let peak = 0;
         for (let i = 0; i < len; i++) {
-          if (s.bins[i] > 0.35) {
-            hasSnow = true;
-            break;
-          }
+          if (s.bins[i] > peak) peak = s.bins[i];
         }
-        if (!hasSnow) continue;
+        if (peak <= 0.35) continue;
 
-        const startX = s.left + s.radiusLeft * 0.45;
-        const endX = s.left + s.width - s.radiusRight * 0.45;
-        if (endX <= startX + 8) continue;
+        const startX = s.left + s.radiusLeft * 0.42;
+        const endX = s.left + s.width - s.radiusRight * 0.42;
+        if (endX <= startX + 10) continue;
 
+        ctx.save();
         ctx.beginPath();
-        ctx.moveTo(startX, s.top + 1);
+        ctx.moveTo(startX, s.top + 1.5);
 
         for (let i = 0; i < len; i++) {
           const bx = Math.min(endX, Math.max(startX, s.left + (i + 0.5) * BIN_SIZE));
           const edgeFade =
-            bx - startX < 10
-              ? (bx - startX) / 10
-              : endX - bx < 10
-                ? (endX - bx) / 10
+            bx - startX < 12
+              ? (bx - startX) / 12
+              : endX - bx < 12
+                ? (endX - bx) / 12
                 : 1;
           const by = s.top - s.bins[i] * Math.max(0, edgeFade);
           if (i === 0) {
@@ -416,24 +505,32 @@ export function WinterSnowfall() {
             const prevX = Math.min(endX, Math.max(startX, s.left + (i - 0.5) * BIN_SIZE));
             const midX = (prevX + bx) * 0.5;
             const prevFade =
-              prevX - startX < 10
-                ? (prevX - startX) / 10
-                : endX - prevX < 10
-                  ? (endX - prevX) / 10
+              prevX - startX < 12
+                ? (prevX - startX) / 12
+                : endX - prevX < 12
+                  ? (endX - prevX) / 12
                   : 1;
             const prevY = s.top - s.bins[i - 1] * Math.max(0, prevFade);
             ctx.quadraticCurveTo(prevX, prevY, midX, (prevY + by) * 0.5);
           }
         }
 
-        ctx.lineTo(endX, s.top + 1);
+        ctx.lineTo(endX, s.top + 1.5);
         ctx.closePath();
 
-        ctx.fillStyle = 'rgba(255, 255, 255, 0.94)';
+        // Soft icy-blue ambient drop shadow so white snow mounds pop off white cards
+        ctx.shadowColor = 'rgba(148, 163, 184, 0.38)';
+        ctx.shadowBlur = 5;
+        ctx.shadowOffsetY = 2;
+
+        const snowGrad = ctx.createLinearGradient(0, s.top - peak, 0, s.top + 2);
+        snowGrad.addColorStop(0, 'rgba(255, 255, 255, 0.98)');
+        snowGrad.addColorStop(0.65, 'rgba(248, 250, 252, 0.95)');
+        snowGrad.addColorStop(1, 'rgba(224, 242, 254, 0.9)');
+
+        ctx.fillStyle = snowGrad;
         ctx.fill();
-        ctx.strokeStyle = 'rgba(147, 197, 253, 0.5)';
-        ctx.lineWidth = 0.9;
-        ctx.stroke();
+        ctx.restore();
       }
     };
 
@@ -441,57 +538,61 @@ export function WinterSnowfall() {
       const prevY = f.y;
       const sway = Math.sin(elapsedTotal * f.driftFreq + f.phase) * f.driftAmp;
 
-      // Cursor wind & repulsion
       if (pointer.active) {
         const dx = f.x - pointer.x;
         const dy = f.y - pointer.y;
         const distSq = dx * dx + dy * dy;
-        const repelR = 96;
+        const repelR = f.layer === 2 ? 125 : 105;
         if (distSq < repelR * repelR && distSq > 1) {
           const dist = Math.sqrt(distSq);
-          const force = (1 - dist / repelR) * 260;
-          f.vx += (dx / dist) * force * dt + pointer.vx * 0.08 * dt;
-          f.vy += (dy / dist) * force * 0.45 * dt;
+          const force = (1 - dist / repelR) * 320;
+          f.vx += (dx / dist) * force * dt + pointer.vx * 0.1 * dt;
+          f.vy += (dy / dist) * force * 0.5 * dt;
         }
       }
 
-      // Apply gravity & air damping
-      const baseVy = isDisplaced ? f.vy + 140 * dt : f.vy;
-      f.vy = isDisplaced ? baseVy : f.vy * 0.99 + (28 + f.r * 11) * 0.01;
-      f.vx *= 0.96;
+      if (isDisplaced) {
+        f.vy += 165 * dt;
+      } else {
+        const targetVy =
+          f.layer === 0 ? 26 : f.layer === 1 ? 42 : 56;
+        f.vy = f.vy * 0.985 + targetVy * 0.015;
+      }
+      f.vx *= 0.955;
 
-      f.x += (f.vx + sway * 0.4) * dt;
+      f.x += (f.vx + sway * 0.42) * dt;
       f.y += f.vy * dt;
+      f.angle += f.spin * dt;
 
-      // Surface collision & accumulation
-      if (!isDisplaced && f.vy > 0) {
+      if (!isDisplaced && f.vy > 0 && f.layer >= 1) {
         for (const s of surfaces) {
-          if (f.x < s.left + 4 || f.x > s.left + s.width - 4) continue;
+          if (f.x < s.left + 6 || f.x > s.left + s.width - 6) continue;
           const binIdx = Math.min(
             s.bins.length - 1,
             Math.max(0, Math.floor((f.x - s.left) / BIN_SIZE))
           );
           const surfaceY = s.top - s.bins[binIdx];
-          if (prevY <= surfaceY + 3 && f.y >= surfaceY) {
+          if (prevY <= surfaceY + 4 && f.y >= surfaceY) {
             if (s.bins[binIdx] < s.maxDepth) {
-              const deposit = 0.55 + f.r * 0.18;
+              const deposit = 0.45 + f.r * 0.16;
               s.bins[binIdx] = Math.min(s.maxDepth, s.bins[binIdx] + deposit);
-              if (binIdx > 0) s.bins[binIdx - 1] = Math.min(s.maxDepth, s.bins[binIdx - 1] + deposit * 0.45);
+              if (binIdx > 0) {
+                s.bins[binIdx - 1] = Math.min(s.maxDepth, s.bins[binIdx - 1] + deposit * 0.5);
+              }
               if (binIdx < s.bins.length - 1) {
-                s.bins[binIdx + 1] = Math.min(s.maxDepth, s.bins[binIdx + 1] + deposit * 0.45);
+                s.bins[binIdx + 1] = Math.min(s.maxDepth, s.bins[binIdx + 1] + deposit * 0.5);
               }
             }
-            // Recycle flake to top
             Object.assign(f, createFlake(vw, vh, false));
             return true;
           }
         }
       }
 
-      if (f.x < -20) f.x = vw + 15;
-      if (f.x > vw + 20) f.x = -15;
+      if (f.x < -25) f.x = vw + 20;
+      if (f.x > vw + 25) f.x = -20;
 
-      if (f.y > vh + 15) {
+      if (f.y > vh + 20) {
         if (isDisplaced) return false;
         Object.assign(f, createFlake(vw, vh, false));
       }
@@ -507,8 +608,8 @@ export function WinterSnowfall() {
       elapsedTotal += dt;
 
       if (now - pointer.lastMoveMs > 120) {
-        pointer.vx *= 0.85;
-        pointer.vy *= 0.85;
+        pointer.vx *= 0.84;
+        pointer.vy *= 0.84;
       }
 
       ctx.clearRect(0, 0, vw, vh);
@@ -551,6 +652,16 @@ export function WinterSnowfall() {
 
   return (
     <>
+      <div
+        aria-hidden="true"
+        className={`pointer-events-none fixed inset-0 z-30 transition-opacity duration-500 ${
+          enabled ? 'opacity-100' : 'opacity-0'
+        }`}
+        style={{
+          background:
+            'linear-gradient(180deg, rgba(224,242,254,0.16) 0%, rgba(240,249,255,0.06) 40%, rgba(255,255,255,0) 100%)',
+        }}
+      />
       <canvas
         ref={canvasRef}
         aria-hidden="true"
@@ -566,13 +677,13 @@ export function WinterSnowfall() {
         title={enabled ? 'Pause Winter Snowfall' : 'Enable Winter Snowfall'}
         className={`fixed bottom-4 left-4 z-50 inline-flex h-9 w-9 items-center justify-center rounded-full border shadow-sm backdrop-blur-md transition-all duration-200 ${
           enabled
-            ? 'border-[#BFDBFE] bg-white/90 text-[#2563EB] hover:bg-[#EFF6FF] hover:scale-105'
+            ? 'border-[#BFDBFE] bg-white/95 text-[#2563EB] hover:bg-[#EFF6FF] hover:scale-105'
             : 'border-[#E2E8F0] bg-white/85 text-[#94A3B8] hover:text-[#475569] hover:scale-105'
         }`}
       >
         <Snowflake
-          className={`h-4 w-4 transition-transform duration-500 ${
-            enabled ? 'rotate-45' : 'rotate-0 opacity-70'
+          className={`h-4 w-4 transition-opacity duration-300 ${
+            enabled ? 'animate-[spin_10s_linear_infinite]' : 'opacity-70'
           }`}
         />
       </button>
