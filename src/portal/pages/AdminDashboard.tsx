@@ -420,7 +420,8 @@ export function AdminDashboard() {
     loadSettings,
   ]);
 
-  useRealtimeSync(Boolean(user), () => {
+  useRealtimeSync(Boolean(user), (evt) => {
+    if (evt.type === 'session.updated') return;
     loadCore();
     refreshUser();
     if (activeTab === 'worklogs' || activeTab === 'approvals') loadWorkLogs();

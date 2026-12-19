@@ -183,7 +183,8 @@ export function ManagerDashboard() {
     }
   }, [activeTab, loadLogsForTab, loadReports]);
 
-  useRealtimeSync(Boolean(user), () => {
+  useRealtimeSync(Boolean(user), (evt) => {
+    if (evt.type === 'session.updated') return;
     loadOverviewAndTeam();
     refreshUser();
     if (['pending', 'approved', 'rejected', 'history'].includes(activeTab)) {

@@ -127,42 +127,49 @@ export function EmployeeLeavePanel({ todayISO, onLeaveChanged }: EmployeeLeavePa
     });
   }, []);
 
-  const loadSummary = useCallback(async () => {
-    const qs = new URLSearchParams();
-    if (filterMode === 'month_wise') {
-      qs.set('month', monthWise);
-    } else if (filterMode === 'custom') {
-      if (!customFrom || !customTo || customFrom > customTo) {
-        setErr('Please select a valid From and To date range.');
-        return;
+  const loadSummary = useCallback(
+    async (silent = false) => {
+      const qs = new URLSearchParams();
+      if (filterMode === 'month_wise') {
+        qs.set('month', monthWise);
+      } else if (filterMode === 'custom') {
+        if (!customFrom || !customTo || customFrom > customTo) {
+          if (!silent) setErr('Please select a valid From and To date range.');
+          return;
+        }
+        qs.set('from', customFrom);
+        qs.set('to', customTo);
+      } else {
+        qs.set('period', filterMode);
       }
-      qs.set('from', customFrom);
-      qs.set('to', customTo);
-    } else {
-      qs.set('period', filterMode);
-    }
 
-    setErr('');
-    setLoading(true);
-    try {
-      const res = await apiRequest<any>(`/api/leaves/employee/summary?${qs.toString()}`);
-      setData(res);
-    } catch (e: any) {
-      setErr(e?.message || 'Unable to load leave summary.');
-    } finally {
-      setLoading(false);
-    }
-  }, [filterMode, monthWise, customFrom, customTo]);
+      if (!silent) {
+        setErr('');
+        setLoading(true);
+      }
+      try {
+        const res = await apiRequest<any>(`/api/leaves/employee/summary?${qs.toString()}`, {
+          skipCache: !silent,
+        });
+        setData((prev: any) => (JSON.stringify(prev) === JSON.stringify(res) ? prev : res));
+      } catch (e: any) {
+        if (!silent) setErr(e?.message || 'Unable to load leave summary.');
+      } finally {
+        if (!silent) setLoading(false);
+      }
+    },
+    [filterMode, monthWise, customFrom, customTo]
+  );
 
   useEffect(() => {
     if (filterMode !== 'custom') {
-      loadSummary();
+      loadSummary(false);
     }
   }, [filterMode, monthWise, loadSummary]);
 
   useRealtimeSync(true, (evt) => {
     if (evt.type === 'leave.updated') {
-      loadSummary();
+      loadSummary(true);
     }
   });
 
@@ -343,7 +350,7 @@ export function EmployeeLeavePanel({ todayISO, onLeaveChanged }: EmployeeLeavePa
               />
               <button
                 type="button"
-                onClick={loadSummary}
+                onClick={() => loadSummary(false)}
                 className="rounded-xl bg-[#1D4ED8] px-3 py-1.5 text-xs font-semibold text-white"
               >
                 Apply

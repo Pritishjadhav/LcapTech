@@ -239,42 +239,61 @@ export function EmployeeDashboard() {
     return { qs, valid: true };
   }, [globalPeriod, globalMonth, globalFrom, globalTo, todayISO]);
 
-  const loadOverview = useCallback(async () => {
-    const { qs, valid } = buildGlobalDateQuery();
-    if (!valid) {
-      if (globalPeriod === 'custom' && globalFrom && globalTo) {
-        setGlobalFilterErr(
-          globalFrom > globalTo
-            ? 'From Date cannot be after To Date.'
-            : 'Future dates cannot be selected.'
-        );
+  const loadOverview = useCallback(
+    async (silent = false) => {
+      const { qs, valid } = buildGlobalDateQuery();
+      if (!valid) {
+        if (!silent && globalPeriod === 'custom' && globalFrom && globalTo) {
+          setGlobalFilterErr(
+            globalFrom > globalTo
+              ? 'From Date cannot be after To Date.'
+              : 'Future dates cannot be selected.'
+          );
+        }
+        return;
       }
-      return;
-    }
-    setGlobalFilterErr('');
-    const seq = ++overviewSeqRef.current;
-    setLoadingOverview(true);
-    try {
-      const data = await apiRequest<any>(`/api/employee/overview?${qs.toString()}`);
-      if (seq === overviewSeqRef.current) {
-        setOverview(data);
+      if (!silent) setGlobalFilterErr('');
+      const seq = ++overviewSeqRef.current;
+      if (!silent) setLoadingOverview(true);
+      try {
+        const data = await apiRequest<any>(`/api/employee/overview?${qs.toString()}`, {
+          skipCache: !silent,
+        });
+        if (seq === overviewSeqRef.current) {
+          setOverview((prev: any) =>
+            JSON.stringify(prev) === JSON.stringify(data) ? prev : data
+          );
+        }
+      } catch (err: any) {
+        if (!silent && seq === overviewSeqRef.current) {
+          setGlobalFilterErr(err?.message || 'Unable to load filtered overview.');
+        }
+      } finally {
+        if (!silent && seq === overviewSeqRef.current) {
+          setLoadingOverview(false);
+        }
       }
-    } catch (err: any) {
-      if (seq === overviewSeqRef.current) {
-        setGlobalFilterErr(err?.message || 'Unable to load filtered overview.');
-      }
-    } finally {
-      if (seq === overviewSeqRef.current) {
-        setLoadingOverview(false);
-      }
-    }
-  }, [buildGlobalDateQuery, globalPeriod, globalFrom, globalTo]);
+    },
+    [buildGlobalDateQuery, globalPeriod, globalFrom, globalTo]
+  );
 
-  const loadProfile = useCallback(async () => {
+  const profileDirtyRef = useRef(false);
+  profileDirtyRef.current = profileDirty;
+
+  const loadProfile = useCallback(async (silent = false) => {
     try {
       const res = await apiRequest<any>('/api/employee/profile');
-      setProfileData(res.profile);
-      setActiveManagers(res.activeManagers || []);
+      setProfileData((prev: any) =>
+        JSON.stringify(prev) === JSON.stringify(res.profile) ? prev : res.profile
+      );
+      setActiveManagers((prev: any[]) =>
+        JSON.stringify(prev) === JSON.stringify(res.activeManagers || [])
+          ? prev
+          : res.activeManagers || []
+      );
+      if (silent && profileDirtyRef.current) {
+        return;
+      }
       setProfileForm({
         fullName: res.profile.fullName || '',
         gender: res.profile.gender || 'Prefer Not to Say',
@@ -303,68 +322,79 @@ export function EmployeeDashboard() {
       });
       setProfileDirty(false);
       // Enter edit mode automatically if profile isn't complete yet
-      if (res.profile.profileCompletionPercent < 100 && !res.profile.hasAadhaar) {
+      if (!silent && res.profile.profileCompletionPercent < 100 && !res.profile.hasAadhaar) {
         setProfileEditing(true);
       }
     } catch (err: any) {
-      setProfileErr(err.message || 'Unable to load profile.');
+      if (!silent) setProfileErr(err.message || 'Unable to load profile.');
     }
   }, []);
 
-  const loadWorkLogs = useCallback(async () => {
-    const seq = ++logsSeqRef.current;
-    setLoadingLogs(true);
-    try {
-      const qs = new URLSearchParams();
-      if (filterStatus) qs.set('status', filterStatus);
-      if (filterPeriod !== 'all') {
-        if (filterPeriod === 'custom' && filterFrom && filterTo) {
-          qs.set('from', filterFrom);
-          qs.set('to', filterTo);
-        } else if (filterPeriod === 'month' && filterMonth) {
-          qs.set('month', filterMonth);
-        } else if (filterPeriod !== 'custom') {
-          qs.set('period', filterPeriod);
-        }
-      } else {
-        const global = buildGlobalDateQuery();
-        if (global.valid) {
-          global.qs.forEach((v, k) => qs.set(k, v));
+  const loadWorkLogs = useCallback(
+    async (silent = false) => {
+      const seq = ++logsSeqRef.current;
+      if (!silent) setLoadingLogs(true);
+      try {
+        const qs = new URLSearchParams();
+        if (filterStatus) qs.set('status', filterStatus);
+        if (filterPeriod !== 'all') {
+          if (filterPeriod === 'custom' && filterFrom && filterTo) {
+            qs.set('from', filterFrom);
+            qs.set('to', filterTo);
+          } else if (filterPeriod === 'month' && filterMonth) {
+            qs.set('month', filterMonth);
+          } else if (filterPeriod !== 'custom') {
+            qs.set('period', filterPeriod);
+          }
         } else {
-          qs.set('period', 'all');
+          const global = buildGlobalDateQuery();
+          if (global.valid) {
+            global.qs.forEach((v, k) => qs.set(k, v));
+          } else {
+            qs.set('period', 'all');
+          }
         }
+        const res = await apiRequest<{ workLogs: WorkLogItem[] }>(
+          `/api/employee/work-logs?${qs.toString()}`
+        );
+        if (seq === logsSeqRef.current) {
+          const nextLogs = res.workLogs || [];
+          setWorkLogs((prev) =>
+            JSON.stringify(prev) === JSON.stringify(nextLogs) ? prev : nextLogs
+          );
+        }
+      } catch {
+        if (!silent && seq === logsSeqRef.current) setWorkLogs([]);
+      } finally {
+        if (!silent && seq === logsSeqRef.current) setLoadingLogs(false);
       }
-      const res = await apiRequest<{ workLogs: WorkLogItem[] }>(
-        `/api/employee/work-logs?${qs.toString()}`
-      );
-      if (seq === logsSeqRef.current) {
-        setWorkLogs(res.workLogs || []);
-      }
-    } catch {
-      if (seq === logsSeqRef.current) setWorkLogs([]);
-    } finally {
-      if (seq === logsSeqRef.current) setLoadingLogs(false);
-    }
-  }, [filterPeriod, filterMonth, filterStatus, filterFrom, filterTo, buildGlobalDateQuery]);
+    },
+    [filterPeriod, filterMonth, filterStatus, filterFrom, filterTo, buildGlobalDateQuery]
+  );
 
-  const loadPayments = useCallback(async () => {
-    const { qs, valid } = buildGlobalDateQuery();
-    if (!valid) return;
-    const seq = ++paymentsSeqRef.current;
-    setLoadingPayments(true);
-    try {
-      const res = await apiRequest<any>(`/api/employee/payments?${qs.toString()}`);
-      if (seq === paymentsSeqRef.current) {
-        setPaymentsData(res);
+  const loadPayments = useCallback(
+    async (silent = false) => {
+      const { qs, valid } = buildGlobalDateQuery();
+      if (!valid) return;
+      const seq = ++paymentsSeqRef.current;
+      if (!silent) setLoadingPayments(true);
+      try {
+        const res = await apiRequest<any>(`/api/employee/payments?${qs.toString()}`);
+        if (seq === paymentsSeqRef.current) {
+          setPaymentsData((prev: any) =>
+            JSON.stringify(prev) === JSON.stringify(res) ? prev : res
+          );
+        }
+      } catch {
+        if (!silent && seq === paymentsSeqRef.current) {
+          setPaymentsData({ currentHourlyRate: null, payments: [] });
+        }
+      } finally {
+        if (!silent && seq === paymentsSeqRef.current) setLoadingPayments(false);
       }
-    } catch {
-      if (seq === paymentsSeqRef.current) {
-        setPaymentsData({ currentHourlyRate: null, payments: [] });
-      }
-    } finally {
-      if (seq === paymentsSeqRef.current) setLoadingPayments(false);
-    }
-  }, [buildGlobalDateQuery]);
+    },
+    [buildGlobalDateQuery]
+  );
 
   useEffect(() => {
     loadOverview();
@@ -377,11 +407,16 @@ export function EmployeeDashboard() {
         workLogs: CalendarWorkLog[];
         approvedLeaves: CalendarApprovedLeave[];
       }>(`/api/employee/work-logs?month=${mKey}`);
-      setCalendarLogs(res.workLogs || []);
-      setCalendarLeaves(res.approvedLeaves || []);
+      const nextLogs = res.workLogs || [];
+      const nextLeaves = res.approvedLeaves || [];
+      setCalendarLogs((prev) =>
+        JSON.stringify(prev) === JSON.stringify(nextLogs) ? prev : nextLogs
+      );
+      setCalendarLeaves((prev) =>
+        JSON.stringify(prev) === JSON.stringify(nextLeaves) ? prev : nextLeaves
+      );
     } catch {
-      setCalendarLogs([]);
-      setCalendarLeaves([]);
+      // Non-blocking on background sync
     }
   }, []);
 
@@ -398,18 +433,39 @@ export function EmployeeDashboard() {
     }
   }, [user?.accountStatus, calendarMonth, loadCalendarMonth]);
 
-  useRealtimeSync(Boolean(user), () => {
-    loadOverview();
-    loadProfile();
-    refreshUser();
-    if (user?.accountStatus === 'ACTIVE') {
-      loadWorkLogs();
+  useRealtimeSync(Boolean(user), (evt) => {
+    if (evt.type === 'session.updated') return;
+    if (evt.type === 'notification.created') {
+      refreshUser();
+      return;
+    }
+    if (evt.type === 'profile.updated' || evt.type === 'account.updated') {
+      loadOverview(true);
+      loadProfile(true);
+      refreshUser();
+      return;
+    }
+    if (evt.type === 'worklog.updated') {
+      loadOverview(true);
+      if (user?.accountStatus === 'ACTIVE') {
+        loadWorkLogs(true);
+        loadCalendarMonth(calendarMonth);
+      }
+      return;
+    }
+    if (evt.type === 'payment.recorded' || evt.type === 'rates.updated') {
+      loadOverview(true);
+      if (user?.accountStatus === 'ACTIVE') {
+        loadPayments(true);
+      }
+      return;
+    }
+    if (evt.type === 'leave.updated' && user?.accountStatus === 'ACTIVE') {
       loadCalendarMonth(calendarMonth);
-      loadPayments();
     }
   });
 
-  // Fallback portal synchronization across roles (60s polling when visible + debounced tab focus refresh)
+  // Fallback portal synchronization across roles (60s silent polling when visible + debounced tab focus refresh)
   useEffect(() => {
     let lastSyncMs = 0;
     const syncPortal = () => {
@@ -417,12 +473,12 @@ export function EmployeeDashboard() {
       const now = Date.now();
       if (now - lastSyncMs < 15000) return;
       lastSyncMs = now;
-      loadOverview();
+      loadOverview(true);
       refreshUser();
       if (user?.accountStatus === 'ACTIVE') {
-        loadWorkLogs();
+        loadWorkLogs(true);
         loadCalendarMonth(calendarMonth);
-        loadPayments();
+        loadPayments(true);
       }
     };
     const timer = window.setInterval(syncPortal, 60000);
@@ -431,7 +487,7 @@ export function EmployeeDashboard() {
       window.clearInterval(timer);
       window.removeEventListener('focus', syncPortal);
     };
-  }, [user?.accountStatus, loadOverview, loadWorkLogs, loadPayments, refreshUser]);
+  }, [user?.accountStatus, calendarMonth, loadOverview, loadWorkLogs, loadCalendarMonth, loadPayments, refreshUser]);
 
   useEffect(() => {
     const handler = (e: BeforeUnloadEvent) => {
