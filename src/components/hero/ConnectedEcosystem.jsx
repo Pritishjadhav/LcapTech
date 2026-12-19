@@ -280,6 +280,7 @@ export function ConnectedEcosystem({ ecosystem }) {
               >
                 <motion.button
                   type="button"
+                  data-snow-surface="true"
                   onMouseEnter={() => setActiveId(mod.id)}
                   onMouseLeave={() => setActiveId(null)}
                   onFocus={() => setActiveId(mod.id)}
@@ -381,6 +382,7 @@ export function ConnectedEcosystem({ ecosystem }) {
               <button
                 key={mod.id}
                 type="button"
+                data-snow-surface="true"
                 onClick={() => setActiveId((prev) => (prev === mod.id ? null : mod.id))}
                 aria-pressed={isHighlighted}
                 className={[

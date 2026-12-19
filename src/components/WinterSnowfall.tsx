@@ -24,6 +24,7 @@ interface Flake {
 
 interface SurfaceSnow {
   el: Element;
+  isPriority: boolean;
   left: number;
   top: number;
   width: number;
@@ -101,21 +102,21 @@ function createFlake(width: number, height: number, randomY: boolean): Flake {
         ? 2.0 + Math.random() * 1.0 // 2.0 - 3.0px
         : 3.0 + Math.random() * 1.0; // 3.0 - 4.0px
 
-  // Slow, gentle falling speeds
+  // Slightly livelier natural downward falling speeds
   const vy =
     layer === 0
-      ? 16 + Math.random() * 10
+      ? 24 + Math.random() * 12
       : layer === 1
-        ? 24 + Math.random() * 12
-        : 34 + Math.random() * 14;
+        ? 34 + Math.random() * 14
+        : 46 + Math.random() * 16;
 
-  // Variable opacity between 30% and 75%
+  // Variable opacity (0.42 - 0.84) for clear yet comfortable visibility on light & dark backgrounds
   const opacity =
     layer === 0
-      ? 0.3 + Math.random() * 0.2
+      ? 0.42 + Math.random() * 0.2
       : layer === 1
-        ? 0.45 + Math.random() * 0.2
-        : 0.58 + Math.random() * 0.17;
+        ? 0.54 + Math.random() * 0.22
+        : 0.66 + Math.random() * 0.18;
 
   return {
     x: Math.random() * width,
@@ -135,15 +136,20 @@ function createFlake(width: number, height: number, randomY: boolean): Flake {
 }
 
 function isEligibleSurface(el: Element, rect: DOMRect, vw: number, vh: number): boolean {
+  const isPriority = el.getAttribute('data-snow-surface') === 'true';
   const tag = el.tagName;
-  if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA' || tag === 'BUTTON') {
-    return false;
+  if (!isPriority) {
+    if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA' || tag === 'BUTTON') {
+      return false;
+    }
+    if (el.closest('button') || el.closest('a.btn') || el.getAttribute('role') === 'button') {
+      return false;
+    }
+    if (el.closest('form') && rect.height < 64) return false;
+    if (rect.width < 130 || rect.height < 42) return false;
+  } else {
+    if (rect.width < 85 || rect.height < 34) return false;
   }
-  if (el.closest('button') || el.closest('a.btn') || el.getAttribute('role') === 'button') {
-    return false;
-  }
-  if (el.closest('form') && rect.height < 64) return false;
-  if (rect.width < 130 || rect.height < 42) return false;
   if (rect.width > vw * 0.96 && rect.height > vh * 0.84) return false;
   if (rect.bottom < 0 || rect.top > vh || rect.right < 0 || rect.left > vw) return false;
   if (rect.top < 2 || rect.top > vh - 16) return false;
@@ -238,7 +244,7 @@ export function WinterSnowfall() {
       typeof navigator.hardwareConcurrency === 'number' &&
       navigator.hardwareConcurrency <= 4;
 
-    const baseCount = isMobile ? 60 : isTablet ? 100 : 150;
+    const baseCount = isMobile ? 110 : isTablet ? 185 : 280;
     const targetFlakeCount = lowCores ? Math.round(baseCount * 0.82) : baseCount;
     const maxAccumDepth = isMobile ? 4.5 : 6.0;
 
@@ -249,26 +255,32 @@ export function WinterSnowfall() {
     let surfaces: SurfaceSnow[] = [];
 
     const scanSurfaces = () => {
-      const selector = [
+      const priorityEls = Array.from(document.querySelectorAll('[data-snow-surface="true"]'));
+      const generalSelector = [
         'header',
         'nav',
         'aside',
-        '[data-snow-surface="true"]',
         '.rounded-3xl',
         '.rounded-2xl',
         '.rounded-xl',
         '.rounded-\\[18px\\]',
         '.rounded-\\[20px\\]',
       ].join(',');
-      const candidates = Array.from(document.querySelectorAll(selector));
+      const generalEls = Array.from(document.querySelectorAll(generalSelector));
+      const candidates = [...priorityEls, ...generalEls];
+      const seen = new Set<Element>();
       const next: SurfaceSnow[] = [];
 
       for (const el of candidates) {
+        if (seen.has(el)) continue;
+        seen.add(el);
         if (el.getAttribute('data-snow-ignore') === 'true') continue;
         const rect = el.getBoundingClientRect();
         if (!isEligibleSurface(el, rect, vw, vh)) continue;
 
+        const isPriority = el.getAttribute('data-snow-surface') === 'true';
         if (
+          !isPriority &&
           next.some(
             (existing) =>
               Math.abs(existing.top - rect.top) < 8 &&
@@ -283,7 +295,11 @@ export function WinterSnowfall() {
         const style = window.getComputedStyle(el);
         const rL = Math.min(parseFloat(style.borderTopLeftRadius) || 0, rect.width * 0.25, 22);
         const rR = Math.min(parseFloat(style.borderTopRightRadius) || 0, rect.width * 0.25, 22);
-        const depth = Math.min(maxAccumDepth, Math.max(3.8, rect.height * 0.035));
+        const depth = isPriority
+          ? isMobile
+            ? 4.8
+            : 5.8
+          : Math.min(maxAccumDepth, Math.max(3.8, rect.height * 0.035));
 
         let bins = surfaceCacheRef.current.get(el);
         if (!bins || bins.length !== binCount) {
@@ -300,6 +316,7 @@ export function WinterSnowfall() {
 
         next.push({
           el,
+          isPriority,
           left: rect.left,
           top: rect.top,
           width: rect.width,
@@ -337,12 +354,12 @@ export function WinterSnowfall() {
 
     const updatePointer = (clientX: number, clientY: number, isStart = false) => {
       const now = performance.now();
-      const dt = Math.max(8, now - (pointer.lastMoveMs || now - 16)) / 1000;
+      const dt = Math.max(6, now - (pointer.lastMoveMs || now - 16)) / 1000;
       if (pointer.active && !isStart) {
-        const instVx = Math.max(-1400, Math.min(1400, (clientX - pointer.x) / dt));
-        const instVy = Math.max(-1400, Math.min(1400, (clientY - pointer.y) / dt));
-        pointer.vx = pointer.vx * 0.35 + instVx * 0.65;
-        pointer.vy = pointer.vy * 0.35 + instVy * 0.65;
+        const instVx = Math.max(-1600, Math.min(1600, (clientX - pointer.x) / dt));
+        const instVy = Math.max(-1600, Math.min(1600, (clientY - pointer.y) / dt));
+        pointer.vx = pointer.vx * 0.2 + instVx * 0.8;
+        pointer.vy = pointer.vy * 0.2 + instVy * 0.8;
       } else if (isStart) {
         pointer.vx = 0;
         pointer.vy = 0;
@@ -427,18 +444,17 @@ export function WinterSnowfall() {
       ctx.restore();
     };
 
-    const brushAccumulatedSnow = () => {
+    const brushAccumulatedSnow = (dt: number) => {
       if (!pointer.active) return;
       const speedMag = Math.hypot(pointer.vx, pointer.vy);
-      if (speedMag < 10) return;
-
-      const brushRadius = 30;
-      const strength = Math.min(1, 0.35 + speedMag / 750);
+      const isHoveringWind = speedMag < 10;
+      const brushRadius = isHoveringWind ? 42 : 55;
+      const strength = isHoveringWind ? Math.min(0.45, dt * 3.2) : Math.min(1, 0.45 + speedMag / 680);
 
       for (const s of surfaces) {
         if (
-          pointer.y < s.top - 22 ||
-          pointer.y > s.top + 24 ||
+          pointer.y < s.top - 58 ||
+          pointer.y > s.top + 42 ||
           pointer.x < s.left - brushRadius ||
           pointer.x > s.left + s.width + brushRadius
         ) {
@@ -452,30 +468,39 @@ export function WinterSnowfall() {
         for (let b = startBin; b <= endBin; b++) {
           const binX = s.left + b * BIN_SIZE + BIN_SIZE * 0.5;
           const dist = Math.abs(binX - pointer.x);
-          if (dist > brushRadius || s.bins[b] <= 0.3) continue;
+          if (dist > brushRadius || s.bins[b] <= 0.25) continue;
 
           const falloff = 1 - dist / brushRadius;
-          const removed = Math.min(s.bins[b], s.bins[b] * falloff * strength * 0.72 + 0.35);
+          const removed = isHoveringWind
+            ? Math.min(s.bins[b], s.bins[b] * falloff * strength * 0.55)
+            : Math.min(s.bins[b], s.bins[b] * falloff * strength * 0.78 + 0.35);
+          if (removed <= 0.03) continue;
           s.bins[b] = Math.max(0, s.bins[b] - removed);
 
-          // Spawn small snow particles moving in the cursor's direction, then falling under gravity
-          const spawnCount = falloff > 0.55 ? 2 : 1;
+          // Break accumulated snow into particles blown sideways/upward by cursor fan wind
+          const spawnChance = isHoveringWind ? 0.28 * falloff : 0.72 * falloff;
+          const spawnCount = !isHoveringWind && falloff > 0.5 ? 2 : 1;
+          const outwardDir = binX >= pointer.x ? 1 : -1;
           for (let k = 0; k < spawnCount; k++) {
-            if (displacedFlakes.length < 160 && Math.random() < 0.65 * falloff) {
+            if (displacedFlakes.length < 180 && Math.random() < spawnChance) {
               displacedFlakes.push({
                 x: binX + (Math.random() - 0.5) * 6,
-                y: s.top - s.bins[b] * 0.5 + (Math.random() - 0.5) * 2,
-                size: 1.4 + Math.random() * 1.4,
+                y: s.top - s.bins[b] * 0.55 + (Math.random() - 0.5) * 2,
+                size: 1.4 + Math.random() * 1.8,
                 layer: 1,
                 spriteIdx: Math.floor(Math.random() * SPRITE_VARIANTS),
-                vy: pointer.vy * 0.34 + 16 + Math.random() * 24,
-                vx: pointer.vx * 0.38 + (Math.random() - 0.5) * 20,
+                vy: isHoveringWind
+                  ? -22 - Math.random() * 24
+                  : pointer.vy * 0.45 - 24 - Math.random() * 32,
+                vx: isHoveringWind
+                  ? outwardDir * (35 + Math.random() * 45)
+                  : pointer.vx * 0.62 + outwardDir * (30 + Math.random() * 35),
                 driftAmp: 6,
                 driftFreq: 1.0,
                 phase: Math.random() * Math.PI * 2,
                 angle: Math.random() * Math.PI * 2,
                 spin: (Math.random() - 0.5) * 0.6,
-                opacity: 0.45 + Math.random() * 0.25,
+                opacity: 0.6 + Math.random() * 0.25,
                 displaced: true,
               });
             }
@@ -558,32 +583,38 @@ export function WinterSnowfall() {
       const gentleWind = Math.sin(elapsedTotal * 0.28) * 10;
       const sway = Math.sin(elapsedTotal * f.driftFreq + f.phase) * f.driftAmp;
 
-      // Direction-based cursor/finger wind physics (radius 90-120px)
+      // Invisible fan wind physics: directional cursor velocity + outward air pressure (105-140px)
       if (pointer.active) {
         const pointerSpeed = Math.hypot(pointer.vx, pointer.vy);
-        if (pointerSpeed > 8) {
-          const dx = f.x - pointer.x;
-          const dy = f.y - pointer.y;
-          const distSq = dx * dx + dy * dy;
-          const interactR = f.layer === 2 ? 115 : f.layer === 1 ? 100 : 85;
-          if (distSq < interactR * interactR) {
-            const dist = Math.sqrt(distSq);
-            const falloff = Math.pow(1 - dist / interactR, 1.3);
-            const accel = falloff * 1.9 * dt;
-            f.vx += pointer.vx * accel;
-            f.vy += pointer.vy * accel;
+        const dx = f.x - pointer.x;
+        const dy = f.y - pointer.y;
+        const distSq = dx * dx + dy * dy;
+        const interactR = f.layer === 2 ? 140 : f.layer === 1 ? 122 : 105;
+        if (distSq < interactR * interactR && distSq > 0.5) {
+          const dist = Math.sqrt(distSq);
+          const falloff = Math.pow(1 - dist / interactR, 1.15);
+          if (pointerSpeed > 6) {
+            const blend = Math.min(1, falloff * 12 * dt);
+            const pressure = falloff * (90 + Math.min(220, pointerSpeed * 0.25)) * dt;
+            f.vx += (pointer.vx * 0.72 - f.vx) * blend + pointer.vx * falloff * 1.8 * dt + (dx / dist) * pressure;
+            f.vy += (pointer.vy * 0.72 - f.vy) * blend + pointer.vy * falloff * 1.8 * dt + (dy / dist) * pressure * 0.45;
+          } else {
+            // Gentle continuous fan air pressure even when cursor rests near snow
+            const gentlePush = falloff * 75 * dt;
+            f.vx += (dx / dist) * gentlePush;
+            f.vy += (dy / dist) * gentlePush * 0.45;
           }
         }
       }
 
       // Clamp extreme velocities for smooth, natural motion
-      f.vx = Math.max(-460, Math.min(460, f.vx));
-      f.vy = Math.max(-340, Math.min(480, f.vy));
+      f.vx = Math.max(-680, Math.min(680, f.vx));
+      f.vy = Math.max(-520, Math.min(680, f.vy));
 
       if (isDisplaced) {
         f.vy += 150 * dt;
       } else {
-        const targetVy = f.layer === 0 ? 18 : f.layer === 1 ? 26 : 36;
+        const targetVy = f.layer === 0 ? 28 : f.layer === 1 ? 40 : 52;
         // Gravity gradually restores natural downward fall after upward/downward cursor impulses
         f.vy += (targetVy - f.vy) * Math.min(1, 2.4 * dt);
       }
@@ -593,8 +624,9 @@ export function WinterSnowfall() {
       f.y += f.vy * dt;
       f.angle += f.spin * dt;
 
-      if (!isDisplaced && f.vy > 0 && f.layer >= 1) {
+      if (!isDisplaced && f.vy > 0) {
         for (const s of surfaces) {
+          if (!s.isPriority && f.layer === 0) continue;
           if (f.x < s.left + 6 || f.x > s.left + s.width - 6) continue;
           const binIdx = Math.min(
             s.bins.length - 1,
@@ -643,7 +675,15 @@ export function WinterSnowfall() {
 
       ctx.clearRect(0, 0, vw, vh);
 
-      brushAccumulatedSnow();
+      for (const s of surfaces) {
+        if (!s.isPriority) continue;
+        const rect = s.el.getBoundingClientRect();
+        s.left = rect.left;
+        s.top = rect.top;
+        s.width = rect.width;
+      }
+
+      brushAccumulatedSnow(dt);
       drawSurfaces();
 
       for (const f of flakes) {
