@@ -17,7 +17,7 @@ export const SITE_INFO = {
   },
   responseTime: 'Within 24 hours',
   mapEmbedUrl:
-    'https://maps.google.com/maps?q=18.50326,73.9252228&ll=18.50326,73.9252228&z=17&output=embed',
+    'https://www.google.com/maps/embed?origin=mfe&pb=!1m12!1m8!1m3!1d3783.5669440453312!2d73.9252228!3d18.50326!3m2!1i1024!2i768!4f13.1!2m1!1s18.50326,73.9252228!6i17',
   mapExternalUrl: 'https://www.google.com/maps/search/?api=1&query=18.50326,73.9252228',
   mapDirectionsUrl: 'https://www.google.com/maps/dir/?api=1&destination=18.50326,73.9252228',
 };

@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ExternalLink, Loader2, Lock, MapPin } from 'lucide-react';
+import { ExternalLink, Loader2, MapPin } from 'lucide-react';
 import { SITE_INFO } from '../../data/content';
 
 const OFFICE_COORDS = SITE_INFO.officeCoordinates || {
@@ -49,7 +49,6 @@ export function OfficeGoogleMap() {
   const [jsApiActive, setJsApiActive] = useState(Boolean(apiKey));
   const [mapLoaded, setMapLoaded] = useState(false);
   const [mapError, setMapError] = useState(false);
-  const [mapMobileInteractive, setMapMobileInteractive] = useState(false);
 
   // Initialize official Google Maps JavaScript API when VITE_GOOGLE_MAPS_API_KEY is configured
   useEffect(() => {
@@ -103,7 +102,6 @@ export function OfficeGoogleMap() {
       })
       .catch(() => {
         if (!cancelled) {
-          // Fall back cleanly to coordinate-pinned Google Maps embed
           setJsApiActive(false);
           setMapLoaded(false);
         }
@@ -115,21 +113,12 @@ export function OfficeGoogleMap() {
     };
   }, [apiKey]);
 
-  // Fallback timeout for iframe loading
-  useEffect(() => {
-    if (jsApiActive || mapLoaded || mapError) return undefined;
-    const timer = window.setTimeout(() => {
-      setMapError(true);
-    }, 12000);
-    return () => window.clearTimeout(timer);
-  }, [jsApiActive, mapLoaded, mapError]);
-
   return (
-    <div className="relative flex-1 min-h-[250px] sm:min-h-[270px] rounded-2xl overflow-hidden border border-[#DBEAFE] bg-[#F8FAFC] shadow-2xs">
+    <div className="relative w-full h-[300px] md:h-[320px] rounded-[16px] overflow-hidden border border-[#DBEAFE] bg-[#F8FAFC] shadow-sm">
       {!mapLoaded && !mapError && (
         <div
           aria-hidden="true"
-          className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-2 bg-gradient-to-br from-[#F8FAFC] to-[#EFF6FF] text-xs font-medium text-[#64748B]"
+          className="pointer-events-none absolute inset-0 z-10 flex flex-col items-center justify-center gap-2 bg-gradient-to-br from-[#F8FAFC] to-[#EFF6FF] text-xs font-medium text-[#64748B]"
         >
           <Loader2 className="w-5 h-5 animate-spin text-[#1D4ED8]" />
           <span>Loading interactive map...</span>
@@ -163,53 +152,19 @@ export function OfficeGoogleMap() {
         <div
           ref={mapContainerRef}
           aria-label="Interactive Google Map showing LCAPTECH at Office No. 237, The Capital, Hadapsar, Pune"
-          className="w-full h-full min-h-[250px] sm:min-h-[270px]"
+          className="w-full h-full"
         />
       ) : (
-        <>
-          <iframe
-            title="LCAPTECH Head Office Location — The Capital, Hadapsar, Pune"
-            src={SITE_INFO.mapEmbedUrl}
-            loading="lazy"
-            allowFullScreen
-            referrerPolicy="no-referrer-when-downgrade"
-            onLoad={() => setMapLoaded(true)}
-            onError={() => setMapError(true)}
-            className={`w-full h-full min-h-[250px] sm:min-h-[270px] border-0 block transition-opacity duration-300 ${
-              mapLoaded ? 'opacity-100' : 'opacity-0'
-            } ${
-              mapMobileInteractive
-                ? 'pointer-events-auto'
-                : 'pointer-events-none md:pointer-events-auto'
-            }`}
-          />
-
-          {/* Mobile scroll-protection overlay & toggle */}
-          <div className="md:hidden">
-            {!mapMobileInteractive ? (
-              <button
-                type="button"
-                onClick={() => setMapMobileInteractive(true)}
-                className="absolute inset-0 z-10 flex items-end justify-center pb-3 bg-transparent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1D4ED8]"
-                aria-label="Tap to zoom and explore map"
-              >
-                <span className="inline-flex items-center gap-1.5 rounded-full bg-white/95 border border-[#BFDBFE] px-3 py-1.5 text-[11px] font-semibold text-[#1D4ED8] shadow-sm">
-                  <MapPin className="w-3 h-3" aria-hidden="true" />
-                  <span>Tap to zoom &amp; explore map</span>
-                </span>
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={() => setMapMobileInteractive(false)}
-                className="absolute top-2.5 right-2.5 z-10 inline-flex items-center gap-1 rounded-full bg-white/95 border border-[#CBD5E1] px-2.5 py-1 text-[11px] font-semibold text-[#0F172A] shadow-sm"
-              >
-                <Lock className="w-3 h-3 text-[#1D4ED8]" aria-hidden="true" />
-                <span>Lock scroll</span>
-              </button>
-            )}
-          </div>
-        </>
+        <iframe
+          title="LCAPTECH Head Office Location — The Capital, Hadapsar, Pune"
+          src={SITE_INFO.mapEmbedUrl}
+          loading="eager"
+          allowFullScreen
+          referrerPolicy="no-referrer-when-downgrade"
+          onLoad={() => setMapLoaded(true)}
+          onError={() => setMapError(true)}
+          className="w-full h-full border-0 block"
+        />
       )}
     </div>
   );
