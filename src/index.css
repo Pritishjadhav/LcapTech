@@ -222,8 +222,17 @@ html.dark body {
   html.theme-transitioning h3,
   html.theme-transitioning h4 {
     transition-property: background-color, border-color, color, fill, stroke !important;
-    transition-duration: 240ms !important;
+    transition-duration: 380ms !important;
     transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1) !important;
+  }
+}
+
+@keyframes lcap-border-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
   }
 }
 

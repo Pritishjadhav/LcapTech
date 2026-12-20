@@ -31,7 +31,7 @@ function applyThemeToDocument(theme: ThemeMode, animateTransition: boolean) {
     root.classList.add('theme-transitioning');
     window.setTimeout(() => {
       root.classList.remove('theme-transitioning');
-    }, 300);
+    }, 450);
   }
 
   root.classList.toggle('dark', theme === 'dark');
