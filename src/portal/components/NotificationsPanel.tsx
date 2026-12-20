@@ -2,10 +2,12 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import { Bell, CheckCircle2, RefreshCw, Trash2 } from 'lucide-react';
 import { apiRequest } from '../api/client';
+import { useTheme } from '../../context/ThemeContext';
 import { useAuth } from '../context/AuthContext';
 import { NotificationItem } from '../types';
 
 export function NotificationsPanel({ onNavigateTab }: { onNavigateTab?: (tab: string) => void }) {
+  const { isDark } = useTheme();
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [filter, setFilter] = useState<'all' | 'unread' | 'read'>('all');
   const [unreadCount, setUnreadCount] = useState(0);
@@ -224,7 +226,7 @@ export function NotificationsPanel({ onNavigateTab }: { onNavigateTab?: (tab: st
           No notifications yet. Activity updates will appear here.
         </div>
       ) : (
-        <div className="divide-y divide-[#E2E8F0]">
+        <div className="space-y-2.5 pt-3">
           <AnimatePresence initial={false}>
             {notifications.map((n) => (
               <motion.div
@@ -234,12 +236,18 @@ export function NotificationsPanel({ onNavigateTab }: { onNavigateTab?: (tab: st
                 animate={{
                   opacity: 1,
                   y: 0,
-                  backgroundColor: n.isRead ? '#FFFFFF' : '#EFF6FF',
+                  backgroundColor: isDark
+                    ? n.isRead
+                      ? '#1E293B'
+                      : '#172B46'
+                    : n.isRead
+                      ? '#FFFFFF'
+                      : '#EFF6FF',
                 }}
                 exit={shouldReduceMotion ? undefined : { opacity: 0, height: 0 }}
                 transition={readTransition}
                 onClick={() => markReadAndNavigate(n)}
-                className="flex items-start justify-between gap-4 py-4 px-3 rounded-lg cursor-pointer hover:brightness-[0.99]"
+                className="flex items-start justify-between gap-4 py-4 px-3.5 rounded-xl border border-[#E2E8F0] dark:border-[#334155] cursor-pointer hover:brightness-[0.99] dark:hover:!bg-[#263449] transition-colors"
               >
                 <div className="min-w-0">
                   <div className="flex items-center gap-2">
@@ -251,13 +259,15 @@ export function NotificationsPanel({ onNavigateTab }: { onNavigateTab?: (tab: st
                           animate={{ opacity: 1, scale: 1 }}
                           exit={shouldReduceMotion ? undefined : { opacity: 0, scale: 0.3 }}
                           transition={readTransition}
-                          className="h-2 w-2 rounded-full bg-[#1D4ED8] shrink-0"
+                          className="h-2 w-2 rounded-full bg-[#1D4ED8] dark:bg-[#60A5FA] shrink-0"
                         />
                       )}
                     </AnimatePresence>
-                    <p className="font-heading text-sm font-bold text-[#0F172A]">{n.title}</p>
+                    <p className="font-heading text-sm font-bold text-[#0F172A] dark:text-[#F1F5F9]">
+                      {n.title}
+                    </p>
                   </div>
-                  <p className="mt-1 text-sm text-[#475569]">{n.message}</p>
+                  <p className="mt-1 text-sm text-[#475569] dark:text-[#CBD5E1]">{n.message}</p>
                   {n.metadata && (
                     <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px]">
                       {n.metadata.amount && (
@@ -312,7 +322,7 @@ export function NotificationsPanel({ onNavigateTab }: { onNavigateTab?: (tab: st
                         animate={{ opacity: 1 }}
                         exit={shouldReduceMotion ? undefined : { opacity: 0 }}
                         transition={readTransition}
-                        className="text-[11px] font-semibold text-[#1D4ED8]"
+                        className="text-[11px] font-semibold text-[#1D4ED8] dark:text-[#60A5FA]"
                       >
                         Unread
                       </motion.span>
@@ -323,7 +333,7 @@ export function NotificationsPanel({ onNavigateTab }: { onNavigateTab?: (tab: st
                     onClick={(e) => deleteNotification(e, n.id)}
                     aria-label="Delete notification"
                     title="Delete notification"
-                    className="rounded-lg p-1 text-[#94A3B8] hover:bg-red-50 hover:text-red-600 transition-colors"
+                    className="rounded-lg p-1 text-[#94A3B8] hover:bg-red-50 hover:text-red-600 dark:hover:bg-[#F87171]/15 dark:hover:text-[#F87171] transition-colors"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                   </button>
