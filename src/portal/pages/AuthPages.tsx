@@ -22,6 +22,7 @@ import {
   UserPlus,
 } from 'lucide-react';
 import { Logo } from '../../components/ui/Logo';
+import { ThemeToggle } from '../../components/ThemeToggle';
 import { apiRequest } from '../api/client';
 import { AuthLayout } from '../components/AuthLayout';
 import { useAuth } from '../context/AuthContext';
@@ -801,10 +802,13 @@ function UtilityAuthShell({
         <Link to="/" style={{ display: 'inline-flex', alignItems: 'center' }}>
           <Logo />
         </Link>
-        <Link to="/" className="lcap-auth-back-link">
-          <ArrowLeft className="w-3.5 h-3.5" />
-          <span>Back to Website</span>
-        </Link>
+        <div style={{ display: 'inline-flex', alignItems: 'center', gap: '10px' }}>
+          <ThemeToggle variant="auth" />
+          <Link to="/" className="lcap-auth-back-link">
+            <ArrowLeft className="w-3.5 h-3.5" />
+            <span>Back to Website</span>
+          </Link>
+        </div>
       </header>
 
       <main className="lcap-utility-card">

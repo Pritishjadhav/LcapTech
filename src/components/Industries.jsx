@@ -71,8 +71,8 @@ export function Industries() {
                     onClick={() => setSelectedId(sector.id)}
                     className={`inline-flex shrink-0 items-center gap-2 rounded-lg px-3.5 py-2 text-xs sm:text-sm font-semibold transition-colors duration-250 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1D4ED8] ${
                       isActive
-                        ? 'bg-[#EFF6FF] text-[#1D4ED8]'
-                        : 'text-[#475569] hover:text-[#0F172A] hover:bg-white/80'
+                        ? 'bg-[#EFF6FF] text-[#1D4ED8] dark:bg-[#1C2B40] dark:text-[#60A5FA]'
+                        : 'text-[#475569] hover:text-[#0F172A] hover:bg-white/80 dark:text-[#B4C2D4] dark:hover:text-[#F1F5F9] dark:hover:bg-[#1C2B40]/60'
                     }`}
                   >
                     <SectorIcon className="w-4 h-4 shrink-0" aria-hidden="true" />
@@ -86,7 +86,7 @@ export function Industries() {
             <div
               role="tablist"
               aria-label="Industries navigation"
-              className="hidden lg:flex flex-col justify-between border-r border-[#E2E8F0] bg-[#F8FAFC]/75 p-2.5"
+              className="hidden lg:flex flex-col justify-between border-r border-[#E2E8F0] bg-[#F8FAFC]/75 dark:bg-[#111827] dark:border-[#304158] p-2.5"
             >
               {items.map((sector) => {
                 const SectorIcon = getIcon(sector.icon);
@@ -110,7 +110,7 @@ export function Industries() {
                           duration: shouldReduceMotion ? 0 : 0.4,
                           ease: INDUSTRY_EASE,
                         }}
-                        className="absolute inset-0 rounded-xl bg-[#EFF6FF]"
+                        className="absolute inset-0 rounded-xl bg-[#EFF6FF] dark:bg-[#1C2B40]"
                         aria-hidden="true"
                       />
                     )}
@@ -210,7 +210,10 @@ export function Industries() {
 
                   {/* Bright Industry Illustration */}
                   <div className="md:col-span-6">
-                    <div className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-2.5">
+                    <div
+                      data-theme-svg="true"
+                      className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] dark:bg-[#111827] dark:border-[#304158] p-2.5"
+                    >
                       {ActiveVisual ? (
                         <ActiveVisual shouldReduceMotion={Boolean(shouldReduceMotion)} />
                       ) : null}

@@ -23,6 +23,8 @@ import {
 } from 'lucide-react';
 import { NAV_LINKS, SITE_INFO } from '../data/content';
 import { useScrollSpy } from '../hooks/useScrollSpy';
+import { useTheme } from '../context/ThemeContext';
+import { ThemeToggle } from './ThemeToggle';
 import { Logo } from './ui/Logo';
 import { useAuth } from '../portal/context/AuthContext';
 const RoleLoginModal = lazy(() =>
@@ -94,6 +96,7 @@ export function Navbar() {
   const [mounted, setMounted] = useState(false);
   const [loginModalOpen, setLoginModalOpen] = useState(false);
   const { user } = useAuth();
+  const { isDark } = useTheme();
 
   const shouldReduceMotion = useReducedMotion();
 
@@ -109,19 +112,47 @@ export function Navbar() {
   const transitionProgress = useMotionValue(0);
 
   const overlayOpacity = transitionProgress;
-  const logoHexFill = useTransform(transitionProgress, [0, 1], ['#122C50', '#0B1F3A']);
-  const logoHexStroke = useTransform(transitionProgress, [0, 1], ['#06B6D4', '#1D4ED8']);
-  const logoLcapColor = useTransform(transitionProgress, [0, 1], ['#FFFFFF', '#0B1F3A']);
-  const logoTechColor = useTransform(transitionProgress, [0, 1], ['#06B6D4', '#1D4ED8']);
+  const logoHexFill = useTransform(
+    transitionProgress,
+    [0, 1],
+    ['#122C50', isDark ? '#162235' : '#0B1F3A']
+  );
+  const logoHexStroke = useTransform(
+    transitionProgress,
+    [0, 1],
+    ['#06B6D4', isDark ? '#3B82F6' : '#1D4ED8']
+  );
+  const logoLcapColor = useTransform(
+    transitionProgress,
+    [0, 1],
+    ['#FFFFFF', isDark ? '#F1F5F9' : '#0B1F3A']
+  );
+  const logoTechColor = useTransform(
+    transitionProgress,
+    [0, 1],
+    ['#06B6D4', isDark ? '#60A5FA' : '#1D4ED8']
+  );
 
-  const linkColor = useTransform(transitionProgress, [0, 1], ['#F8FAFC', '#0F172A']);
-  const underlineColor = useTransform(transitionProgress, [0, 1], ['#22D3EE', '#1D4ED8']);
+  const linkColor = useTransform(
+    transitionProgress,
+    [0, 1],
+    ['#F8FAFC', isDark ? '#F1F5F9' : '#0F172A']
+  );
+  const underlineColor = useTransform(
+    transitionProgress,
+    [0, 1],
+    ['#22D3EE', isDark ? '#3B82F6' : '#1D4ED8']
+  );
 
-  const hamburgerColor = useTransform(transitionProgress, [0, 1], ['#FFFFFF', '#0F172A']);
+  const hamburgerColor = useTransform(
+    transitionProgress,
+    [0, 1],
+    ['#FFFFFF', isDark ? '#F1F5F9' : '#0F172A']
+  );
   const hamburgerBorder = useTransform(
     transitionProgress,
     [0, 1],
-    ['rgba(255, 255, 255, 0.25)', '#E2E8F0']
+    ['rgba(255, 255, 255, 0.25)', isDark ? '#2A3B50' : '#E2E8F0']
   );
 
   const motionLogoColors = useMemo(
@@ -336,7 +367,7 @@ export function Navbar() {
                   animate={{ x: 0, opacity: 1 }}
                   exit={shouldReduceMotion ? { opacity: 0 } : { x: '-100%' }}
                   transition={{ duration: shouldReduceMotion ? 0 : 0.28, ease: [0.22, 1, 0.36, 1] }}
-                  className="fixed top-0 left-0 w-[74vw] min-w-[260px] max-w-[330px] h-[100dvh] bg-gradient-to-b from-[#FFFFFF] via-[#FFFFFF] to-[#F8FAFC] border-r border-[#E2E8F0] shadow-[16px_0_40px_-12px_rgba(15,23,42,0.14)] flex flex-col overscroll-contain overflow-x-hidden pl-[env(safe-area-inset-left)] pt-[env(safe-area-inset-top)]"
+                  className="fixed top-0 left-0 w-[74vw] min-w-[260px] max-w-[330px] h-[100dvh] bg-gradient-to-b from-[#FFFFFF] via-[#FFFFFF] to-[#F8FAFC] dark:from-[#101827] dark:via-[#101827] dark:to-[#0B1220] border-r border-[#E2E8F0] shadow-[16px_0_40px_-12px_rgba(15,23,42,0.14)] flex flex-col overscroll-contain overflow-x-hidden pl-[env(safe-area-inset-left)] pt-[env(safe-area-inset-top)]"
                 >
                   {/* Aligned Top Header */}
                   <div className="flex items-center justify-between gap-2 px-4 h-[60px] border-b border-[#E2E8F0] bg-[#FFFFFF] shrink-0">
@@ -558,9 +589,10 @@ export function Navbar() {
               })}
             </motion.nav>
 
-            {/* Desktop CTA + Mobile Hamburger */}
+            {/* Desktop CTA + Theme Switcher + Mobile Hamburger */}
             <div className="flex items-center gap-2 shrink-0">
               <div className="hidden lg:flex items-center gap-2.5">
+                <ThemeToggle variant={isPastHero ? 'navbar-light' : 'navbar-dark'} />
                 {user ? (
                   <Suspense fallback={null}>
                     <ProfileMenu variant={isPastHero ? 'navbar-light' : 'navbar-dark'} />
@@ -581,6 +613,10 @@ export function Navbar() {
                   </button>
                 )}
                 <ConnectPillButton />
+              </div>
+
+              <div className="lg:hidden flex items-center gap-2">
+                <ThemeToggle variant={isPastHero ? 'navbar-light' : 'navbar-dark'} />
               </div>
 
               <motion.button

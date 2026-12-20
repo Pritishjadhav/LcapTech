@@ -20,23 +20,27 @@ const MODULE_VISUALS = {
 const MODULE_THEMES = {
   'accelerated-delivery': {
     span: 'lg:col-span-7',
-    surface: 'bg-[#F0F6FF] hover:bg-[#E8F1FE] border-[#DCE7F9] hover:border-[#93C5FD]',
-    pill: 'bg-white/90 border-[#BFDBFE] text-[#1D4ED8]',
+    surface:
+      'bg-[#F0F6FF] hover:bg-[#E8F1FE] border-[#DCE7F9] hover:border-[#93C5FD] dark:bg-[#162235] dark:hover:bg-[#1C2B40] dark:border-[#304158] dark:hover:border-[#60A5FA]/60',
+    pill: 'bg-white/90 border-[#BFDBFE] text-[#1D4ED8] dark:bg-[#1C2B40] dark:border-[#304158] dark:text-[#60A5FA]',
   },
   'cost-efficiency': {
     span: 'lg:col-span-5',
-    surface: 'bg-[#FFFFFF] hover:bg-[#FAFBFD] border-[#E2E8F0] hover:border-[#93C5FD]',
-    pill: 'bg-[#F8FAFC] border-[#E2E8F0] text-[#0F172A]',
+    surface:
+      'bg-[#FFFFFF] hover:bg-[#FAFBFD] border-[#E2E8F0] hover:border-[#93C5FD] dark:bg-[#162235] dark:hover:bg-[#1C2B40] dark:border-[#304158] dark:hover:border-[#60A5FA]/60',
+    pill: 'bg-[#F8FAFC] border-[#E2E8F0] text-[#0F172A] dark:bg-[#1C2B40] dark:border-[#304158] dark:text-[#F1F5F9]',
   },
   'agentic-ai': {
     span: 'lg:col-span-5',
-    surface: 'bg-[#ECFEFF]/70 hover:bg-[#E2F9FC]/90 border-[#CFFAFE] hover:border-[#67E8F9]',
-    pill: 'bg-white/90 border-[#A5F3FC] text-[#0E7490]',
+    surface:
+      'bg-[#ECFEFF]/70 hover:bg-[#E2F9FC]/90 border-[#CFFAFE] hover:border-[#67E8F9] dark:bg-[#162235] dark:hover:bg-[#1C2B40] dark:border-[#304158] dark:hover:border-[#22D3EE]/60',
+    pill: 'bg-white/90 border-[#A5F3FC] text-[#0E7490] dark:bg-[#1C2B40] dark:border-[#304158] dark:text-[#22D3EE]',
   },
   'built-to-scale': {
     span: 'lg:col-span-7',
-    surface: 'bg-[#F8FAFC] hover:bg-[#F2F6FC] border-[#E2E8F0] hover:border-[#93C5FD]',
-    pill: 'bg-white border-[#E2E8F0] text-[#1D4ED8]',
+    surface:
+      'bg-[#F8FAFC] hover:bg-[#F2F6FC] border-[#E2E8F0] hover:border-[#93C5FD] dark:bg-[#162235] dark:hover:bg-[#1C2B40] dark:border-[#304158] dark:hover:border-[#60A5FA]/60',
+    pill: 'bg-white border-[#E2E8F0] text-[#1D4ED8] dark:bg-[#1C2B40] dark:border-[#304158] dark:text-[#60A5FA]',
   },
 };
 
@@ -97,7 +101,7 @@ function BentoCard({ mod, index, sectionActive, shouldReduceMotion }) {
       </div>
 
       {Graphic && (
-        <div className="pt-4 border-t border-[#E2E8F0]/80">
+        <div data-theme-svg="true" className="pt-4 border-t border-[#E2E8F0]/80 dark:border-[#304158]">
           <Graphic visible={visible} active={sectionActive} hovered={hovered} />
         </div>
       )}

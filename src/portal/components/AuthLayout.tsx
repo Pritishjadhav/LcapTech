@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { motion, useReducedMotion } from 'framer-motion';
 import { ArrowLeft, CheckCircle2, Clock, FileCheck2, Receipt, Shield, Users } from 'lucide-react';
 import { Logo } from '../../components/ui/Logo';
+import { ThemeToggle } from '../../components/ThemeToggle';
 import '../pages/AuthLayout.css';
 
 export type AuthRoleVariant = 'employee' | 'manager' | 'admin';
@@ -193,10 +194,13 @@ export function AuthLayout({
           <Link to="/" className="lcap-auth-mobile-logo" aria-label="LCAPTECH Home">
             <Logo compact />
           </Link>
-          <Link to="/" className="lcap-auth-back-link">
-            <ArrowLeft className="w-3.5 h-3.5" />
-            <span>Back to Website</span>
-          </Link>
+          <div style={{ display: 'inline-flex', alignItems: 'center', gap: '10px' }}>
+            <ThemeToggle variant="auth" />
+            <Link to="/" className="lcap-auth-back-link">
+              <ArrowLeft className="w-3.5 h-3.5" />
+              <span>Back to Website</span>
+            </Link>
+          </div>
         </header>
 
         <main className="lcap-auth-main">

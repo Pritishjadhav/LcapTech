@@ -55,8 +55,8 @@ export function Logo({ inverted = false, compact = false, motionColors = null, c
           </>
         ) : (
           <>
-            <span className={inverted ? 'text-white' : 'text-navy'}>LCAP</span>
-            <span className={inverted ? 'text-brand-cyan' : 'text-brand-blue'}>TECH</span>
+            <span className={inverted ? 'text-white' : 'text-navy dark:text-[#F1F5F9]'}>LCAP</span>
+            <span className={inverted ? 'text-brand-cyan' : 'text-brand-blue dark:text-[#60A5FA]'}>TECH</span>
           </>
         )}
       </span>

@@ -15,6 +15,7 @@ import {
   Users,
 } from 'lucide-react';
 import { MicrosoftFabricLogo, PowerBILogo } from '../ui/PlatformLogos';
+import { useTheme } from '../../context/ThemeContext';
 
 const STUDIO_EASE = [0.22, 1, 0.36, 1];
 
@@ -27,11 +28,11 @@ const CYCLE_PHASES = [
 ];
 
 const RAW_SOURCES = [
-  { id: 'erp', name: 'ERP Systems', detail: 'SAP · Finance Ledger', icon: Server, tint: 'bg-[#FFFBEB] text-[#B45309]' },
-  { id: 'crm', name: 'CRM Platforms', detail: 'Accounts · Pipeline', icon: Users, tint: 'bg-[#EFF6FF] text-[#1D4ED8]' },
-  { id: 'sql', name: 'SQL Databases', detail: 'Core Operations DB', icon: Database, tint: 'bg-[#F8FAFC] text-[#0F172A]' },
-  { id: 'excel', name: 'Excel Spreadsheets', detail: 'Regional Workbooks', icon: FileSpreadsheet, tint: 'bg-[#F0FDF9] text-[#0F766E]' },
-  { id: 'apis', name: 'Enterprise APIs', detail: 'REST · Telemetry Feeds', icon: Globe, tint: 'bg-[#ECFEFF] text-[#0E7490]' },
+  { id: 'erp', name: 'ERP Systems', detail: 'SAP · Finance Ledger', icon: Server, tint: 'bg-[#FFFBEB] text-[#B45309] dark:bg-[#1C2B40] dark:text-[#FBBF24]' },
+  { id: 'crm', name: 'CRM Platforms', detail: 'Accounts · Pipeline', icon: Users, tint: 'bg-[#EFF6FF] text-[#1D4ED8] dark:bg-[#1C2B40] dark:text-[#60A5FA]' },
+  { id: 'sql', name: 'SQL Databases', detail: 'Core Operations DB', icon: Database, tint: 'bg-[#F8FAFC] text-[#0F172A] dark:bg-[#1C2B40] dark:text-[#F1F5F9]' },
+  { id: 'excel', name: 'Excel Spreadsheets', detail: 'Regional Workbooks', icon: FileSpreadsheet, tint: 'bg-[#F0FDF9] text-[#0F766E] dark:bg-[#1C2B40] dark:text-[#34D399]' },
+  { id: 'apis', name: 'Enterprise APIs', detail: 'REST · Telemetry Feeds', icon: Globe, tint: 'bg-[#ECFEFF] text-[#0E7490] dark:bg-[#1C2B40] dark:text-[#22D3EE]' },
 ];
 
 const BAR_DATA = [
@@ -156,6 +157,64 @@ export function DataTransformationStudio({
     currentPhase === 'bi' ||
     currentPhase === 'hold';
 
+  const { isDark } = useTheme();
+
+  const palette = isDark
+    ? {
+        rawBorderActive: '#60A5FA',
+        rawBorderIdle: '#334155',
+        rawBgActive: '#22334A',
+        rawBgIdle: '#1B293D',
+        etlBorderActive: '#60A5FA',
+        etlBorderIdle: '#334155',
+        etlBgActive: '#22334A',
+        etlBgIdle: '#1B293D',
+        etlBar1Active: '#60A5FA',
+        etlBar1Idle: '#475569',
+        etlBar2Active: '#38BDF8',
+        etlBar2Idle: '#334155',
+        fabricBorderActive: '#34D399',
+        fabricBorderIdle: '#334155',
+        fabricBgActive: '#19323C',
+        fabricBgIdle: '#1B293D',
+        tierBorderActive: '#34D399',
+        tierBorderIdle: '#334155',
+        tierBg: '#22334A',
+        semBorderActive: '#60A5FA',
+        semBorderIdle: '#334155',
+        semBgActive: '#22334A',
+        semBgIdle: '#1B293D',
+        chartTick: '#94A3B8',
+        chartDotStroke: '#111C2E',
+      }
+    : {
+        rawBorderActive: '#93C5FD',
+        rawBorderIdle: '#E2E8F0',
+        rawBgActive: '#EFF6FF',
+        rawBgIdle: '#F8FAFC',
+        etlBorderActive: '#1D4ED8',
+        etlBorderIdle: '#E2E8F0',
+        etlBgActive: '#EFF6FF',
+        etlBgIdle: '#F8FAFC',
+        etlBar1Active: '#2563EB',
+        etlBar1Idle: '#CBD5E1',
+        etlBar2Active: '#60A5FA',
+        etlBar2Idle: '#E2E8F0',
+        fabricBorderActive: '#0D9488',
+        fabricBorderIdle: '#E2E8F0',
+        fabricBgActive: '#F0FDF9',
+        fabricBgIdle: '#ECFEFF',
+        tierBorderActive: '#14B8A6',
+        tierBorderIdle: '#CBD5E1',
+        tierBg: '#FFFFFF',
+        semBorderActive: '#1D4ED8',
+        semBorderIdle: '#E2E8F0',
+        semBgActive: '#EFF6FF',
+        semBgIdle: '#F8FAFC',
+        chartTick: '#64748B',
+        chartDotStroke: '#FFFFFF',
+      };
+
   const statusText = activeCapability
     ? {
         modelling: 'Highlighted · Data Modelling & Power Query (ETL)',
@@ -211,14 +270,14 @@ export function DataTransformationStudio({
       </div>
 
       {/* Main Three-Zone Studio Canvas */}
-      <div className="p-4 sm:p-6 lg:p-7 bg-[#F8FAFC]/55">
+      <div className="p-4 sm:p-6 lg:p-7 bg-[#F8FAFC]/55 dark:bg-[#0B1220]">
         <div className="grid grid-cols-1 lg:grid-cols-[1.05fr_24px_1.55fr_24px_1.3fr] gap-2 lg:gap-0 items-stretch">
           {/* ZONE 01 — RAW DATA SOURCES */}
           <div
             className={`rounded-xl border p-4 transition-all duration-300 ${
               isRawHighlighted
-                ? 'border-[#1D4ED8]/45 bg-[#FFFFFF] shadow-xs'
-                : 'border-[#E2E8F0] bg-[#FFFFFF]/95'
+                ? 'border-[#1D4ED8]/45 bg-[#FFFFFF] dark:border-[#60A5FA]/50 dark:bg-[#111C2E] shadow-xs'
+                : 'border-[#E2E8F0] bg-[#FFFFFF]/95 dark:border-[#334155] dark:bg-[#111C2E]'
             }`}
           >
             <div className="flex items-center justify-between mb-3.5">
@@ -242,8 +301,8 @@ export function DataTransformationStudio({
                   <motion.div
                     key={source.id}
                     animate={{
-                      borderColor: isRawHighlighted ? '#93C5FD' : '#E2E8F0',
-                      backgroundColor: isRawHighlighted ? '#EFF6FF' : '#F8FAFC',
+                      borderColor: isRawHighlighted ? palette.rawBorderActive : palette.rawBorderIdle,
+                      backgroundColor: isRawHighlighted ? palette.rawBgActive : palette.rawBgIdle,
                     }}
                     transition={{
                       duration: shouldReduceMotion ? 0 : 0.35,
@@ -289,8 +348,8 @@ export function DataTransformationStudio({
           <div
             className={`rounded-xl border p-4 flex flex-col justify-between transition-all duration-300 ${
               isTransformHighlighted || isFabricHighlighted || isGovernanceHighlighted
-                ? 'border-[#1D4ED8]/45 bg-[#FFFFFF] shadow-xs'
-                : 'border-[#E2E8F0] bg-[#FFFFFF]'
+                ? 'border-[#1D4ED8]/45 bg-[#FFFFFF] dark:border-[#60A5FA]/50 dark:bg-[#111C2E] shadow-xs'
+                : 'border-[#E2E8F0] bg-[#FFFFFF] dark:border-[#334155] dark:bg-[#111C2E]'
             }`}
           >
             <div className="flex items-center justify-between gap-2 mb-3.5">
@@ -302,9 +361,9 @@ export function DataTransformationStudio({
                   Intelligent Data Processing
                 </h3>
               </div>
-              <div className="inline-flex items-center gap-1.5 rounded-lg border border-[#CCFBF1] bg-[#F0FDF9] px-2.5 py-1">
+              <div className="inline-flex items-center gap-1.5 rounded-lg border border-[#CCFBF1] bg-[#F0FDF9] dark:border-[#34D399]/30 dark:bg-[#19323C] px-2.5 py-1">
                 <MicrosoftFabricLogo className="w-4 h-4" />
-                <span className="text-[11px] font-semibold text-[#0F766E]">Microsoft Fabric</span>
+                <span className="text-[11px] font-semibold text-[#0F766E] dark:text-[#34D399]">Microsoft Fabric</span>
               </div>
             </div>
 
@@ -312,8 +371,8 @@ export function DataTransformationStudio({
               {/* Layer A: Power Query & ETL Transformation (Unstructured -> Structured Table) */}
               <motion.div
                 animate={{
-                  borderColor: isTransformHighlighted ? '#1D4ED8' : '#E2E8F0',
-                  backgroundColor: isTransformHighlighted ? '#EFF6FF' : '#F8FAFC',
+                  borderColor: isTransformHighlighted ? palette.etlBorderActive : palette.etlBorderIdle,
+                  backgroundColor: isTransformHighlighted ? palette.etlBgActive : palette.etlBgIdle,
                 }}
                 transition={{ duration: 0.3, ease: STUDIO_EASE }}
                 className="rounded-lg border p-3"
@@ -340,7 +399,7 @@ export function DataTransformationStudio({
                         className="block h-1.5 rounded-full bg-[#93C5FD]"
                         animate={{
                           width: isTableOrganised ? '100%' : '56%',
-                          backgroundColor: isTableOrganised ? '#2563EB' : '#CBD5E1',
+                          backgroundColor: isTableOrganised ? palette.etlBar1Active : palette.etlBar1Idle,
                         }}
                         transition={{
                           duration: shouldReduceMotion ? 0 : 0.6,
@@ -352,7 +411,7 @@ export function DataTransformationStudio({
                         className="block h-1.5 rounded-full bg-[#BFDBFE]"
                         animate={{
                           width: isTableOrganised ? '84%' : '44%',
-                          backgroundColor: isTableOrganised ? '#60A5FA' : '#E2E8F0',
+                          backgroundColor: isTableOrganised ? palette.etlBar2Active : palette.etlBar2Idle,
                         }}
                         transition={{
                           duration: shouldReduceMotion ? 0 : 0.6,
@@ -368,8 +427,8 @@ export function DataTransformationStudio({
               {/* Layer B: OneLake & Lakehouse Architecture */}
               <motion.div
                 animate={{
-                  borderColor: isFabricHighlighted ? '#0D9488' : '#E2E8F0',
-                  backgroundColor: isFabricHighlighted ? '#F0FDF9' : '#ECFEFF',
+                  borderColor: isFabricHighlighted ? palette.fabricBorderActive : palette.fabricBorderIdle,
+                  backgroundColor: isFabricHighlighted ? palette.fabricBgActive : palette.fabricBgIdle,
                 }}
                 transition={{ duration: 0.3, ease: STUDIO_EASE }}
                 className="rounded-lg border p-3"
@@ -395,8 +454,8 @@ export function DataTransformationStudio({
                     <motion.div
                       key={item.tier}
                       animate={{
-                        borderColor: isFabricHighlighted ? '#14B8A6' : '#CBD5E1',
-                        backgroundColor: '#FFFFFF',
+                        borderColor: isFabricHighlighted ? palette.tierBorderActive : palette.tierBorderIdle,
+                        backgroundColor: palette.tierBg,
                       }}
                       transition={{
                         duration: shouldReduceMotion ? 0 : 0.35,
@@ -416,8 +475,8 @@ export function DataTransformationStudio({
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 <motion.div
                   animate={{
-                    borderColor: isSemanticHighlighted ? '#1D4ED8' : '#E2E8F0',
-                    backgroundColor: isSemanticHighlighted ? '#EFF6FF' : '#F8FAFC',
+                    borderColor: isSemanticHighlighted ? palette.semBorderActive : palette.semBorderIdle,
+                    backgroundColor: isSemanticHighlighted ? palette.semBgActive : palette.semBgIdle,
                   }}
                   transition={{ duration: 0.3, ease: STUDIO_EASE }}
                   className="rounded-lg border px-3 py-2.5"
@@ -435,8 +494,8 @@ export function DataTransformationStudio({
 
                 <motion.div
                   animate={{
-                    borderColor: isGovernanceHighlighted ? '#1D4ED8' : '#E2E8F0',
-                    backgroundColor: isGovernanceHighlighted ? '#EFF6FF' : '#F8FAFC',
+                    borderColor: isGovernanceHighlighted ? palette.semBorderActive : palette.semBorderIdle,
+                    backgroundColor: isGovernanceHighlighted ? palette.semBgActive : palette.semBgIdle,
                   }}
                   transition={{ duration: 0.3, ease: STUDIO_EASE }}
                   className="rounded-lg border px-3 py-2.5"
@@ -466,8 +525,8 @@ export function DataTransformationStudio({
           <div
             className={`rounded-xl border p-4 flex flex-col justify-between transition-all duration-300 ${
               isDashboardHighlighted
-                ? 'border-[#1D4ED8]/50 bg-[#FFFFFF] shadow-xs'
-                : 'border-[#E2E8F0] bg-[#FFFFFF]'
+                ? 'border-[#1D4ED8]/50 bg-[#FFFFFF] dark:border-[#60A5FA]/50 dark:bg-[#111C2E] shadow-xs'
+                : 'border-[#E2E8F0] bg-[#FFFFFF] dark:border-[#334155] dark:bg-[#111C2E]'
             }`}
           >
             <div>
@@ -480,18 +539,18 @@ export function DataTransformationStudio({
                     Business Intelligence
                   </h3>
                 </div>
-                <div className="inline-flex items-center gap-1.5 rounded-lg border border-[#FDE68A] bg-[#FFFBEB] px-2.5 py-1">
+                <div className="inline-flex items-center gap-1.5 rounded-lg border border-[#FDE68A] bg-[#FFFBEB] dark:border-[#FBBF24]/30 dark:bg-[#262420] px-2.5 py-1">
                   <PowerBILogo className="w-4 h-4" />
-                  <span className="text-[11px] font-semibold text-[#92400E]">Power BI</span>
+                  <span className="text-[11px] font-semibold text-[#92400E] dark:text-[#FBBF24]">Power BI</span>
                 </div>
               </div>
 
               {/* Compact KPI Indicators */}
               <div className="grid grid-cols-3 gap-2 mb-3">
                 {[
-                  { label: 'Model Mode', value: 'DirectLake', accent: 'text-[#0F766E] bg-[#F0FDF9]' },
-                  { label: 'DAX Layer', value: 'Governed', accent: 'text-[#1D4ED8] bg-[#EFF6FF]' },
-                  { label: 'Access', value: 'RLS Ready', accent: 'text-[#92400E] bg-[#FFFBEB]' },
+                  { label: 'Model Mode', value: 'DirectLake', accent: 'text-[#0F766E] bg-[#F0FDF9] dark:text-[#34D399] dark:bg-[#19323C]' },
+                  { label: 'DAX Layer', value: 'Governed', accent: 'text-[#1D4ED8] bg-[#EFF6FF] dark:text-[#60A5FA] dark:bg-[#22334A]' },
+                  { label: 'Access', value: 'RLS Ready', accent: 'text-[#92400E] bg-[#FFFBEB] dark:text-[#FBBF24] dark:bg-[#262420]' },
                 ].map((kpi, idx) => (
                   <motion.div
                     key={kpi.label}
@@ -542,7 +601,7 @@ export function DataTransformationStudio({
                   </defs>
 
                   {[22, 46, 70, 94].map((y) => (
-                    <line key={y} x1="8" y1={y} x2="252" y2={y} stroke="#E2E8F0" strokeWidth="1" />
+                    <line key={y} x1="8" y1={y} x2="252" y2={y} className="stroke-[#E2E8F0] dark:stroke-[#304158]" strokeWidth="1" />
                   ))}
 
                   {BAR_DATA.map((bar, idx) => {
@@ -572,7 +631,7 @@ export function DataTransformationStudio({
                           textAnchor="middle"
                           fontSize="9"
                           fontWeight="600"
-                          fill="#64748B"
+                          fill={palette.chartTick}
                           fontFamily="Inter, sans-serif"
                         >
                           {bar.label}
@@ -599,7 +658,7 @@ export function DataTransformationStudio({
                     cy="18"
                     r="3.8"
                     fill="#06B6D4"
-                    stroke="#FFFFFF"
+                    stroke={palette.chartDotStroke}
                     strokeWidth="1.5"
                     animate={{
                       scale: isDashboardHighlighted ? 1.18 : 1,

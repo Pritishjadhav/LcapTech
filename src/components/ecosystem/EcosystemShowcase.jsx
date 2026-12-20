@@ -70,24 +70,22 @@ function CentralBrandHub({ visible, shouldReduceMotion }) {
       >
         <path
           d="M42 4L74.9 23V61L42 80L9.1 61V23L42 4Z"
-          fill="#EFF6FF"
-          stroke="#BFDBFE"
+          className="fill-[#EFF6FF] stroke-[#BFDBFE] dark:fill-[#1C2B40] dark:stroke-[#304158]"
           strokeWidth="1.25"
         />
         <path
           d="M42 11L68.8 26.5V57.5L42 73L15.2 57.5V26.5L42 11Z"
-          fill="#FFFFFF"
-          stroke="#1D4ED8"
+          className="fill-[#FFFFFF] stroke-[#1D4ED8] dark:fill-[#162235] dark:stroke-[#60A5FA]"
           strokeWidth="1.6"
         />
         <path
           d="M34 33L25 42L34 51M50 33L59 42L50 51"
-          stroke="#06B6D4"
+          className="stroke-[#06B6D4] dark:stroke-[#22D3EE]"
           strokeWidth="2.5"
           strokeLinecap="round"
           strokeLinejoin="round"
         />
-        <circle cx="42" cy="42" r="2.6" fill="#1D4ED8" />
+        <circle cx="42" cy="42" r="2.6" className="fill-[#1D4ED8] dark:fill-[#60A5FA]" />
       </svg>
       <span className="mt-1.5 font-heading text-[11px] font-extrabold tracking-[0.16em] text-[#0F172A]">
         LCAP<span className="text-[#1D4ED8]">TECH</span>
@@ -114,10 +112,10 @@ export function EcosystemShowcase({ platforms, visible, sectionActive }) {
 
   return (
     <div className="relative">
-      {/* Soft radial ice-blue ambient surface behind desktop illustration */}
+      {/* Soft radial ambient surface behind desktop illustration */}
       <div
         aria-hidden="true"
-        className="hidden sm:block pointer-events-none absolute -inset-4 rounded-3xl bg-[radial-gradient(ellipse_72%_70%_at_50%_46%,#EFF6FF_0%,#ECFEFF_44%,rgba(248,250,252,0)_76%)]"
+        className="hidden sm:block pointer-events-none absolute -inset-4 rounded-3xl bg-[radial-gradient(ellipse_72%_70%_at_50%_46%,#EFF6FF_0%,#ECFEFF_44%,rgba(248,250,252,0)_76%)] dark:bg-[radial-gradient(ellipse_72%_70%_at_50%_46%,rgba(30,58,138,0.28)_0%,rgba(8,145,178,0.14)_44%,rgba(11,18,32,0)_76%)]"
       />
 
       {/* Accessible Pause/Play control for continuous animations */}

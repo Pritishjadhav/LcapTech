@@ -3,6 +3,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import { Bell, PanelLeftClose, PanelLeftOpen, X } from 'lucide-react';
 import { Logo } from '../../components/ui/Logo';
+import { ThemeToggle } from '../../components/ThemeToggle';
 import { useAuth } from '../context/AuthContext';
 import { LogoutConfirmModal } from './LogoutConfirmModal';
 import { ProfileMenu } from './ProfileMenu';
@@ -143,7 +144,7 @@ export function DashboardLayout({
   const visibleNavItems = navItems.filter((item) => item.id !== 'logout');
 
   const renderSidebarInner = () => (
-    <div className="flex h-full flex-col justify-between bg-[#FFFFFF] border-r border-[#E2E8F0] shadow-[4px_0_24px_-12px_rgba(15,23,42,0.12)] lg:shadow-none">
+    <div className="flex h-full flex-col justify-between bg-[#FFFFFF] dark:bg-[#101827] border-r border-[#E2E8F0] shadow-[4px_0_24px_-12px_rgba(15,23,42,0.12)] lg:shadow-none">
       <div className="flex flex-col min-h-0 flex-1">
         {/* Sidebar Header: Logo navigates strictly to the user's dashboard home */}
         <div className="flex items-center justify-between h-14 sm:h-16 px-4 sm:px-5 border-b border-[#E2E8F0] shrink-0 pt-[env(safe-area-inset-top)]">
@@ -377,31 +378,34 @@ export function DashboardLayout({
             </div>
           </div>
 
-          {!hideHeaderActions ? (
-            <div className="flex items-center gap-2.5 sm:gap-3 shrink-0">
-              <button
-                type="button"
-                onClick={() => onTabChange('notifications')}
-                aria-label="Open notifications"
-                className="relative inline-flex h-10 w-10 items-center justify-center rounded-xl border border-[#E2E8F0] bg-[#FFFFFF] text-[#475569] hover:border-[#93C5FD] hover:text-[#1D4ED8] transition-colors"
-              >
-                <Bell className="w-4 h-4" />
-                {unreadNotifications > 0 ? (
-                  <span className="absolute -top-1 -right-1 inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[#1D4ED8] px-1 text-[10px] font-bold text-white">
-                    {unreadNotifications}
-                  </span>
-                ) : null}
-              </button>
+          <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+            <ThemeToggle variant="portal" />
+            {!hideHeaderActions ? (
+              <>
+                <button
+                  type="button"
+                  onClick={() => onTabChange('notifications')}
+                  aria-label="Open notifications"
+                  className="relative inline-flex h-10 w-10 items-center justify-center rounded-xl border border-[#E2E8F0] bg-[#FFFFFF] text-[#475569] hover:border-[#93C5FD] hover:text-[#1D4ED8] transition-colors"
+                >
+                  <Bell className="w-4 h-4" />
+                  {unreadNotifications > 0 ? (
+                    <span className="absolute -top-1 -right-1 inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[#1D4ED8] px-1 text-[10px] font-bold text-white">
+                      {unreadNotifications}
+                    </span>
+                  ) : null}
+                </button>
 
-              <div className="hidden sm:block">
-                <ProfileMenu
-                  variant="navbar-light"
-                  onSelectTab={(t) => onTabChange(t)}
-                  onRequestLogout={openLogoutModal}
-                />
-              </div>
-            </div>
-          ) : null}
+                <div className="hidden sm:block">
+                  <ProfileMenu
+                    variant="navbar-light"
+                    onSelectTab={(t) => onTabChange(t)}
+                    onRequestLogout={openLogoutModal}
+                  />
+                </div>
+              </>
+            ) : null}
+          </div>
         </header>
 
         <main

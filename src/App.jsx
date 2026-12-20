@@ -6,6 +6,7 @@ import { Hero } from './components/Hero';
 import { Navbar } from './components/Navbar';
 import { Stats } from './components/Stats';
 import { WinterSnowfall } from './components/WinterSnowfall';
+import { ThemeProvider } from './context/ThemeContext';
 import { AuthProvider } from './portal/context/AuthContext';
 import {
   FullPageSessionLoader,
@@ -127,7 +128,8 @@ function PublicWebsite() {
 
 export function App() {
   return (
-    <MotionConfig reducedMotion="user">
+    <ThemeProvider>
+      <MotionConfig reducedMotion="user">
       <AuthProvider>
         <WinterSnowfall />
         <Suspense fallback={<FullPageSessionLoader />}>
@@ -246,6 +248,7 @@ export function App() {
         </Suspense>
       </AuthProvider>
     </MotionConfig>
+    </ThemeProvider>
   );
 }
 

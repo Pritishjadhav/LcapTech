@@ -107,7 +107,7 @@ export function PowerBI() {
 
         {/* Integrated Four-Column Technical Capability Editorial Strip */}
         <div
-          className="mt-10 md:mt-12 border-t border-b border-[#E2E8F0] bg-white/75 rounded-none"
+          className="mt-10 md:mt-12 border-t border-b border-[#E2E8F0] bg-white/75 dark:bg-[#162235] dark:border-[#304158] rounded-none"
           aria-label="Power BI and Microsoft Fabric technical capabilities"
         >
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 lg:divide-x divide-[#E2E8F0]">

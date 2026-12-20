@@ -21,8 +21,7 @@ function SignatureBrandStatement({ line1, line2, shouldReduceMotion }) {
       >
         <motion.path
           d="M150 10 L195 36 V88 L150 114 L105 88 V36 Z"
-          fill="#EFF6FF"
-          stroke="#BFDBFE"
+          className="fill-[#EFF6FF] stroke-[#BFDBFE] dark:fill-[#1C2B40] dark:stroke-[#304158]"
           strokeWidth="1"
           initial={{ opacity: shouldReduceMotion ? 1 : 0, scale: shouldReduceMotion ? 1 : 0.94 }}
           whileInView={{ opacity: 1, scale: 1 }}
@@ -31,9 +30,8 @@ function SignatureBrandStatement({ line1, line2, shouldReduceMotion }) {
         />
         <motion.path
           d="M174 28 L208 48 V88 L174 108 L140 88 V48 Z"
-          fill="#ECFEFF"
+          className="fill-[#ECFEFF] stroke-[#67E8F9] dark:fill-[#162235] dark:stroke-[#22D3EE]/45"
           fillOpacity="0.65"
-          stroke="#67E8F9"
           strokeWidth="0.9"
           initial={{ opacity: shouldReduceMotion ? 1 : 0 }}
           whileInView={{ opacity: 1 }}
@@ -43,14 +41,14 @@ function SignatureBrandStatement({ line1, line2, shouldReduceMotion }) {
         <motion.path
           d="M84 62 L150 24 L214 62"
           fill="none"
-          stroke="#CBD5E1"
+          className="stroke-[#CBD5E1] dark:stroke-[#304158]"
           strokeWidth="0.9"
           initial={{ pathLength: shouldReduceMotion ? 1 : 0 }}
           whileInView={{ pathLength: 1 }}
           viewport={{ once: true, amount: 0.3 }}
           transition={{ duration: shouldReduceMotion ? 0 : 0.85, ease: WHY_EASE }}
         />
-        <line x1="150" y1="6" x2="150" y2="128" stroke="#E2E8F0" strokeWidth="0.8" />
+        <line x1="150" y1="6" x2="150" y2="128" className="stroke-[#E2E8F0] dark:stroke-[#304158]" strokeWidth="0.8" />
       </svg>
 
       <div className="relative z-10 max-w-xs">

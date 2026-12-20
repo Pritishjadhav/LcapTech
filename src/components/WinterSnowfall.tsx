@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { useTheme } from '../context/ThemeContext';
 
 const STORAGE_KEY = 'lcap_winter_snowfall';
 const BIN_SIZE = 6;
@@ -44,7 +45,7 @@ interface SnowSprite {
  * with a gentle contrast edge so tiny 1-4px flakes remain comfortable to view
  * on both light and dark backgrounds without bright glare.
  */
-function buildSnowSprites(dpr: number): SnowSprite[] {
+function buildSnowSprites(dpr: number, darkMode: boolean): SnowSprite[] {
   const sprites: SnowSprite[] = [];
 
   for (let i = 0; i < SPRITE_VARIANTS; i++) {
@@ -67,15 +68,17 @@ function buildSnowSprites(dpr: number): SnowSprite[] {
     const ry = baseRadius * (0.93 + (i % 4) * 0.02);
 
     sctx.save();
-    sctx.shadowColor = 'rgba(100, 116, 139, 0.24)';
+    sctx.shadowColor = darkMode
+      ? 'rgba(186, 230, 253, 0.34)'
+      : 'rgba(100, 116, 139, 0.24)';
     sctx.shadowBlur = i % 2 === 0 ? 2.2 : 1.4;
     sctx.shadowOffsetX = 0;
-    sctx.shadowOffsetY = 0.8;
+    sctx.shadowOffsetY = darkMode ? 0.3 : 0.8;
 
     const grad = sctx.createRadialGradient(cx, cy, 0, cx, cy, rx);
-    grad.addColorStop(0, 'rgba(255, 255, 255, 0.96)');
-    grad.addColorStop(0.55, 'rgba(239, 246, 255, 0.88)');
-    grad.addColorStop(0.85, 'rgba(219, 234, 254, 0.65)');
+    grad.addColorStop(0, darkMode ? 'rgba(255, 255, 255, 1)' : 'rgba(255, 255, 255, 0.96)');
+    grad.addColorStop(0.55, darkMode ? 'rgba(241, 245, 249, 0.92)' : 'rgba(239, 246, 255, 0.88)');
+    grad.addColorStop(0.85, darkMode ? 'rgba(186, 230, 253, 0.55)' : 'rgba(219, 234, 254, 0.65)');
     grad.addColorStop(1, 'rgba(191, 219, 254, 0)');
 
     sctx.beginPath();
@@ -178,6 +181,10 @@ function seedOrganicMounds(bins: Float32Array, maxDepth: number) {
 }
 
 export function WinterSnowfall() {
+  const { isDark } = useTheme();
+  const isDarkRef = useRef(isDark);
+  isDarkRef.current = isDark;
+
   const [reducedMotion, setReducedMotion] = useState(() =>
     typeof window !== 'undefined' && window.matchMedia
       ? window.matchMedia('(prefers-reduced-motion: reduce)').matches
@@ -221,7 +228,8 @@ export function WinterSnowfall() {
     let vw = window.innerWidth;
     let vh = window.innerHeight;
     let dpr = Math.min(window.devicePixelRatio || 1, 2);
-    let sprites = buildSnowSprites(dpr);
+    let lightSprites = buildSnowSprites(dpr, false);
+    let darkSprites = buildSnowSprites(dpr, true);
 
     const resizeCanvas = () => {
       vw = window.innerWidth;
@@ -229,7 +237,8 @@ export function WinterSnowfall() {
       const nextDpr = Math.min(window.devicePixelRatio || 1, 2);
       if (nextDpr !== dpr) {
         dpr = nextDpr;
-        sprites = buildSnowSprites(dpr);
+        lightSprites = buildSnowSprites(dpr, false);
+        darkSprites = buildSnowSprites(dpr, true);
       }
       canvas.width = Math.floor(vw * dpr);
       canvas.height = Math.floor(vh * dpr);
@@ -430,14 +439,14 @@ export function WinterSnowfall() {
     document.addEventListener('visibilitychange', onVisibilityChange);
 
     const drawFlake = (f: Flake) => {
-      const sprite = sprites[f.spriteIdx];
+      const darkMode = isDarkRef.current;
+      const sprite = (darkMode ? darkSprites : lightSprites)[f.spriteIdx];
       if (!sprite) return;
-      // Scale 20px base snow diameter in sprite to target flake size (2..8px)
       const drawDim = (f.size / 19) * sprite.logicalSize;
       const half = drawDim * 0.5;
 
       ctx.save();
-      ctx.globalAlpha = f.opacity;
+      ctx.globalAlpha = darkMode ? Math.min(0.9, f.opacity * 1.12) : f.opacity;
       ctx.translate(f.x, f.y);
       ctx.rotate(f.angle);
       ctx.drawImage(sprite.canvas, -half, -half, drawDim, drawDim);
@@ -561,15 +570,16 @@ export function WinterSnowfall() {
         ctx.lineTo(endX, s.top + 2);
         ctx.closePath();
 
-        // Thin, soft icy-blue & white snow accumulation with gentle underside shadow
-        ctx.shadowColor = 'rgba(148, 163, 184, 0.26)';
+        // Thin, soft icy-blue & white snow accumulation adapted for Light & Dark Mode
+        const darkMode = isDarkRef.current;
+        ctx.shadowColor = darkMode ? 'rgba(15, 23, 42, 0.48)' : 'rgba(148, 163, 184, 0.26)';
         ctx.shadowBlur = 3.5;
         ctx.shadowOffsetY = 1.5;
 
         const snowGrad = ctx.createLinearGradient(0, s.top - peak, 0, s.top + 1.5);
-        snowGrad.addColorStop(0, 'rgba(255, 255, 255, 0.92)');
-        snowGrad.addColorStop(0.6, 'rgba(241, 245, 249, 0.88)');
-        snowGrad.addColorStop(1, 'rgba(219, 234, 254, 0.82)');
+        snowGrad.addColorStop(0, darkMode ? 'rgba(248, 250, 252, 0.96)' : 'rgba(255, 255, 255, 0.92)');
+        snowGrad.addColorStop(0.6, darkMode ? 'rgba(226, 232, 240, 0.9)' : 'rgba(241, 245, 249, 0.88)');
+        snowGrad.addColorStop(1, darkMode ? 'rgba(186, 230, 253, 0.78)' : 'rgba(219, 234, 254, 0.82)');
 
         ctx.fillStyle = snowGrad;
         ctx.fill();

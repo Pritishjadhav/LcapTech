@@ -68,7 +68,7 @@ export function Footer() {
   };
 
   return (
-    <footer className="bg-gradient-to-b from-[#F4F8FD] via-[#EBF2FA] to-[#E3ECF7] md:from-[#DCE5F0] md:to-[#E7EDF5] text-[#475569] border-t border-[#CBD5E1]">
+    <footer className="bg-gradient-to-b from-[#F4F8FD] via-[#EBF2FA] to-[#E3ECF7] md:from-[#DCE5F0] md:to-[#E7EDF5] dark:from-[#0B1220] dark:via-[#111827] dark:to-[#162235] md:dark:from-[#0B1220] md:dark:via-[#111827] md:dark:to-[#162235] text-[#475569] dark:text-[#B4C2D4] border-t border-[#CBD5E1] dark:border-[#304158]">
       {/* Mobile Minimal Unified Corporate Footer (< 768px) */}
       <div className="md:hidden max-w-7xl mx-auto px-5 pt-7 pb-16">
         {/* Brand, Tagline, Description & Social Row */}

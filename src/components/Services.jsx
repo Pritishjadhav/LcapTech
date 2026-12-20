@@ -257,7 +257,10 @@ function ServiceDetailPanel({
 
           {/* Right Column: Service-Specific Interactive Illustration */}
           <div className="lg:col-span-6">
-            <div className="rounded-2xl border border-[#DBEAFE] bg-[#F8FAFC] p-3 sm:p-5 shadow-2xs">
+            <div
+              data-theme-svg="true"
+              className="rounded-2xl border border-[#DBEAFE] bg-[#F8FAFC] dark:bg-[#111827] dark:border-[#304158] p-3 sm:p-5 shadow-2xs"
+            >
               {Illustration ? (
                 <Illustration
                   active={isSectionInView}
