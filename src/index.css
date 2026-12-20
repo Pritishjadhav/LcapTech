@@ -287,7 +287,8 @@ html.dark .bg-light-grid {
 html.dark .bg-surface-white,
 html.dark .bg-white,
 html.dark .bg-\[\#FFFFFF\],
-html.dark .bg-\[\#ffffff\] {
+html.dark .bg-\[\#ffffff\],
+html.dark .bg-\[\#FCFCFE\] {
   background-color: #162235 !important;
 }
 
@@ -322,6 +323,7 @@ html.dark [class*='bg-[#EFF6FF]/'],
 html.dark .bg-\[\#F0F9FF\],
 html.dark .bg-\[\#F0F6FF\],
 html.dark .bg-\[\#F0F7FF\],
+html.dark [class*='bg-[#F0F7FF]/'],
 html.dark .bg-\[\#F8FAFF\],
 html.dark .bg-\[\#DBEAFE\],
 html.dark [class*='bg-[#DBEAFE]/'],
@@ -337,17 +339,27 @@ html.dark .bg-\[\#F0FDF4\],
 html.dark .bg-\[\#F0FDF9\],
 html.dark .bg-\[\#F0FDFA\],
 html.dark .bg-\[\#ECFDF5\],
+html.dark [class*='bg-[#ECFDF5]/'],
+html.dark .bg-\[\#DCFCE7\],
+html.dark [class*='bg-[#D1FAE5]'],
 html.dark .bg-emerald-50,
 html.dark .bg-teal-50 {
   background-color: rgba(52, 211, 153, 0.14) !important;
 }
 
 html.dark .bg-\[\#FFFBEB\],
+html.dark [class*='bg-[#FFFBEB]/'],
+html.dark .bg-\[\#FEF3C7\],
+html.dark [class*='bg-[#FEF3C7]/'],
 html.dark .bg-amber-50 {
   background-color: rgba(251, 191, 36, 0.14) !important;
 }
 
 html.dark .bg-\[\#FEF2F2\],
+html.dark .bg-\[\#FEE2E2\],
+html.dark .bg-\[\#FFF5F5\],
+html.dark .bg-\[\#FFF5F7\],
+html.dark .bg-\[\#FFE4E9\],
 html.dark .bg-red-50,
 html.dark .bg-rose-50,
 html.dark [class*='bg-red-100'],
@@ -375,6 +387,9 @@ html.dark [class*='bg-slate-100/'] {
 }
 
 html.dark .bg-\[\#F5F3FF\],
+html.dark .bg-\[\#EDE9FE\],
+html.dark [class*='bg-[#EDE9FE]/'],
+html.dark .bg-\[\#DDD6FE\],
 html.dark .bg-purple-50,
 html.dark [class*='bg-purple-50/'],
 html.dark [class*='bg-purple-100'],
@@ -412,6 +427,9 @@ html.dark .text-gray-600 {
 html.dark .text-\[\#1D4ED8\],
 html.dark .text-brand-blue,
 html.dark .text-\[\#2563EB\],
+html.dark .text-\[\#2458DB\],
+html.dark .text-\[\#1E3A8A\],
+html.dark .text-\[\#1E40AF\],
 html.dark .text-\[\#0E7490\] {
   color: #60a5fa !important;
 }
@@ -419,19 +437,26 @@ html.dark .text-\[\#0E7490\] {
 html.dark .text-emerald-700,
 html.dark .text-emerald-800,
 html.dark .text-\[\#047857\],
-html.dark .text-\[\#065F46\] {
+html.dark .text-\[\#059669\],
+html.dark .text-\[\#065F46\],
+html.dark .text-\[\#15803D\] {
   color: #34d399 !important;
 }
 
 html.dark .text-amber-700,
 html.dark .text-amber-800,
 html.dark .text-\[\#B45309\],
-html.dark .text-\[\#92400E\] {
+html.dark .text-\[\#92400E\],
+html.dark .text-\[\#78350F\],
+html.dark .text-\[\#D97706\] {
   color: #fbbf24 !important;
 }
 
 html.dark .text-purple-700,
-html.dark .text-purple-800 {
+html.dark .text-purple-800,
+html.dark .text-\[\#5B21B6\],
+html.dark .text-\[\#6D28D9\],
+html.dark .text-\[\#7C3AED\] {
   color: #c4b5fd !important;
 }
 
@@ -441,8 +466,12 @@ html.dark .text-red-900,
 html.dark .text-rose-700,
 html.dark .text-rose-800,
 html.dark .text-\[\#B91C1C\],
-html.dark .text-\[\#991B1B\] {
-  color: #f87171 !important;
+html.dark .text-\[\#991B1B\],
+html.dark .text-\[\#BE123C\],
+html.dark .text-\[\#9F1239\],
+html.dark .text-\[\#881337\],
+html.dark .text-\[\#DC2626\] {
+  color: #fca5a5 !important;
 }
 
 /* Dark Mode Borders */
@@ -463,18 +492,31 @@ html.dark .border-\[\#CFFAFE\] {
 }
 
 html.dark .border-emerald-200,
-html.dark .border-emerald-300 {
+html.dark .border-emerald-300,
+html.dark .border-\[\#A7F3D0\],
+html.dark [class*='border-[#A7F3D0]/'],
+html.dark .border-\[\#BBF7D0\],
+html.dark .border-\[\#D1FAE5\] {
   border-color: rgba(52, 211, 153, 0.35) !important;
 }
 
 html.dark .border-amber-200,
-html.dark .border-amber-300 {
+html.dark .border-amber-300,
+html.dark .border-\[\#FDE68A\],
+html.dark [class*='border-[#FDE68A]/'] {
   border-color: rgba(251, 191, 36, 0.35) !important;
 }
 
 html.dark .border-red-200,
-html.dark .border-rose-200 {
+html.dark .border-rose-200,
+html.dark .border-\[\#FECACA\],
+html.dark .border-\[\#F5C2CC\] {
   border-color: rgba(248, 113, 113, 0.35) !important;
+}
+
+html.dark .border-\[\#DDD6FE\],
+html.dark .border-\[\#C4B5FD\] {
+  border-color: rgba(167, 139, 250, 0.35) !important;
 }
 
 /* Dark Mode Hover States */
@@ -517,6 +559,10 @@ html.dark .recharts-default-tooltip {
   color: #f1f5f9 !important;
 }
 
+html.dark .recharts-text {
+  fill: #b4c2d4 !important;
+}
+
 /* Dark Mode Overrides for Light Gradient Sections & Cards */
 html.dark .from-\[\#FFFFFF\],
 html.dark .from-white,
@@ -527,9 +573,19 @@ html.dark .from-\[\#F8FAFF\] {
   --tw-gradient-stops: var(--tw-gradient-from), var(--tw-gradient-to) !important;
 }
 
-html.dark .from-\[\#EFF6FF\] {
+html.dark .from-\[\#EFF6FF\],
+html.dark .from-\[\#DBEAFE\],
+html.dark .from-\[\#F0F7FF\],
+html.dark .from-\[\#F5F3FF\] {
   --tw-gradient-from: #162235 var(--tw-gradient-from-position) !important;
   --tw-gradient-to: rgba(22, 34, 53, 0) var(--tw-gradient-to-position) !important;
+  --tw-gradient-stops: var(--tw-gradient-from), var(--tw-gradient-to) !important;
+}
+
+html.dark .from-\[\#FFF5F7\],
+html.dark .from-\[\#FFE4E9\] {
+  --tw-gradient-from: rgba(244, 63, 94, 0.16) var(--tw-gradient-from-position) !important;
+  --tw-gradient-to: rgba(244, 63, 94, 0) var(--tw-gradient-to-position) !important;
   --tw-gradient-stops: var(--tw-gradient-from), var(--tw-gradient-to) !important;
 }
 
@@ -548,8 +604,17 @@ html.dark .to-\[\#EFF6FF\],
 html.dark .to-\[\#EFF6FF\]\/60,
 html.dark .to-\[\#F0F7FF\],
 html.dark .to-\[\#E0F7FA\]\/70,
-html.dark .to-\[\#ECFEFF\]\/55 {
+html.dark .to-\[\#ECFEFF\]\/55,
+html.dark .to-\[\#E0F2FE\],
+html.dark .to-\[\#DCFCE7\],
+html.dark .to-\[\#F5F3FF\],
+html.dark .to-\[\#FAF5FF\] {
   --tw-gradient-to: #162235 var(--tw-gradient-to-position) !important;
+}
+
+html.dark .to-\[\#FFE4E9\],
+html.dark .to-\[\#FFD6DF\] {
+  --tw-gradient-to: rgba(244, 63, 94, 0.24) var(--tw-gradient-to-position) !important;
 }
 
 /* Dark Mode for Scoped Diagram & Chart SVGs (ImpactVisuals, IndustryVisuals, ServiceIllustrations) */
