@@ -17,22 +17,23 @@ export function SignOutButton({ onClick }: SignOutButtonProps) {
           ? undefined
           : {
               y: -1,
-              backgroundColor: '#FFEBEF',
-              boxShadow: '0 6px 16px -4px rgba(225, 29, 72, 0.14)',
+              backgroundColor: '#FFE4E6',
+              boxShadow: '0 6px 16px -4px rgba(190, 18, 60, 0.16)',
             }
       }
       whileTap={shouldReduceMotion ? undefined : { scale: 0.985, y: 0 }}
       transition={{ duration: shouldReduceMotion ? 0 : 0.28, ease: [0.22, 1, 0.36, 1] }}
       style={{
-        backgroundColor: '#FFF7F8',
-        borderColor: '#F5D0D6',
-        boxShadow: '0 1px 3px rgba(190, 18, 60, 0.05)',
+        backgroundColor: '#FFF1F2',
+        borderColor: '#FDA4AF',
+        color: '#BE123C',
+        boxShadow: '0 1px 3px rgba(190, 18, 60, 0.08)',
       }}
       className="group flex w-full min-h-[42px] items-center justify-center gap-2.5 rounded-[12px] border px-3 py-2 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E11D48] focus-visible:ring-offset-2"
       aria-label="Sign Out"
     >
       <span
-        style={{ backgroundColor: '#FFFFFF', borderColor: '#F5D0D6' }}
+        style={{ backgroundColor: '#FFFFFF', borderColor: '#FDA4AF' }}
         className="inline-flex h-[30px] w-[46px] shrink-0 items-center justify-center overflow-hidden rounded-lg border shadow-2xs"
         aria-hidden="true"
       >
@@ -143,7 +144,10 @@ export function SignOutButton({ onClick }: SignOutButtonProps) {
         </svg>
       </span>
 
-      <span className="text-[13px] font-semibold tracking-[-0.01em] text-[#BE123C]">
+      <span
+        style={{ color: '#BE123C', opacity: 1 }}
+        className="text-[13px] font-bold tracking-[-0.01em] select-none"
+      >
         Sign Out
       </span>
     </motion.button>
