@@ -23,7 +23,14 @@ interface Flake {
   displaced?: boolean;
 }
 
-interface SurfaceSnow {
+interface SurfaceState {
+  bins: Float32Array;
+  target: Float32Array;
+  delay: Float32Array;
+  cooldown: Float32Array;
+}
+
+interface SurfaceSnow extends SurfaceState {
   el: Element;
   isPriority: boolean;
   left: number;
@@ -31,7 +38,6 @@ interface SurfaceSnow {
   width: number;
   radiusLeft: number;
   radiusRight: number;
-  bins: Float32Array;
   maxDepth: number;
 }
 
@@ -164,20 +170,32 @@ function isEligibleSurface(el: Element, rect: DOMRect, vw: number, vh: number): 
   return true;
 }
 
-function seedOrganicMounds(bins: Float32Array, maxDepth: number) {
-  // Keep snow accumulation thin, soft, and realistic (2.5-4.5px initial, up to 6px)
-  const base = Math.max(2.5, maxDepth * 0.58);
+function createSurfaceState(binCount: number, maxDepth: number): SurfaceState {
+  const bins = new Float32Array(binCount); // Always start at 0 — never pre-fill a white line
+  const target = new Float32Array(binCount);
+  const delay = new Float32Array(binCount);
+  const cooldown = new Float32Array(binCount);
+
   const p1 = Math.random() * Math.PI * 2;
   const p2 = Math.random() * Math.PI * 2;
-  for (let i = 0; i < bins.length; i++) {
-    const t = i / Math.max(1, bins.length - 1);
+  const p3 = Math.random() * Math.PI * 2;
+
+  for (let i = 0; i < binCount; i++) {
+    const t = i / Math.max(1, binCount - 1);
     const wave =
       0.74 +
-      Math.sin(t * Math.PI * 3 + p1) * 0.2 +
-      Math.sin(t * Math.PI * 7 + p2) * 0.14;
-    const edgeTaper = Math.min(1, Math.min(i, bins.length - 1 - i) / 3.5);
-    bins[i] = Math.max(0.5, Math.min(maxDepth * 0.78, base * wave * edgeTaper));
+      Math.sin(t * Math.PI * 3 + p1) * 0.18 +
+      Math.sin(t * Math.PI * 7 + p2) * 0.12;
+    const edgeTaper = Math.min(1, Math.min(i, binCount - 1 - i) / 3.5);
+    target[i] = Math.max(0.6, Math.min(maxDepth, maxDepth * 0.88 * wave * edgeTaper));
+
+    // Clustered organic delays (0..4.5s) so 0-3s shows scattered particles,
+    // 3-7s thin patches, 7-12s merging layers, and 12-20s full snow cover.
+    const cluster = 0.5 + 0.5 * Math.sin(t * Math.PI * 5 + p3);
+    delay[i] = cluster * 2.8 + Math.random() * 1.9;
   }
+
+  return { bins, target, delay, cooldown };
 }
 
 export function WinterSnowfall() {
@@ -192,7 +210,7 @@ export function WinterSnowfall() {
   );
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const surfaceCacheRef = useRef<WeakMap<Element, Float32Array>>(new WeakMap());
+  const surfaceCacheRef = useRef<WeakMap<Element, SurfaceState>>(new WeakMap());
 
   useEffect(() => {
     try {
@@ -310,17 +328,19 @@ export function WinterSnowfall() {
             : 5.8
           : Math.min(maxAccumDepth, Math.max(3.8, rect.height * 0.035));
 
-        let bins = surfaceCacheRef.current.get(el);
-        if (!bins || bins.length !== binCount) {
-          const prev = bins;
-          bins = new Float32Array(binCount);
+        let state = surfaceCacheRef.current.get(el);
+        if (!state || state.bins.length !== binCount) {
+          const prev = state;
+          state = createSurfaceState(binCount, depth);
           if (prev) {
-            const copyLen = Math.min(prev.length, binCount);
-            for (let i = 0; i < copyLen; i++) bins[i] = prev[i];
-          } else {
-            seedOrganicMounds(bins, depth);
+            const copyLen = Math.min(prev.bins.length, binCount);
+            for (let i = 0; i < copyLen; i++) {
+              state.bins[i] = prev.bins[i];
+              state.delay[i] = prev.delay[i];
+              state.cooldown[i] = prev.cooldown[i];
+            }
           }
-          surfaceCacheRef.current.set(el, bins);
+          surfaceCacheRef.current.set(el, state);
         }
 
         next.push({
@@ -331,7 +351,10 @@ export function WinterSnowfall() {
           width: rect.width,
           radiusLeft: rL,
           radiusRight: rR,
-          bins,
+          bins: state.bins,
+          target: state.target,
+          delay: state.delay,
+          cooldown: state.cooldown,
           maxDepth: depth,
         });
 
@@ -477,14 +500,26 @@ export function WinterSnowfall() {
         for (let b = startBin; b <= endBin; b++) {
           const binX = s.left + b * BIN_SIZE + BIN_SIZE * 0.5;
           const dist = Math.abs(binX - pointer.x);
-          if (dist > brushRadius || s.bins[b] <= 0.25) continue;
+          if (dist > brushRadius) continue;
 
+          // Keep cleared/affected bins on cooldown while cursor is near so snow does not immediately return
           const falloff = 1 - dist / brushRadius;
+          s.cooldown[b] = Math.max(s.cooldown[b], 0.55 + falloff * 0.75);
+          if (s.bins[b] <= 0.12) {
+            s.bins[b] = 0;
+            continue;
+          }
+
           const removed = isHoveringWind
             ? Math.min(s.bins[b], s.bins[b] * falloff * strength * 0.55)
-            : Math.min(s.bins[b], s.bins[b] * falloff * strength * 0.78 + 0.35);
+            : Math.min(s.bins[b], s.bins[b] * falloff * strength * 0.82 + 0.38);
           if (removed <= 0.03) continue;
-          s.bins[b] = Math.max(0, s.bins[b] - removed);
+          const nextDepth = s.bins[b] - removed;
+          s.bins[b] = nextDepth < 0.12 ? 0 : nextDepth;
+          if (s.bins[b] === 0) {
+            // Reset staggered regrowth delay so cleared area regrows naturally from scattered specks
+            s.delay[b] = 0.7 + Math.random() * 2.4;
+          }
 
           // Break accumulated snow into particles blown sideways/upward by cursor fan wind
           const spawnChance = isHoveringWind ? 0.28 * falloff : 0.72 * falloff;
@@ -518,73 +553,119 @@ export function WinterSnowfall() {
       }
     };
 
+    const stepSurfaceAccumulation = (dt: number) => {
+      for (const s of surfaces) {
+        const len = s.bins.length;
+        for (let i = 0; i < len; i++) {
+          if (s.cooldown[i] > 0) {
+            s.cooldown[i] = Math.max(0, s.cooldown[i] - dt);
+            continue;
+          }
+          if (s.delay[i] > 0) {
+            s.delay[i] = Math.max(0, s.delay[i] - dt);
+            continue;
+          }
+          const goal = s.target[i];
+          if (s.bins[i] < goal) {
+            // Progressive 12-20s natural growth after initial scattered delay
+            const growRate = (goal / 14.5) * dt;
+            s.bins[i] = Math.min(goal, s.bins[i] + growRate);
+          }
+        }
+      }
+    };
+
     const drawSurfaces = () => {
+      const darkMode = isDarkRef.current;
+
       for (const s of surfaces) {
         const len = s.bins.length;
         if (len < 3) continue;
-
-        for (let i = 1; i < len - 1; i++) {
-          const avg = (s.bins[i - 1] + s.bins[i] * 2 + s.bins[i + 1]) * 0.25;
-          s.bins[i] = s.bins[i] * 0.94 + avg * 0.06;
-        }
-
-        let peak = 0;
-        for (let i = 0; i < len; i++) {
-          if (s.bins[i] > peak) peak = s.bins[i];
-        }
-        if (peak <= 0.4) continue;
 
         const startX = s.left + s.radiusLeft * 0.38;
         const endX = s.left + s.width - s.radiusRight * 0.38;
         if (endX <= startX + 10) continue;
 
-        ctx.save();
-        ctx.beginPath();
-        ctx.moveTo(startX, s.top + 2);
-
-        for (let i = 0; i < len; i++) {
-          const bx = Math.min(endX, Math.max(startX, s.left + (i + 0.5) * BIN_SIZE));
-          const edgeFade =
-            bx - startX < 14
-              ? (bx - startX) / 14
-              : endX - bx < 14
-                ? (endX - bx) / 14
-                : 1;
-          const by = s.top - s.bins[i] * Math.max(0, edgeFade);
-          if (i === 0) {
-            ctx.lineTo(bx, by);
-          } else {
-            const prevX = Math.min(endX, Math.max(startX, s.left + (i - 0.5) * BIN_SIZE));
-            const midX = (prevX + bx) * 0.5;
-            const prevFade =
-              prevX - startX < 14
-                ? (prevX - startX) / 14
-                : endX - prevX < 14
-                  ? (endX - prevX) / 14
-                  : 1;
-            const prevY = s.top - s.bins[i - 1] * Math.max(0, prevFade);
-            ctx.quadraticCurveTo(prevX, prevY, midX, (prevY + by) * 0.5);
+        // Draw only contiguous patches with actual snow (> 0.12px),
+        // never spanning a solid white line across empty/cleared bins.
+        let i = 0;
+        while (i < len) {
+          if (s.bins[i] <= 0.12) {
+            i++;
+            continue;
           }
+
+          const runStart = i;
+          let runPeak = 0;
+          while (i < len && s.bins[i] > 0.12) {
+            if (s.bins[i] > runPeak) runPeak = s.bins[i];
+            i++;
+          }
+          const runEnd = i - 1;
+
+          const patchStartX = Math.min(
+            endX,
+            Math.max(startX, s.left + runStart * BIN_SIZE)
+          );
+          const patchEndX = Math.min(
+            endX,
+            Math.max(patchStartX + 2, s.left + (runEnd + 1) * BIN_SIZE)
+          );
+
+          const getBinXY = (idx: number) => {
+            const bx = Math.min(endX, Math.max(startX, s.left + (idx + 0.5) * BIN_SIZE));
+            const edgeFade =
+              bx - startX < 14
+                ? (bx - startX) / 14
+                : endX - bx < 14
+                  ? (endX - bx) / 14
+                  : 1;
+            const by = s.top - s.bins[idx] * Math.max(0, edgeFade);
+            return { bx, by };
+          };
+
+          ctx.save();
+          ctx.beginPath();
+          ctx.moveTo(patchStartX, s.top + 0.5);
+
+          for (let b = runStart; b <= runEnd; b++) {
+            const { bx, by } = getBinXY(b);
+            if (b === runStart) {
+              ctx.quadraticCurveTo(patchStartX, by, bx, by);
+            } else {
+              const prev = getBinXY(b - 1);
+              const midX = (prev.bx + bx) * 0.5;
+              const midY = (prev.by + by) * 0.5;
+              ctx.quadraticCurveTo(prev.bx, prev.by, midX, midY);
+            }
+          }
+
+          const lastPt = getBinXY(runEnd);
+          ctx.quadraticCurveTo(lastPt.bx, lastPt.by, patchEndX, s.top + 0.5);
+          ctx.closePath();
+
+          ctx.shadowColor = darkMode ? 'rgba(15, 23, 42, 0.45)' : 'rgba(148, 163, 184, 0.24)';
+          ctx.shadowBlur = 3.2;
+          ctx.shadowOffsetY = 1.2;
+
+          const snowGrad = ctx.createLinearGradient(0, s.top - runPeak, 0, s.top + 0.5);
+          snowGrad.addColorStop(
+            0,
+            darkMode ? 'rgba(248, 250, 252, 0.96)' : 'rgba(255, 255, 255, 0.94)'
+          );
+          snowGrad.addColorStop(
+            0.6,
+            darkMode ? 'rgba(226, 232, 240, 0.9)' : 'rgba(241, 245, 249, 0.88)'
+          );
+          snowGrad.addColorStop(
+            1,
+            darkMode ? 'rgba(186, 230, 253, 0.78)' : 'rgba(219, 234, 254, 0.82)'
+          );
+
+          ctx.fillStyle = snowGrad;
+          ctx.fill();
+          ctx.restore();
         }
-
-        ctx.lineTo(endX, s.top + 2);
-        ctx.closePath();
-
-        // Thin, soft icy-blue & white snow accumulation adapted for Light & Dark Mode
-        const darkMode = isDarkRef.current;
-        ctx.shadowColor = darkMode ? 'rgba(15, 23, 42, 0.48)' : 'rgba(148, 163, 184, 0.26)';
-        ctx.shadowBlur = 3.5;
-        ctx.shadowOffsetY = 1.5;
-
-        const snowGrad = ctx.createLinearGradient(0, s.top - peak, 0, s.top + 1.5);
-        snowGrad.addColorStop(0, darkMode ? 'rgba(248, 250, 252, 0.96)' : 'rgba(255, 255, 255, 0.92)');
-        snowGrad.addColorStop(0.6, darkMode ? 'rgba(226, 232, 240, 0.9)' : 'rgba(241, 245, 249, 0.88)');
-        snowGrad.addColorStop(1, darkMode ? 'rgba(186, 230, 253, 0.78)' : 'rgba(219, 234, 254, 0.82)');
-
-        ctx.fillStyle = snowGrad;
-        ctx.fill();
-
-        ctx.restore();
       }
     };
 
@@ -644,14 +725,15 @@ export function WinterSnowfall() {
           );
           const surfaceY = s.top - s.bins[binIdx];
           if (prevY <= surfaceY + 4 && f.y >= surfaceY) {
-            if (s.bins[binIdx] < s.maxDepth) {
-              const deposit = 0.45 + f.size * 0.1;
+            if (s.cooldown[binIdx] <= 0 && s.bins[binIdx] < s.maxDepth) {
+              const deposit = 0.45 + f.size * 0.14;
+              s.delay[binIdx] = 0;
               s.bins[binIdx] = Math.min(s.maxDepth, s.bins[binIdx] + deposit);
-              if (binIdx > 0) {
-                s.bins[binIdx - 1] = Math.min(s.maxDepth, s.bins[binIdx - 1] + deposit * 0.52);
+              if (binIdx > 0 && s.cooldown[binIdx - 1] <= 0) {
+                s.bins[binIdx - 1] = Math.min(s.maxDepth, s.bins[binIdx - 1] + deposit * 0.32);
               }
-              if (binIdx < s.bins.length - 1) {
-                s.bins[binIdx + 1] = Math.min(s.maxDepth, s.bins[binIdx + 1] + deposit * 0.52);
+              if (binIdx < s.bins.length - 1 && s.cooldown[binIdx + 1] <= 0) {
+                s.bins[binIdx + 1] = Math.min(s.maxDepth, s.bins[binIdx + 1] + deposit * 0.32);
               }
             }
             Object.assign(f, createFlake(vw, vh, false));
@@ -694,6 +776,7 @@ export function WinterSnowfall() {
       }
 
       brushAccumulatedSnow(dt);
+      stepSurfaceAccumulation(dt);
       drawSurfaces();
 
       for (const f of flakes) {
