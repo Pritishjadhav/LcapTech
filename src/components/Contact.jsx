@@ -1,11 +1,11 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { AnimatePresence, motion, useInView, useReducedMotion } from 'framer-motion';
 import {
   AlertCircle,
   ArrowUpRight,
   Building2,
   Check,
-  CheckCircle2,
   ExternalLink,
   Loader2,
   Mail,
@@ -31,7 +31,10 @@ import { ServiceSelectDropdown } from './contact/ServiceSelectDropdown';
 const CONTACT_EASE = [0.22, 1, 0.36, 1];
 const VIEWPORT_ONCE = { once: true, amount: 0.16 };
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-const PHONE_REGEX = /^[+\d\s().-]{7,20}$/;
+const PHONE_REGEX = /^[+\d\s().-]{7,24}$/;
+const CONTACT_API_URL = `${(import.meta.env.VITE_API_URL || '').replace(/\/$/, '')}/api/contact`;
+const DEFAULT_ERROR_MESSAGE =
+  'Unable to send your message. Please try again or contact us directly at info@lcaptech.com.';
 
 const WHATSAPP_PREFILL = encodeURIComponent(
   "Hello LCAPTECH team, I'd like to discuss a project enquiry."
@@ -56,19 +59,34 @@ function validateField(name, value) {
   switch (name) {
     case 'name':
       if (!trimmed) return 'Please enter your full name.';
-      if (trimmed.length < 2) return 'Name must be at least 2 characters.';
+      if (trimmed.length < 2) return 'Full Name must be at least 2 characters.';
+      if (trimmed.length > 120) return 'Full Name must not exceed 120 characters.';
       return '';
     case 'email':
-      if (!trimmed) return 'Please enter your work email.';
+      if (!trimmed) return 'Please enter your email address.';
       if (!EMAIL_REGEX.test(trimmed)) return 'Enter an email address in the format you@company.com.';
+      if (trimmed.length > 180) return 'Email address must not exceed 180 characters.';
       return '';
-    case 'phone':
-      if (trimmed && !PHONE_REGEX.test(trimmed)) {
-        return 'Enter a valid phone number (7 to 20 digits/characters).';
+    case 'company':
+      if (!trimmed) return 'Please enter your company name.';
+      if (trimmed.length < 2) return 'Company Name must be at least 2 characters.';
+      if (trimmed.length > 150) return 'Company Name must not exceed 150 characters.';
+      return '';
+    case 'phone': {
+      if (!trimmed) return 'Please enter your phone number.';
+      const digits = trimmed.replace(/\D/g, '');
+      if (!PHONE_REGEX.test(trimmed) || digits.length < 7 || digits.length > 18) {
+        return 'Enter a valid phone number (7 to 18 digits).';
       }
       return '';
+    }
     case 'service':
       if (!trimmed) return 'Please select a service of interest.';
+      return '';
+    case 'message':
+      if (!trimmed) return 'Please enter your project description.';
+      if (trimmed.length < 10) return 'Project Description must be at least 10 characters.';
+      if (trimmed.length > 3000) return 'Project Description must not exceed 3000 characters.';
       return '';
     default:
       return '';
@@ -174,7 +192,8 @@ export function Contact() {
   const [values, setValues] = useState(INITIAL_VALUES);
   const [errors, setErrors] = useState({});
   const [touched, setTouched] = useState({});
-  const [status, setStatus] = useState({ type: 'idle', message: '', mailtoUrl: '' });
+  const [status, setStatus] = useState({ type: 'idle', message: '' });
+  const [successModalOpen, setSuccessModalOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
   const [emailHovered, setEmailHovered] = useState(false);
@@ -186,15 +205,24 @@ export function Contact() {
   const shouldReduceMotion = useReducedMotion();
   const loop = isInView && !shouldReduceMotion;
 
+  useEffect(() => {
+    if (!successModalOpen) return undefined;
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') {
+        setSuccessModalOpen(false);
+      }
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [successModalOpen]);
+
   const handleChange = (e) => {
     const { name, value } = e.target;
     setValues((prev) => ({ ...prev, [name]: value }));
 
     if (errors[name]) {
       const nextErr = validateField(name, value);
-      if (!nextErr) {
-        setErrors((prev) => ({ ...prev, [name]: '' }));
-      }
+      setErrors((prev) => ({ ...prev, [name]: nextErr }));
     }
   };
 
@@ -205,39 +233,11 @@ export function Contact() {
     setErrors((prev) => ({ ...prev, [name]: fieldError }));
   };
 
-  const buildMailtoLink = () => {
-    const subject = encodeURIComponent(
-      `Project Enquiry: ${values.service || 'Low-Code Consulting'} - ${values.name.trim()}`
-    );
-    const bodyLines = [
-      `Name: ${values.name.trim()}`,
-      `Email: ${values.email.trim()}`,
-      values.company.trim() ? `Company: ${values.company.trim()}` : null,
-      values.phone.trim() ? `Phone: ${values.phone.trim()}` : null,
-      `Service of Interest: ${values.service}`,
-      '',
-      'Project Details:',
-      values.message.trim() || '(Not provided)',
-    ].filter((line) => line !== null);
-
-    return `mailto:${SITE_INFO.email}?subject=${subject}&body=${encodeURIComponent(
-      bodyLines.join('\n')
-    )}`;
-  };
-
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (submitting) return;
 
-    if (values.botcheck) {
-      setStatus({
-        type: 'success',
-        message: 'Thank you for reaching out. We will get back to you within 24 hours.',
-        mailtoUrl: '',
-      });
-      return;
-    }
-
-    const fieldsToValidate = ['name', 'email', 'phone', 'service'];
+    const fieldsToValidate = ['name', 'email', 'company', 'phone', 'service', 'message'];
     const nextErrors = {};
     const nextTouched = { ...touched };
 
@@ -257,87 +257,56 @@ export function Contact() {
       return;
     }
 
-    const formKey = (import.meta.env.VITE_FORM_KEY || '').trim();
-    const formProvider = (import.meta.env.VITE_FORM_PROVIDER || 'web3forms').trim().toLowerCase();
-
-    if (!formKey) {
-      const mailtoUrl = buildMailtoLink();
-      window.location.href = mailtoUrl;
-      setStatus({
-        type: 'success',
-        message:
-          'Your email client has been opened with your project details pre-filled. If it did not open automatically, use the direct email link below.',
-        mailtoUrl,
-      });
-      return;
-    }
-
     setSubmitting(true);
-    setStatus({ type: 'idle', message: '', mailtoUrl: '' });
+    setStatus({ type: 'idle', message: '' });
+
+    const controller = new AbortController();
+    const timeoutId = window.setTimeout(() => controller.abort(), 15000);
 
     try {
-      let response;
-      if (formProvider === 'formspree') {
-        response = await fetch(`https://formspree.io/f/${encodeURIComponent(formKey)}`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Accept: 'application/json',
-          },
-          body: JSON.stringify({
-            name: values.name.trim(),
-            email: values.email.trim(),
-            company: values.company.trim(),
-            phone: values.phone.trim(),
-            service: values.service,
-            message: values.message.trim(),
-          }),
-        });
-      } else {
-        response = await fetch('https://api.web3forms.com/submit', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Accept: 'application/json',
-          },
-          body: JSON.stringify({
-            access_key: formKey,
-            subject: `New LCAPTECH Enquiry: ${values.service}`,
-            from_name: values.name.trim(),
-            name: values.name.trim(),
-            email: values.email.trim(),
-            company: values.company.trim(),
-            phone: values.phone.trim(),
-            service: values.service,
-            message: values.message.trim(),
-          }),
-        });
-      }
+      const response = await fetch(CONTACT_API_URL, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
+        signal: controller.signal,
+        body: JSON.stringify({
+          name: values.name.trim(),
+          email: values.email.trim(),
+          company: values.company.trim(),
+          phone: values.phone.trim(),
+          service: values.service,
+          message: values.message.trim(),
+          botcheck: values.botcheck,
+        }),
+      });
 
       const data = await response.json().catch(() => ({}));
 
-      if (!response.ok || (formProvider !== 'formspree' && data.success === false)) {
-        throw new Error(data.message || 'Submission failed');
+      if (!response.ok || data.success !== true) {
+        if (data.fieldErrors && typeof data.fieldErrors === 'object') {
+          setErrors((prev) => ({ ...prev, ...data.fieldErrors }));
+        }
+        const errMsg =
+          response.status === 429 && data.error
+            ? data.error
+            : response.status === 400 && data.error
+              ? data.error
+              : DEFAULT_ERROR_MESSAGE;
+        setStatus({ type: 'error', message: errMsg });
+        return;
       }
 
-      setStatus({
-        type: 'success',
-        message:
-          'Thank you! Your message has been received. Our team will respond within 24 hours.',
-        mailtoUrl: '',
-      });
       setValues(INITIAL_VALUES);
       setErrors({});
       setTouched({});
+      setStatus({ type: 'success', message: '' });
+      setSuccessModalOpen(true);
     } catch {
-      const mailtoUrl = buildMailtoLink();
-      setStatus({
-        type: 'error',
-        message:
-          'We could not submit the form right now. Please try again or send your enquiry directly via email.',
-        mailtoUrl,
-      });
+      setStatus({ type: 'error', message: DEFAULT_ERROR_MESSAGE });
     } finally {
+      window.clearTimeout(timeoutId);
       setSubmitting(false);
     }
   };
@@ -621,7 +590,7 @@ export function Contact() {
                     id="contact-email"
                     name="email"
                     type="email"
-                    label="Work Email"
+                    label="Email Address"
                     required
                     icon={Mail}
                     autoComplete="email"
@@ -642,12 +611,16 @@ export function Contact() {
                     id="contact-company"
                     name="company"
                     type="text"
-                    label="Company"
+                    label="Company Name"
+                    required
                     icon={Building2}
                     autoComplete="organization"
                     value={values.company}
                     placeholder="Your organisation"
+                    error={errors.company}
+                    touched={touched.company}
                     onChange={handleChange}
+                    onBlur={handleBlur}
                   />
 
                   <FloatingInput
@@ -655,7 +628,8 @@ export function Contact() {
                     name="phone"
                     type="tel"
                     inputMode="tel"
-                    label="Phone"
+                    label="Phone Number"
+                    required
                     icon={Phone}
                     autoComplete="tel"
                     value={values.phone}
@@ -679,38 +653,73 @@ export function Contact() {
                 />
 
                 {/* Project Description Textarea */}
-                <div
-                  className={`relative rounded-xl border bg-white/90 transition-all duration-200 ${
-                    messageFocused
-                      ? 'border-[#1D4ED8] ring-2 ring-[#1D4ED8]/15 shadow-[0_0_0_3px_rgba(29,78,216,0.08)]'
-                      : 'border-[#CBD5E1]/90 hover:border-[#93C5FD]'
-                  }`}
-                >
-                  <MessageSquareText
-                    aria-hidden="true"
-                    className={`pointer-events-none absolute left-3.5 top-4 w-4 h-4 transition-colors duration-200 ${
-                      messageFocused ? 'text-[#1D4ED8]' : 'text-[#64748B]'
-                    }`}
-                  />
-                  <label
-                    htmlFor="contact-message"
-                    className={`pointer-events-none absolute left-10 top-2.5 text-[11px] font-semibold tracking-wide transition-colors ${
-                      messageFocused || values.message ? 'text-[#1D4ED8]' : 'text-[#64748B]'
+                <div>
+                  <div
+                    className={`relative rounded-xl border bg-white/90 transition-all duration-200 ${
+                      errors.message && touched.message
+                        ? 'border-red-500 ring-2 ring-red-500/15 bg-red-50/30'
+                        : messageFocused
+                          ? 'border-[#1D4ED8] ring-2 ring-[#1D4ED8]/15 shadow-[0_0_0_3px_rgba(29,78,216,0.08)]'
+                          : 'border-[#CBD5E1]/90 hover:border-[#93C5FD]'
                     }`}
                   >
-                    Project Description
-                  </label>
-                  <textarea
-                    id="contact-message"
-                    name="message"
-                    rows={3}
-                    value={values.message}
-                    onChange={handleChange}
-                    onFocus={() => setMessageFocused(true)}
-                    onBlur={() => setMessageFocused(false)}
-                    placeholder="Share your goals, current systems, or timeline..."
-                    className="w-full rounded-xl bg-transparent pl-10 pr-4 pt-7 pb-3 text-sm sm:text-[15px] font-medium text-[#0F172A] placeholder:text-[#94A3B8] focus:outline-none resize-y min-h-[108px]"
-                  />
+                    <MessageSquareText
+                      aria-hidden="true"
+                      className={`pointer-events-none absolute left-3.5 top-4 w-4 h-4 transition-colors duration-200 ${
+                        errors.message && touched.message
+                          ? 'text-red-500'
+                          : messageFocused
+                            ? 'text-[#1D4ED8]'
+                            : 'text-[#64748B]'
+                      }`}
+                    />
+                    <label
+                      htmlFor="contact-message"
+                      className={`pointer-events-none absolute left-10 top-2.5 text-[11px] font-semibold tracking-wide transition-colors ${
+                        errors.message && touched.message
+                          ? 'text-red-600'
+                          : messageFocused || values.message
+                            ? 'text-[#1D4ED8]'
+                            : 'text-[#64748B]'
+                      }`}
+                    >
+                      Project Description
+                      <span className="text-red-600 ml-0.5" aria-hidden="true">*</span>
+                    </label>
+                    <textarea
+                      id="contact-message"
+                      name="message"
+                      rows={3}
+                      required
+                      maxLength={3000}
+                      value={values.message}
+                      onChange={handleChange}
+                      onFocus={() => setMessageFocused(true)}
+                      onBlur={(e) => {
+                        setMessageFocused(false);
+                        handleBlur(e);
+                      }}
+                      aria-invalid={errors.message ? 'true' : 'false'}
+                      aria-describedby={errors.message ? 'contact-message-error' : undefined}
+                      placeholder="Share your goals, current systems, or timeline..."
+                      className="w-full rounded-xl bg-transparent pl-10 pr-4 pt-7 pb-3 text-sm sm:text-[15px] font-medium text-[#0F172A] placeholder:text-[#94A3B8] focus:outline-none resize-y min-h-[108px]"
+                    />
+                  </div>
+                  <AnimatePresence initial={false}>
+                    {errors.message && (
+                      <motion.p
+                        id="contact-message-error"
+                        initial={{ opacity: 0, y: -4 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        exit={{ opacity: 0, y: -4 }}
+                        transition={{ duration: 0.2 }}
+                        className="mt-1.5 flex items-center gap-1.5 text-xs sm:text-sm text-red-600"
+                      >
+                        <AlertCircle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                        <span>{errors.message}</span>
+                      </motion.p>
+                    )}
+                  </AnimatePresence>
                 </div>
 
                 {/* Gradient Submit Button + Free Consultation / No Obligations */}
@@ -755,36 +764,9 @@ export function Contact() {
                   </div>
                 </div>
 
-                {/* Verified Backend Submission Feedback */}
+                {/* Verified Backend Submission Error Feedback */}
                 <div aria-live="polite">
                   <AnimatePresence mode="wait">
-                    {status.type === 'success' && (
-                      <motion.div
-                        key="contact-success"
-                        initial={shouldReduceMotion ? { opacity: 1 } : { opacity: 0, y: 8 }}
-                        animate={{ opacity: 1, y: 0 }}
-                        exit={{ opacity: 0 }}
-                        transition={{ duration: 0.35, ease: CONTACT_EASE }}
-                        className="rounded-xl bg-emerald-50 border border-emerald-200 p-4 text-sm text-emerald-900 flex items-start gap-3"
-                      >
-                        <CheckCircle2
-                          className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5"
-                          aria-hidden="true"
-                        />
-                        <div>
-                          <p className="font-medium">{status.message}</p>
-                          {status.mailtoUrl && (
-                            <a
-                              href={status.mailtoUrl}
-                              className="mt-2 inline-flex items-center gap-1.5 font-semibold text-[#1D4ED8] underline"
-                            >
-                              Open email draft to {SITE_INFO.email}
-                            </a>
-                          )}
-                        </div>
-                      </motion.div>
-                    )}
-
                     {status.type === 'error' && (
                       <motion.div
                         key="contact-error"
@@ -798,17 +780,22 @@ export function Contact() {
                           className="w-5 h-5 text-red-600 shrink-0 mt-0.5"
                           aria-hidden="true"
                         />
-                        <div>
-                          <p className="font-medium">{status.message}</p>
-                          {status.mailtoUrl && (
-                            <a
-                              href={status.mailtoUrl}
-                              className="mt-2 inline-flex items-center gap-1.5 font-semibold text-[#1D4ED8] underline"
-                            >
-                              Email {SITE_INFO.email} directly
-                            </a>
+                        <p className="font-medium leading-relaxed">
+                          {status.message === DEFAULT_ERROR_MESSAGE ? (
+                            <>
+                              Unable to send your message. Please try again or contact us directly at{' '}
+                              <a
+                                href={`mailto:${SITE_INFO.email}`}
+                                className="font-semibold text-[#1D4ED8] underline"
+                              >
+                                {SITE_INFO.email}
+                              </a>
+                              .
+                            </>
+                          ) : (
+                            status.message
                           )}
-                        </div>
+                        </p>
                       </motion.div>
                     )}
                   </AnimatePresence>
@@ -894,6 +881,93 @@ export function Contact() {
           </motion.div>
         </div>
       </div>
+
+      {/* Animated Success Confirmation Modal */}
+      {typeof document !== 'undefined' &&
+        createPortal(
+          <AnimatePresence>
+            {successModalOpen && (
+              <motion.div
+                key="contact-success-modal"
+                role="dialog"
+                aria-modal="true"
+                aria-labelledby="contact-success-title"
+                initial={shouldReduceMotion ? { opacity: 1 } : { opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={shouldReduceMotion ? { opacity: 0 } : { opacity: 0 }}
+                transition={{ duration: shouldReduceMotion ? 0 : 0.25 }}
+                onClick={() => setSuccessModalOpen(false)}
+                className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#0F172A]/45 dark:bg-[#020617]/70 backdrop-blur-sm"
+              >
+                <motion.div
+                  initial={
+                    shouldReduceMotion ? { opacity: 1 } : { opacity: 0, scale: 0.92, y: 12 }
+                  }
+                  animate={{ opacity: 1, scale: 1, y: 0 }}
+                  exit={
+                    shouldReduceMotion ? { opacity: 0 } : { opacity: 0, scale: 0.94, y: 8 }
+                  }
+                  transition={{ duration: shouldReduceMotion ? 0 : 0.3, ease: CONTACT_EASE }}
+                  onClick={(e) => e.stopPropagation()}
+                  className="w-full max-w-md rounded-3xl border border-[#DBEAFE] dark:border-[#1E293B] bg-white dark:bg-[#0F172A] p-7 sm:p-8 text-center shadow-[0_24px_60px_-15px_rgba(15,23,42,0.28)]"
+                >
+                  <div className="mx-auto mb-5 flex h-16 w-16 items-center justify-center rounded-full bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800/70">
+                    <svg
+                      viewBox="0 0 52 52"
+                      className="h-10 w-10 text-emerald-600 dark:text-emerald-400"
+                      fill="none"
+                      aria-hidden="true"
+                    >
+                      <motion.circle
+                        cx="26"
+                        cy="26"
+                        r="22"
+                        stroke="currentColor"
+                        strokeWidth="3"
+                        initial={shouldReduceMotion ? { pathLength: 1 } : { pathLength: 0 }}
+                        animate={{ pathLength: 1 }}
+                        transition={{ duration: shouldReduceMotion ? 0 : 0.45, ease: 'easeOut' }}
+                      />
+                      <motion.path
+                        d="M16 26.5L22.5 33L36 19.5"
+                        stroke="currentColor"
+                        strokeWidth="3.2"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        initial={shouldReduceMotion ? { pathLength: 1 } : { pathLength: 0 }}
+                        animate={{ pathLength: 1 }}
+                        transition={{
+                          duration: shouldReduceMotion ? 0 : 0.35,
+                          delay: shouldReduceMotion ? 0 : 0.25,
+                          ease: 'easeOut',
+                        }}
+                      />
+                    </svg>
+                  </div>
+
+                  <h3
+                    id="contact-success-title"
+                    className="font-heading text-xl sm:text-2xl font-bold text-[#0F172A] dark:text-[#F8FAFC]"
+                  >
+                    Message Sent Successfully!
+                  </h3>
+                  <p className="mt-2.5 text-sm sm:text-[15px] leading-relaxed text-[#475569] dark:text-[#CBD5E1]">
+                    Thank you for contacting LCAPTECH. Our team will get back to you within 24 hours on business days.
+                  </p>
+
+                  <button
+                    type="button"
+                    onClick={() => setSuccessModalOpen(false)}
+                    className="mt-6 inline-flex w-full items-center justify-center rounded-full bg-gradient-to-r from-[#1D4ED8] to-[#2563EB] hover:from-[#1E40AF] hover:to-[#1D4ED8] px-6 py-3 text-sm font-semibold text-white shadow-md shadow-[#1D4ED8]/25 transition-all duration-200 hover:-translate-y-0.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1D4ED8] focus-visible:ring-offset-2"
+                  >
+                    Done
+                  </button>
+                </motion.div>
+              </motion.div>
+            )}
+          </AnimatePresence>,
+          document.body
+        )}
     </section>
   );
 }

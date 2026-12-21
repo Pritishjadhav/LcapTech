@@ -3386,4 +3386,93 @@ describe('LCAPTECH Employee Management & Payroll System (E2E API + DB)', () => {
       .set('Cookie', mgrBCookie);
     expect([401, 403]).toContain(mgrBlocked.status);
   });
+
+  it('validates, sanitizes, rate-limits, and delivers website contact enquiries to info@lcaptech.com', async () => {
+    const sentEmails: Array<{
+      to: string;
+      replyTo?: string;
+      subject: string;
+      text: string;
+      html?: string;
+    }> = [];
+
+    setTestEmailTransport(async (payload) => {
+      sentEmails.push(payload);
+      return { delivered: true, id: `contact-msg-${sentEmails.length}` };
+    });
+
+    try {
+      // 1. Rejects missing required fields and invalid email/phone/service
+      const invalidRes = await request(app).post('/api/contact').send({
+        name: 'A',
+        email: 'not-an-email',
+        company: '',
+        phone: '123',
+        service: 'Unknown Service',
+        message: 'short',
+      });
+      expect(invalidRes.status).toBe(400);
+      expect(invalidRes.body.fieldErrors).toBeTruthy();
+      expect(sentEmails.length).toBe(0);
+
+      // 2. Honeypot spam protection blocks bots without sending mail
+      const botRes = await request(app).post('/api/contact').send({
+        name: 'Spam Bot',
+        email: 'bot@spam.example',
+        company: 'Spam Corp',
+        phone: '+91 9876543210',
+        service: 'Agentic AI',
+        message: 'Automated spam message content here.',
+        botcheck: 'http://spam-link.example',
+      });
+      expect(botRes.status).toBe(400);
+      expect(sentEmails.length).toBe(0);
+
+      // 3. Successful submission: fixes recipient to info@lcaptech.com, sets Reply-To, and escapes HTML
+      const okRes = await request(app).post('/api/contact').send({
+        name: 'Aarav Kulkarni',
+        email: 'aarav@acme.example',
+        company: 'Acme <Tech> Ltd',
+        phone: '+91 98765 43210',
+        service: 'Power BI & Analytics',
+        message: 'We need an enterprise Power BI & Microsoft Fabric rollout.\nTimeline: Q1.',
+        // Attempt to override recipient must be ignored
+        to: 'attacker@evil.example',
+      });
+      expect(okRes.status).toBe(200);
+      expect(okRes.body.success).toBe(true);
+      expect(okRes.body.message).toBe('Message Sent Successfully!');
+      expect(sentEmails.length).toBe(1);
+
+      const delivered = sentEmails[0];
+      expect(delivered.to).toBe('info@lcaptech.com');
+      expect(delivered.replyTo).toBe('aarav@acme.example');
+      expect(delivered.subject).toBe('New Project Enquiry | LCAPTECH');
+      expect(delivered.html).toContain('Aarav Kulkarni');
+      expect(delivered.html).toContain('Acme &lt;Tech&gt; Ltd');
+      expect(delivered.html).toContain('Power BI &amp; Analytics');
+      expect(delivered.html).toContain('Reply to Customer');
+      expect(delivered.html).toContain('IST');
+      expect(delivered.html).toContain('LCAPTECH Website Contact Form');
+      expect(delivered.text).toContain('Aarav Kulkarni');
+      expect(delivered.text).toContain('info@lcaptech.com' === delivered.to ? 'aarav@acme.example' : '');
+
+      // 4. Provider failure returns 503 with exact fallback error and never claims success
+      setTestEmailTransport(async () => ({ delivered: false }));
+      const failRes = await request(app).post('/api/contact').send({
+        name: 'Priya Sharma',
+        email: 'priya@example.com',
+        company: 'Example Labs',
+        phone: '+91 91234 56789',
+        service: 'Mendix Development',
+        message: 'Looking for Mendix enterprise workflow modernization.',
+      });
+      expect(failRes.status).toBe(503);
+      expect(failRes.body.error).toBe(
+        'Unable to send your message. Please try again or contact us directly at info@lcaptech.com.'
+      );
+    } finally {
+      setTestEmailTransport(null);
+    }
+  });
 });

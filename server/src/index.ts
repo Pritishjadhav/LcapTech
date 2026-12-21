@@ -17,6 +17,7 @@ import leaveRoutes from './routes/leaves.js';
 import financeRoutes from './routes/finance.js';
 import salarySlipsRoutes from './routes/salarySlips.js';
 import eventsRoutes from './routes/events.js';
+import contactRoutes from './routes/contact.js';
 
 export function createApp() {
   const app = express();
@@ -83,6 +84,7 @@ export function createApp() {
   app.use('/api/admin/finance', financeRoutes);
   app.use('/api/admin/security', adminSecurityRoutes);
   app.use('/api/events', eventsRoutes);
+  app.use('/api/contact', contactRoutes);
 
   // Serve built Vite SPA & agentic discovery files in production if `dist/` exists
   const distPath = path.resolve(process.cwd(), 'dist');

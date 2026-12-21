@@ -11,6 +11,7 @@ export interface MailPayload {
   text: string;
   html?: string;
   from?: string;
+  replyTo?: string;
 }
 
 type TestMailTransport = (payload: MailPayload) => Promise<{ delivered: boolean; id?: string }>;
@@ -71,12 +72,13 @@ function getSmtpTransporter(): Transporter | null {
 }
 
 /**
- * Sends a strict transactional email (used for Password Reset OTP & Confirmation).
+ * Sends a strict transactional email (used for Password Reset OTP, Confirmation, and Contact Enquiries).
+ * Uses Resend when configured, or authenticated SMTP if configured.
  * Throws when no provider is configured or delivery fails.
  */
 export async function sendTransactionalEmail(
   payload: MailPayload
-): Promise<{ delivered: boolean; mode: 'resend' | 'test-mock'; messageId?: string }> {
+): Promise<{ delivered: boolean; mode: 'resend' | 'smtp' | 'test-mock'; messageId?: string }> {
   if (process.env.NODE_ENV === 'test' && testTransport) {
     const res = await testTransport(payload);
     if (!res.delivered) {
@@ -86,26 +88,43 @@ export async function sendTransactionalEmail(
   }
 
   const resend = getResendClient();
-  if (!resend) {
-    throw new Error('Email provider is not configured.');
+  if (resend) {
+    const replyTo = payload.replyTo || env.emailReplyTo;
+    const result = await resend.emails.send({
+      from: payload.from || env.emailFrom,
+      to: [payload.to],
+      ...(replyTo ? { replyTo } : {}),
+      subject: payload.subject,
+      text: payload.text,
+      html:
+        payload.html ??
+        `<div style="font-family:Inter,Arial,sans-serif;color:#0F172A;line-height:1.6;"><p>${payload.text.replace(/\n/g, '<br/>')}</p></div>`,
+    });
+
+    if (result.error) {
+      throw new Error(`Email provider delivery failed: ${result.error.message || 'unknown error'}`);
+    }
+
+    return { delivered: true, mode: 'resend', messageId: result.data?.id };
   }
 
-  const result = await resend.emails.send({
-    from: payload.from || env.emailFrom,
-    to: [payload.to],
-    ...(env.emailReplyTo ? { replyTo: env.emailReplyTo } : {}),
-    subject: payload.subject,
-    text: payload.text,
-    html:
-      payload.html ??
-      `<div style="font-family:Inter,Arial,sans-serif;color:#0F172A;line-height:1.6;"><p>${payload.text.replace(/\n/g, '<br/>')}</p></div>`,
-  });
-
-  if (result.error) {
-    throw new Error(`Email provider delivery failed: ${result.error.message || 'unknown error'}`);
+  const transporter = getSmtpTransporter();
+  if (transporter) {
+    const replyTo = payload.replyTo || env.emailReplyTo;
+    const info = await transporter.sendMail({
+      from: payload.from || env.smtpFrom || env.emailFrom,
+      to: payload.to,
+      ...(replyTo ? { replyTo } : {}),
+      subject: payload.subject,
+      text: payload.text,
+      html:
+        payload.html ??
+        `<div style="font-family:Inter,Arial,sans-serif;color:#0F172A;line-height:1.6;"><p>${payload.text.replace(/\n/g, '<br/>')}</p></div>`,
+    });
+    return { delivered: true, mode: 'smtp', messageId: info?.messageId };
   }
 
-  return { delivered: true, mode: 'resend', messageId: result.data?.id };
+  throw new Error('Email provider is not configured.');
 }
 
 /**
