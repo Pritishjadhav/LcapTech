@@ -57,7 +57,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     };
   }, [refreshUser]);
 
-  // Lightweight 15-second authenticated heartbeat when tab is visible, coordinated across tabs
+  // Lightweight 60-second authenticated heartbeat when tab is visible, coordinated across tabs
   const activeUserId = user?.userId;
   useEffect(() => {
     if (!activeUserId || typeof window === 'undefined') return;
@@ -70,7 +70,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const now = Date.now();
       try {
         const lastShared = Number(window.localStorage.getItem(storageKey) || 0);
-        if (Number.isFinite(lastShared) && now - lastShared < 12000) {
+        if (Number.isFinite(lastShared) && now - lastShared < 50000) {
           return;
         }
         window.localStorage.setItem(storageKey, String(now));
@@ -92,7 +92,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       if (timerId !== null) window.clearInterval(timerId);
       if (document.visibilityState === 'visible') {
         sendHeartbeat();
-        timerId = window.setInterval(sendHeartbeat, 15000);
+        timerId = window.setInterval(sendHeartbeat, 60000);
       }
     };
 

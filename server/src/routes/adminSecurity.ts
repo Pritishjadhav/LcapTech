@@ -204,7 +204,7 @@ router.get('/sessions', async (req, res, next) => {
         const meta = resolveUserMeta(s.user);
         const ageMs = Math.max(0, now.getTime() - s.lastActiveAt.getTime());
         const status =
-          ageMs <= 20_000
+          ageMs <= 75_000
             ? 'ACTIVE_NOW'
             : ageMs <= 5 * 60_000
               ? 'RECENTLY_ACTIVE'

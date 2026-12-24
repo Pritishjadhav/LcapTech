@@ -3,6 +3,7 @@ import path from 'path';
 import { Router } from 'express';
 import bcrypt from 'bcryptjs';
 import multer from 'multer';
+import { persistUpload, sendStoredFile } from '../services/storage.js';
 import PDFDocument from 'pdfkit';
 import { z } from 'zod';
 import {
@@ -60,19 +61,9 @@ import {
   salaryRateSchema,
 } from '../utils/validators.js';
 
-const UPLOADS_DIR = path.resolve(process.cwd(), 'uploads/payment-proofs');
-if (!fs.existsSync(UPLOADS_DIR)) {
-  fs.mkdirSync(UPLOADS_DIR, { recursive: true });
-}
 
 const upload = multer({
-  storage: multer.diskStorage({
-    destination: (_req, _file, cb) => cb(null, UPLOADS_DIR),
-    filename: (_req, file, cb) => {
-      const ext = path.extname(file.originalname).replace(/[^a-zA-Z0-9.]/g, '').slice(0, 8);
-      cb(null, `proof_${Date.now()}_${generateRandomToken(6)}${ext}`);
-    },
-  }),
+  storage: multer.memoryStorage(),
   limits: { fileSize: 5 * 1024 * 1024 },
   fileFilter: (_req, file, cb) => {
     const allowed = ['application/pdf', 'image/png', 'image/jpeg', 'image/webp'];
@@ -2954,11 +2945,11 @@ router.get('/work-logs', async (req, res, next) => {
 router.get('/work-logs/:id/attachment', async (req, res, next) => {
   try {
     const log = await prisma.workLog.findUnique({ where: { id: String(req.params.id) } });
-    if (!log || !log.attachmentPath || !fs.existsSync(log.attachmentPath)) {
+    if (!log || !log.attachmentPath) {
       res.status(404).json({ error: 'Attachment not found.' });
       return;
     }
-    res.download(log.attachmentPath, log.attachmentName || 'worklog-attachment');
+    await sendStoredFile(res, log.attachmentPath, log.attachmentName || 'worklog-attachment');
   } catch (err) {
     next(err);
   }
@@ -4042,7 +4033,7 @@ router.post('/payroll/calculate', async (req, res, next) => {
  * Atomic PostgreSQL transaction: records external settlement, locks work logs as PAID,
  * prevents duplicate payment via idempotency + unique constraints, generates A4 PDF receipt.
  */
-router.post('/payments/record', upload.single('paymentProof'), async (req, res, next) => {
+router.post('/payments/record', upload.single('paymentProof'), persistUpload('payment-proofs'), async (req, res, next) => {
   try {
     const bodyNormalized = {
       ...req.body,

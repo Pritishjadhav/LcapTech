@@ -1,3 +1,4 @@
+import os from 'os';
 import fs from 'fs';
 import path from 'path';
 import PDFDocument from 'pdfkit';
@@ -29,7 +30,7 @@ export interface ReceiptSnapshotData {
   generatedAtISO: string;
 }
 
-const RECEIPTS_DIR = path.resolve(process.cwd(), 'generated-receipts');
+const RECEIPTS_DIR = path.join(os.tmpdir(), 'generated-receipts');
 
 function ensureReceiptsDir() {
   if (!fs.existsSync(RECEIPTS_DIR)) {

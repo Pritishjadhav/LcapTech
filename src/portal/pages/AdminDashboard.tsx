@@ -445,7 +445,7 @@ export function AdminDashboard() {
         loadPayrollsAndReceipts();
       }
     };
-    const timer = window.setInterval(syncAdmin, 60000);
+    const timer = window.setInterval(syncAdmin, 300000);
     window.addEventListener('focus', syncAdmin);
     return () => {
       window.clearInterval(timer);

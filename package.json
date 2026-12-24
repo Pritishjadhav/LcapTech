@@ -20,10 +20,12 @@
     "db:deploy": "prisma migrate deploy",
     "db:seed": "tsx prisma/seed.ts",
     "test": "node server/tests/runTests.mjs",
-    "typecheck": "tsc --noEmit && tsc -p tsconfig.server.json --noEmit"
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.server.json --noEmit",
+    "deploy:cf": "prisma generate && vite build && wrangler deploy"
   },
   "dependencies": {
     "@hookform/resolvers": "^7.0.13",
+    "@prisma/adapter-pg": "^6.19.3",
     "@prisma/client": "^6.19.3",
     "bcryptjs": "^3.0.3",
     "cookie-parser": "^1.4.7",
@@ -38,6 +40,7 @@
     "multer": "^2.5.0",
     "nodemailer": "^10.6.6",
     "pdfkit": "^0.21.0",
+    "pg": "^8.23.1",
     "qrcode": "^1.5.4",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
@@ -72,6 +75,7 @@
     "tsx": "^4.23.15",
     "typescript": "^7.0.2",
     "vite": "^5.4.11",
-    "vitest": "^2.1.9"
+    "vitest": "^2.1.9",
+    "wrangler": "^4.177.0"
   }
 }

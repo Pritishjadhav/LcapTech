@@ -1,3 +1,4 @@
+import { sendStoredFile } from '../services/storage.js';
 import fs from 'fs';
 import { Router } from 'express';
 import { AccountStatus, Prisma, Role, WorkLogApprovalStatus } from '@prisma/client';
@@ -328,13 +329,12 @@ router.get('/work-logs/:id/attachment', async (req, res, next) => {
     if (
       !log ||
       log.reportingManagerId !== manager.id ||
-      !log.attachmentPath ||
-      !fs.existsSync(log.attachmentPath)
+      !log.attachmentPath
     ) {
       res.status(404).json({ error: 'Attachment not found.' });
       return;
     }
-    res.download(log.attachmentPath, log.attachmentName || 'worklog-attachment');
+    await sendStoredFile(res, log.attachmentPath, log.attachmentName || 'worklog-attachment');
   } catch (err) {
     next(err);
   }

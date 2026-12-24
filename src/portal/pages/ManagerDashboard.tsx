@@ -206,7 +206,7 @@ export function ManagerDashboard() {
         loadLogsForTab();
       }
     };
-    const timer = window.setInterval(syncManager, 60000);
+    const timer = window.setInterval(syncManager, 300000);
     window.addEventListener('focus', syncManager);
     return () => {
       window.clearInterval(timer);
