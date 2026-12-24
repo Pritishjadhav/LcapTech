@@ -1318,6 +1318,45 @@ describe('LCAPTECH Employee Management & Payroll System (E2E API + DB)', () => {
     expect(pdfRes.headers['content-type']).toContain('application/pdf');
   });
 
+  it('returns a one-time temporary password when Admin creates an employee and forces a password change', async () => {
+    const email = `vitest.created.${runTag}@example.com`;
+    const createRes = await request(app)
+      .post('/api/admin/employees')
+      .set('Cookie', adminCookie)
+      .send({
+        fullName: 'Admin Created Employee',
+        email,
+        designation: 'Developer',
+        department: 'Engineering',
+        dateOfJoining: '2026-01-01',
+      });
+    expect(createRes.status).toBe(201);
+    const { temporaryPassword } = createRes.body;
+    expect(temporaryPassword).toEqual(expect.any(String));
+    expect(temporaryPassword).not.toBe(email);
+
+    const loginRes = await request(app)
+      .post('/api/auth/login')
+      .send({ email, password: temporaryPassword, expectedRole: 'EMPLOYEE' });
+    expect(loginRes.status).toBe(200);
+    expect(loginRes.body.user.mustChangePassword).toBe(true);
+
+    const newPassword = 'CreatedEmp@2026';
+    const changeRes = await request(app)
+      .post('/api/auth/change-password')
+      .set('Cookie', extractSessionCookie(loginRes))
+      .send({ currentPassword: temporaryPassword, newPassword, confirmNewPassword: newPassword });
+    expect(changeRes.status).toBe(200);
+
+    const reloginRes = await request(app).post('/api/auth/login').send({ email, password: newPassword });
+    expect(reloginRes.status).toBe(200);
+    expect(reloginRes.body.user.mustChangePassword).toBe(false);
+
+    const userId = createRes.body.employee.userId;
+    await prisma.employeeProfile.delete({ where: { userId } });
+    await prisma.user.delete({ where: { id: userId } });
+  });
+
   it('supports Super Admin creating additional admins, enforces first-login password change, and protects Super Admin', async () => {
     const newAdminEmail = `ops.admin.${Date.now()}@lcaptech.com`;
 

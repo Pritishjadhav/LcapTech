@@ -296,6 +296,7 @@ router.post('/employees', async (req, res, next) => {
           role: Role.EMPLOYEE,
           accountStatus: data.accountStatus as AccountStatus,
           emailVerifiedAt: new Date(),
+          mustChangePassword: true,
         },
       });
 
@@ -374,6 +375,7 @@ router.post('/employees', async (req, res, next) => {
 
     res.status(201).json({
       employee: created.emp,
+      temporaryPassword: tempPassword,
       ...(env.isProduction || mailRes.delivered ? {} : { devActivationLink: resetUrl }),
     });
   } catch (err) {
