@@ -1,0 +1,17 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "lcaptech",
+  "main": "worker/index.ts",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "assets": {
+    "directory": "./dist",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*"]
+  },
+  "alias": { "qrcode": "./node_modules/qrcode/lib/server.js" },
+  "durable_objects": { "bindings": [{ "name": "API", "class_name": "ApiServer" }], "code_update_strategy": { "mode": "immediate" } },
+  "exports": { "ApiServer": { "type": "durable-object", "storage": "sqlite" } },
+  "vars": { "NODE_ENV": "production", "APP_URL": "https://lcaptech.lcaptech-website.workers.dev", "API_URL": "https://lcaptech.lcaptech-website.workers.dev" },
+  "observability": { "enabled": true }
+}

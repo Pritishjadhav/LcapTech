@@ -488,7 +488,7 @@ export function EmployeeDashboard() {
         loadPayments(true);
       }
     };
-    const timer = window.setInterval(syncPortal, 60000);
+    const timer = window.setInterval(syncPortal, 300000);
     window.addEventListener('focus', syncPortal);
     return () => {
       window.clearInterval(timer);

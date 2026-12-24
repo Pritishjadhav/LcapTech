@@ -2,6 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import { Router } from 'express';
 import multer from 'multer';
+import { persistUpload, sendStoredFile } from '../services/storage.js';
 import {
   AccountStatus,
   ChangeApprovalStatus,
@@ -59,19 +60,9 @@ import {
   workLogInputSchema,
 } from '../utils/validators.js';
 
-const WORKLOG_ATTACHMENTS_DIR = path.resolve(process.cwd(), 'uploads/worklog-attachments');
-if (!fs.existsSync(WORKLOG_ATTACHMENTS_DIR)) {
-  fs.mkdirSync(WORKLOG_ATTACHMENTS_DIR, { recursive: true });
-}
 
 const attachmentUpload = multer({
-  storage: multer.diskStorage({
-    destination: (_req, _file, cb) => cb(null, WORKLOG_ATTACHMENTS_DIR),
-    filename: (_req, file, cb) => {
-      const ext = path.extname(file.originalname).replace(/[^a-zA-Z0-9.]/g, '').slice(0, 10);
-      cb(null, `wl_${Date.now()}_${generateRandomToken(6)}${ext}`);
-    },
-  }),
+  storage: multer.memoryStorage(),
   limits: { fileSize: 5 * 1024 * 1024 },
   fileFilter: (_req, file, cb) => {
     const allowed = [
@@ -1241,6 +1232,7 @@ router.post(
   '/work-logs',
   requireActiveAccount,
   attachmentUpload.single('attachment'),
+  persistUpload('worklog-attachments'),
   async (req, res, next) => {
     try {
       const parsed = workLogInputSchema.safeParse(req.body);
@@ -1427,6 +1419,7 @@ router.put(
   '/work-logs/:id',
   requireActiveAccount,
   attachmentUpload.single('attachment'),
+  persistUpload('worklog-attachments'),
   async (req, res, next) => {
     try {
       const parsed = workLogInputSchema.safeParse(req.body);
@@ -1779,11 +1772,11 @@ router.get('/work-logs/:id/attachment', requireActiveAccount, async (req, res, n
       return;
     }
     const log = await prisma.workLog.findUnique({ where: { id: String(req.params.id) } });
-    if (!log || log.employeeId !== profile.id || !log.attachmentPath || !fs.existsSync(log.attachmentPath)) {
+    if (!log || log.employeeId !== profile.id || !log.attachmentPath) {
       res.status(404).json({ error: 'Attachment not found.' });
       return;
     }
-    res.download(log.attachmentPath, log.attachmentName || 'worklog-attachment');
+    await sendStoredFile(res, log.attachmentPath, log.attachmentName || 'worklog-attachment');
   } catch (err) {
     next(err);
   }

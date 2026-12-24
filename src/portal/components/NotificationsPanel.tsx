@@ -52,7 +52,7 @@ export function NotificationsPanel({ onNavigateTab }: { onNavigateTab?: (tab: st
       if (document.visibilityState === 'visible') {
         loadNotifications(true);
       }
-    }, 60000);
+    }, 300000);
     return () => window.clearInterval(interval);
   }, [loadNotifications]);
 
