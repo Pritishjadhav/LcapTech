@@ -58,7 +58,7 @@ function MobileFooterAccordion({ title, links, isOpen, onToggle, shouldReduceMot
 }
 
 export function Footer() {
-  const year = new Date().getFullYear();
+  const year = 2027;
   const { description, socials, serviceLinks, companyLinks } = FOOTER_CONTENT;
   const [openMobileSection, setOpenMobileSection] = useState(null);
   const shouldReduceMotion = useReducedMotion();
