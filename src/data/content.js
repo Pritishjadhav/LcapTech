@@ -10,7 +10,7 @@ export const SITE_INFO = {
   email: 'info@lcaptech.com',
   phoneDisplay: '+91 7507774878',
   phoneHref: 'tel:+917507774878',
-  address: 'Office no 237, The Capital, Pune Solapur Road, Hadapsar, Pune 411028',
+  address: 'Office no 237, The Capital, Pune Solapur Road, Hadapsar, Pune 411013',
   officeCoordinates: {
     lat: 18.50326,
     lng: 73.9252228,
