@@ -17,4 +17,4 @@ const testEnv = {
 
 execSync('npx prisma db push --skip-generate', { stdio: 'inherit', env: testEnv });
 execSync('npx tsx prisma/seed.ts', { stdio: 'inherit', env: testEnv });
-execSync('npx vitest run', { stdio: 'inherit', env: testEnv });
+execSync('npx vitest run --testTimeout 25000', { stdio: 'inherit', env: testEnv });

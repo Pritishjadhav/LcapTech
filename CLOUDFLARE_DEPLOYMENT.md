@@ -151,6 +151,15 @@ Later deploys keep the existing secrets:
 npm run deploy:cf
 ```
 
+### Automatic deploys
+
+`.github/workflows/cloudflare.yml` type-checks and tests every push. A push to `main` that passes is then deployed. It needs two repository secrets:
+
+- `CLOUDFLARE_ACCOUNT_ID`: shown by `npx wrangler whoami`.
+- `CLOUDFLARE_API_TOKEN`: create it from the **Edit Cloudflare Workers** template, limited to this account.
+
+App secrets stay in Cloudflare and are kept between deploys. The workflow does not change the production database, so apply schema changes with `npx prisma db push` before merging them.
+
 **Custom domain:** with `lcaptech.com` on Cloudflare DNS, add this to `wrangler.jsonc`, update `APP_URL` and `API_URL`, and redeploy:
 
 ```jsonc
