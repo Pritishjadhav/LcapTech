@@ -1,9 +1,14 @@
 import fs from 'fs';
 import path from 'path';
 import { Router } from 'express';
-import bcrypt from 'bcryptjs';
 import multer from 'multer';
 import PDFDocument from 'pdfkit';
+import { hashPassword, verifyPassword } from '../utils/password.js';
+import {
+  sendStoredAttachment,
+  serializeUploadedAttachment,
+  storedAttachmentExists,
+} from '../utils/attachments.js';
 import { z } from 'zod';
 import {
   AccountStatus,
@@ -61,18 +66,25 @@ import {
 } from '../utils/validators.js';
 
 const UPLOADS_DIR = path.resolve(process.cwd(), 'uploads/payment-proofs');
-if (!fs.existsSync(UPLOADS_DIR)) {
-  fs.mkdirSync(UPLOADS_DIR, { recursive: true });
+try {
+  if (!fs.existsSync(UPLOADS_DIR)) {
+    fs.mkdirSync(UPLOADS_DIR, { recursive: true });
+  }
+} catch {
+  // Read-only filesystem in edge/serverless runtimes
 }
 
 const upload = multer({
-  storage: multer.diskStorage({
-    destination: (_req, _file, cb) => cb(null, UPLOADS_DIR),
-    filename: (_req, file, cb) => {
-      const ext = path.extname(file.originalname).replace(/[^a-zA-Z0-9.]/g, '').slice(0, 8);
-      cb(null, `proof_${Date.now()}_${generateRandomToken(6)}${ext}`);
-    },
-  }),
+  storage:
+    process.env.CLOUDFLARE_WORKER === 'true'
+      ? multer.memoryStorage()
+      : multer.diskStorage({
+          destination: (_req, _file, cb) => cb(null, UPLOADS_DIR),
+          filename: (_req, file, cb) => {
+            const ext = path.extname(file.originalname).replace(/[^a-zA-Z0-9.]/g, '').slice(0, 8);
+            cb(null, `proof_${Date.now()}_${generateRandomToken(6)}${ext}`);
+          },
+        }),
   limits: { fileSize: 5 * 1024 * 1024 },
   fileFilter: (_req, file, cb) => {
     const allowed = ['application/pdf', 'image/png', 'image/jpeg', 'image/webp'];
@@ -292,7 +304,7 @@ router.post('/employees', async (req, res, next) => {
     }
 
     const tempPassword = generateTemporaryPassword();
-    const passwordHash = await bcrypt.hash(tempPassword, 12);
+    const passwordHash = await hashPassword(tempPassword);
 
     const created = await prisma.$transaction(async (tx) => {
       const count = await tx.employeeProfile.count();
@@ -417,7 +429,7 @@ router.post('/verify-sensitive-session', async (req, res, next) => {
       res.status(403).json({ error: 'Administrator account not found.' });
       return;
     }
-    const valid = await bcrypt.compare(adminPassword, adminUser.passwordHash);
+    const valid = await verifyPassword(adminPassword, adminUser.passwordHash);
     if (!valid) {
       res.status(403).json({ error: 'Administrator password verification failed.' });
       return;
@@ -728,7 +740,7 @@ router.post('/employees/:id/reveal-sensitive', async (req, res, next) => {
       res.status(403).json({ error: 'Administrator account not found.' });
       return;
     }
-    const valid = await bcrypt.compare(adminPassword, adminUser.passwordHash);
+    const valid = await verifyPassword(adminPassword, adminUser.passwordHash);
     if (!valid) {
       res.status(403).json({ error: 'Administrator password verification failed.' });
       return;
@@ -1340,7 +1352,7 @@ router.post('/employees/:id/reset-password', async (req, res, next) => {
       res.status(400).json({ error: 'Temporary password must be at least 8 characters.' });
       return;
     }
-    const passwordHash = await bcrypt.hash(tempPassword, 12);
+    const passwordHash = await hashPassword(tempPassword);
 
     await prisma.$transaction(async (tx) => {
       await tx.user.update({
@@ -1743,7 +1755,7 @@ router.post('/managers', async (req, res, next) => {
       }
       initialPassword = provided;
     }
-    const passwordHash = await bcrypt.hash(initialPassword, 12);
+    const passwordHash = await hashPassword(initialPassword);
     const rawInviteToken = generateRandomToken(32);
 
     const created = await prisma.$transaction(async (tx) => {
@@ -2582,7 +2594,7 @@ router.post('/managers/:id/reset-password', async (req, res, next) => {
     }
 
     const emailAsPassword = mgr.user.email.trim().toLowerCase();
-    const passwordHash = await bcrypt.hash(emailAsPassword, 12);
+    const passwordHash = await hashPassword(emailAsPassword);
 
     await prisma.$transaction(async (tx) => {
       await tx.user.update({
@@ -2676,7 +2688,7 @@ router.post('/managers/:id/password', async (req, res, next) => {
       return;
     }
 
-    const passwordHash = await bcrypt.hash(newPassword, 12);
+    const passwordHash = await hashPassword(newPassword);
 
     await prisma.$transaction(async (tx) => {
       await tx.user.update({
@@ -2954,11 +2966,11 @@ router.get('/work-logs', async (req, res, next) => {
 router.get('/work-logs/:id/attachment', async (req, res, next) => {
   try {
     const log = await prisma.workLog.findUnique({ where: { id: String(req.params.id) } });
-    if (!log || !log.attachmentPath || !fs.existsSync(log.attachmentPath)) {
+    if (!log || !storedAttachmentExists(log.attachmentPath)) {
       res.status(404).json({ error: 'Attachment not found.' });
       return;
     }
-    res.download(log.attachmentPath, log.attachmentName || 'worklog-attachment');
+    sendStoredAttachment(res, log.attachmentPath!, log.attachmentName || 'worklog-attachment');
   } catch (err) {
     next(err);
   }
@@ -4138,7 +4150,7 @@ router.post('/payments/record', upload.single('paymentProof'), async (req, res, 
           paymentMethod,
           transactionReference,
           paymentDate: parseDateISO(paymentDate),
-          paymentProof: req.file ? req.file.path : null,
+          paymentProof: serializeUploadedAttachment(req.file),
           paymentStatus: 'PAID',
           remarks: remarks || null,
           externalConfirmed: true,
@@ -4711,22 +4723,25 @@ router.get('/receipts/:id/pdf', async (req, res, next) => {
       return;
     }
 
-    let pdfPath = receipt.receiptFilePath;
-    if (!fs.existsSync(pdfPath) && receipt.receiptSnapshot) {
-      pdfPath = await generateSalaryReceiptPDF(receipt.receiptSnapshot as any);
-    }
-    if (!fs.existsSync(pdfPath)) {
-      res.status(404).json({ error: 'Receipt PDF not found.' });
-      return;
-    }
-
     const disposition = req.query.inline === 'true' ? 'inline' : 'attachment';
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader(
       'Content-Disposition',
       `${disposition}; filename="${receipt.receiptNumber}.pdf"`
     );
-    fs.createReadStream(pdfPath).pipe(res);
+
+    if (process.env.CLOUDFLARE_WORKER === 'true' || !fs.existsSync(receipt.receiptFilePath)) {
+      if (!receipt.receiptSnapshot) {
+        res.status(404).json({ error: 'Receipt PDF not found.' });
+        return;
+      }
+      const { generateSalaryReceiptPDFBuffer } = await import('../services/pdfReceipt.js');
+      const pdfBuffer = await generateSalaryReceiptPDFBuffer(receipt.receiptSnapshot as any);
+      res.send(pdfBuffer);
+      return;
+    }
+
+    fs.createReadStream(receipt.receiptFilePath).pipe(res);
   } catch (err) {
     next(err);
   }
@@ -5463,7 +5478,7 @@ router.put('/settings', async (req, res, next) => {
         where: { id: req.auth!.userId },
         select: { passwordHash: true },
       });
-      const validPw = adminUser ? await bcrypt.compare(confirmPassword, adminUser.passwordHash) : false;
+      const validPw = adminUser ? await verifyPassword(confirmPassword, adminUser.passwordHash) : false;
       if (!validPw) {
         res.status(403).json({
           error: 'Incorrect administrator password. Security settings were not modified.',
@@ -5833,7 +5848,7 @@ router.post('/admins', requireSuperAdmin, async (req, res, next) => {
     }
 
     const initialPassword = env.isProduction ? generateTemporaryPassword() : email;
-    const passwordHash = await bcrypt.hash(initialPassword, 12);
+    const passwordHash = await hashPassword(initialPassword);
     const totalAdmins = await prisma.adminProfile.count();
     const adminCode = `ADM-${String(totalAdmins + 2).padStart(4, '0')}`;
 
@@ -6018,7 +6033,7 @@ router.post('/admins/:id/reset-password', requireSuperAdmin, async (req, res, ne
     }
 
     const nextPassword = env.isProduction ? generateTemporaryPassword() : target.email;
-    const passwordHash = await bcrypt.hash(nextPassword, 12);
+    const passwordHash = await hashPassword(nextPassword);
 
     await prisma.$transaction(async (tx) => {
       await tx.user.update({

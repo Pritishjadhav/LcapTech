@@ -2618,7 +2618,7 @@ describe('LCAPTECH Employee Management & Payroll System (E2E API + DB)', () => {
     const fixedEmp = await prisma.employeeProfile.create({
       data: {
         userId: fixedUser.id,
-        employeeCode: `LCAP-FIX-${Date.now().toString().slice(-4)}`,
+        employeeCode: `LCAP-FIX-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
         fullName: 'Fixed Salary Engineer',
         dateOfJoining: new Date('2026-01-01T00:00:00.000Z'),
       },
@@ -2842,7 +2842,7 @@ describe('LCAPTECH Employee Management & Payroll System (E2E API + DB)', () => {
     await prisma.employeeProfile.create({
       data: {
         userId: activeEmpUser.id,
-        employeeCode: `LCAP-SET-${Date.now().toString().slice(-4)}`,
+        employeeCode: `LCAP-SET-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
         fullName: 'Settings RBAC Tester',
       },
     });
@@ -2883,7 +2883,7 @@ describe('LCAPTECH Employee Management & Payroll System (E2E API + DB)', () => {
     const otpEmp = await prisma.employeeProfile.create({
       data: {
         userId: otpUser.id,
-        employeeCode: `LCAP-OTP-${Date.now().toString().slice(-4)}`,
+        employeeCode: `LCAP-OTP-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
         fullName: 'OTP Policy Tester',
       },
     });
@@ -3473,6 +3473,63 @@ describe('LCAPTECH Employee Management & Payroll System (E2E API + DB)', () => {
       );
     } finally {
       setTestEmailTransport(null);
+    }
+  });
+
+  it('allows exact production origins (lcaptech.com & www.lcaptech.com) and blocks untrusted origins with 403', async () => {
+    const prevNodeEnv = process.env.NODE_ENV;
+    const prevAppUrl = process.env.APP_URL;
+    const prevApiUrl = process.env.API_URL;
+
+    process.env.NODE_ENV = 'production';
+    process.env.APP_URL = 'https://lcaptech.com';
+    process.env.API_URL = 'https://lcaptech.com';
+
+    try {
+      // Both apex and www production domains must pass CSRF origin check on auth routes
+      for (const origin of ['https://lcaptech.com', 'https://www.lcaptech.com']) {
+        const loginRes = await request(app)
+          .post('/api/auth/login')
+          .set('Origin', origin)
+          .send({
+            email: env.adminEmail,
+            password: process.env.ADMIN_SEED_PASSWORD,
+            expectedRole: 'ADMIN',
+          });
+        expect(loginRes.status).toBe(200);
+        const cookie = extractSessionCookie(loginRes);
+
+        const logoutRes = await request(app)
+          .post('/api/auth/logout')
+          .set('Origin', origin)
+          .set('Cookie', cookie);
+        expect(logoutRes.status).toBe(200);
+      }
+
+      // Spoofed / untrusted origins (including unrelated workers.dev, Railway, and forged X-Forwarded-Host) must be blocked with 403
+      for (const badOrigin of [
+        'https://evil.com',
+        'https://lcaptech.com.evil.com',
+        'https://unrelated.workers.dev',
+        'https://unrelated.up.railway.app',
+        'http://lcaptech.com',
+      ]) {
+        const blockedRes = await request(app)
+          .post('/api/auth/login')
+          .set('Origin', badOrigin)
+          .set('X-Forwarded-Host', new URL(badOrigin).host)
+          .send({
+            email: env.adminEmail,
+            password: process.env.ADMIN_SEED_PASSWORD,
+            expectedRole: 'ADMIN',
+          });
+        expect(blockedRes.status).toBe(403);
+        expect(blockedRes.body.error).toBe('Forbidden: Invalid request origin.');
+      }
+    } finally {
+      process.env.NODE_ENV = prevNodeEnv;
+      process.env.APP_URL = prevAppUrl;
+      process.env.API_URL = prevApiUrl;
     }
   });
 });

@@ -42,13 +42,9 @@ function fmtInrPlain(numStr: string): string {
   return `INR ${n.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 }
 
-export async function generateSalaryReceiptPDF(
+export async function generateSalaryReceiptPDFBuffer(
   snapshot: ReceiptSnapshotData
-): Promise<string> {
-  ensureReceiptsDir();
-  const safeFile = `${snapshot.receiptNumber.replace(/[^a-zA-Z0-9_-]/g, '_')}.pdf`;
-  const filePath = path.join(RECEIPTS_DIR, safeFile);
-
+): Promise<Buffer> {
   const qrPayload = JSON.stringify({
     receiptNumber: snapshot.receiptNumber,
     token: snapshot.verificationToken,
@@ -63,7 +59,7 @@ export async function generateSalaryReceiptPDF(
   });
   const qrBuffer = Buffer.from(qrDataUrl.split(',')[1], 'base64');
 
-  await new Promise<void>((resolve, reject) => {
+  return new Promise<Buffer>((resolve, reject) => {
     const doc = new PDFDocument({
       size: 'A4',
       margin: 44,
@@ -73,11 +69,10 @@ export async function generateSalaryReceiptPDF(
       },
     });
 
-    const stream = fs.createWriteStream(filePath);
-    stream.on('finish', resolve);
-    stream.on('error', reject);
+    const chunks: Buffer[] = [];
+    doc.on('data', (chunk: Buffer) => chunks.push(chunk));
+    doc.on('end', () => resolve(Buffer.concat(chunks)));
     doc.on('error', reject);
-    doc.pipe(stream);
 
     const pageWidth = doc.page.width - 88; // 595.28 - 88 = 507.28
 
@@ -252,7 +247,19 @@ export async function generateSalaryReceiptPDF(
 
     doc.end();
   });
+}
 
+export async function generateSalaryReceiptPDF(
+  snapshot: ReceiptSnapshotData
+): Promise<string> {
+  const safeFile = `${snapshot.receiptNumber.replace(/[^a-zA-Z0-9_-]/g, '_')}.pdf`;
+  if (process.env.CLOUDFLARE_WORKER === 'true') {
+    return `memory://${safeFile}`;
+  }
+  ensureReceiptsDir();
+  const filePath = path.join(RECEIPTS_DIR, safeFile);
+  const buffer = await generateSalaryReceiptPDFBuffer(snapshot);
+  await fs.promises.writeFile(filePath, buffer);
   return filePath;
 }
 

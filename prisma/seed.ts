@@ -1,6 +1,6 @@
 import 'dotenv/config';
-import bcrypt from 'bcryptjs';
 import { PrismaClient, Role, AccountStatus } from '@prisma/client';
+import { hashPassword } from '../server/src/utils/password.js';
 
 const prisma = new PrismaClient();
 
@@ -60,7 +60,7 @@ async function seedAdmin() {
 
     console.log(`[seed] Authorised Super Admin already configured: ${adminEmail}`);
   } else {
-    const passwordHash = await bcrypt.hash(adminPassword, 12);
+    const passwordHash = await hashPassword(adminPassword);
     const legacyAdmin = await prisma.user.findFirst({
       where: { role: Role.ADMIN },
       orderBy: { createdAt: 'asc' },

@@ -1,0 +1,35 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "lcaptech-website",
+  "main": "server/src/worker.ts",
+  "compatibility_date": "2025-09-01",
+  "compatibility_flags": [
+    "nodejs_compat",
+    "nodejs_compat_populate_process_env"
+  ],
+  "assets": {
+    "directory": "./dist",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": [
+      "/api/*"
+    ]
+  },
+  "alias": {
+    "@prisma/client": "@prisma/client/wasm",
+    "pdfkit": "./node_modules/pdfkit/js/pdfkit.browser.mjs"
+  },
+  "define": {
+    "import.meta.url": "\"file:///worker.js\""
+  },
+  "vars": {
+    "NODE_ENV": "production",
+    "CLOUDFLARE_WORKER": "true",
+    "APP_URL": "https://lcaptech.com",
+    "API_URL": "https://lcaptech.com",
+    "CORS_ORIGINS": "https://lcaptech.com,https://www.lcaptech.com"
+  },
+  "observability": {
+    "enabled": true
+  }
+}

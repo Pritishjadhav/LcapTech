@@ -26,9 +26,14 @@ import { recordAuditLog } from '../services/audit.js';
 import { getNumericSetting, getSettingValue } from '../services/settingsService.js';
 import { createNotification } from '../services/notifications.js';
 import {
-  generateSalaryReceiptPDF,
+  generateSalaryReceiptPDFBuffer,
   type ReceiptSnapshotData,
 } from '../services/pdfReceipt.js';
+import {
+  sendStoredAttachment,
+  serializeUploadedAttachment,
+  storedAttachmentExists,
+} from '../utils/attachments.js';
 import {
   buildSalarySlipFilename,
   generateSalarySlipPdfBuffer,
@@ -60,18 +65,25 @@ import {
 } from '../utils/validators.js';
 
 const WORKLOG_ATTACHMENTS_DIR = path.resolve(process.cwd(), 'uploads/worklog-attachments');
-if (!fs.existsSync(WORKLOG_ATTACHMENTS_DIR)) {
-  fs.mkdirSync(WORKLOG_ATTACHMENTS_DIR, { recursive: true });
+try {
+  if (!fs.existsSync(WORKLOG_ATTACHMENTS_DIR)) {
+    fs.mkdirSync(WORKLOG_ATTACHMENTS_DIR, { recursive: true });
+  }
+} catch {
+  // Read-only filesystem in edge/serverless runtimes
 }
 
 const attachmentUpload = multer({
-  storage: multer.diskStorage({
-    destination: (_req, _file, cb) => cb(null, WORKLOG_ATTACHMENTS_DIR),
-    filename: (_req, file, cb) => {
-      const ext = path.extname(file.originalname).replace(/[^a-zA-Z0-9.]/g, '').slice(0, 10);
-      cb(null, `wl_${Date.now()}_${generateRandomToken(6)}${ext}`);
-    },
-  }),
+  storage:
+    process.env.CLOUDFLARE_WORKER === 'true'
+      ? multer.memoryStorage()
+      : multer.diskStorage({
+          destination: (_req, _file, cb) => cb(null, WORKLOG_ATTACHMENTS_DIR),
+          filename: (_req, file, cb) => {
+            const ext = path.extname(file.originalname).replace(/[^a-zA-Z0-9.]/g, '').slice(0, 10);
+            cb(null, `wl_${Date.now()}_${generateRandomToken(6)}${ext}`);
+          },
+        }),
   limits: { fileSize: 5 * 1024 * 1024 },
   fileFilter: (_req, file, cb) => {
     const allowed = [
@@ -1338,7 +1350,7 @@ router.post(
             workDescription,
             remarks: remarks || null,
             projectName: projectName || null,
-            attachmentPath: req.file ? req.file.path : null,
+            attachmentPath: serializeUploadedAttachment(req.file),
             attachmentName: req.file ? req.file.originalname : null,
             approvalStatus: targetStatus,
             paymentStatus: WorkLogPaymentStatus.UNPAID,
@@ -1536,7 +1548,7 @@ router.put(
             remarks: remarks || null,
             projectName: projectName || null,
             ...(req.file
-              ? { attachmentPath: req.file.path, attachmentName: req.file.originalname }
+              ? { attachmentPath: serializeUploadedAttachment(req.file), attachmentName: req.file.originalname }
               : {}),
             approvalStatus: nextStatus,
             rejectionReason:
@@ -1779,11 +1791,11 @@ router.get('/work-logs/:id/attachment', requireActiveAccount, async (req, res, n
       return;
     }
     const log = await prisma.workLog.findUnique({ where: { id: String(req.params.id) } });
-    if (!log || log.employeeId !== profile.id || !log.attachmentPath || !fs.existsSync(log.attachmentPath)) {
+    if (!log || log.employeeId !== profile.id || !storedAttachmentExists(log.attachmentPath)) {
       res.status(404).json({ error: 'Attachment not found.' });
       return;
     }
-    res.download(log.attachmentPath, log.attachmentName || 'worklog-attachment');
+    sendStoredAttachment(res, log.attachmentPath!, log.attachmentName || 'worklog-attachment');
   } catch (err) {
     next(err);
   }
@@ -2100,24 +2112,26 @@ router.get('/receipts/:id/pdf', requireActiveAccount, async (req, res, next) => 
       return;
     }
 
-    let pdfPath = receipt.receiptFilePath;
-    if (!fs.existsSync(pdfPath) && receipt.receiptSnapshot) {
-      pdfPath = await generateSalaryReceiptPDF(
-        receipt.receiptSnapshot as unknown as ReceiptSnapshotData
-      );
-    }
-    if (!fs.existsSync(pdfPath)) {
-      res.status(404).json({ error: 'Receipt PDF file is unavailable.' });
-      return;
-    }
-
     const disposition = req.query.inline === 'true' ? 'inline' : 'attachment';
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader(
       'Content-Disposition',
       `${disposition}; filename="${receipt.receiptNumber}.pdf"`
     );
-    fs.createReadStream(pdfPath).pipe(res);
+
+    if (process.env.CLOUDFLARE_WORKER === 'true' || !fs.existsSync(receipt.receiptFilePath)) {
+      if (!receipt.receiptSnapshot) {
+        res.status(404).json({ error: 'Receipt PDF file is unavailable.' });
+        return;
+      }
+      const pdfBuffer = await generateSalaryReceiptPDFBuffer(
+        receipt.receiptSnapshot as unknown as ReceiptSnapshotData
+      );
+      res.send(pdfBuffer);
+      return;
+    }
+
+    fs.createReadStream(receipt.receiptFilePath).pipe(res);
   } catch (err) {
     next(err);
   }

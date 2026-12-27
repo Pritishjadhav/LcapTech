@@ -1,0 +1,26 @@
+# ============================================================
+# Cloudflare Workers Local Development Secrets (.dev.vars)
+# Copy this file to .dev.vars and replace placeholders for `npm run cf:dev`.
+# NEVER commit .dev.vars to Git. In production, set these via `npx wrangler secret put <NAME>`.
+# ============================================================
+
+DATABASE_URL="postgresql://postgres:your_db_password@localhost:5432/lcaptech_ems_test?schema=public"
+JWT_SECRET="replace_with_a_long_random_64_char_hex_secret"
+ENCRYPTION_KEY="replace_with_a_64_char_hex_aes256_encryption_key"
+
+APP_URL="http://localhost:8787"
+API_URL="http://localhost:8787"
+CORS_ORIGINS=""
+
+ADMIN_EMAIL="admin@example.com"
+
+# Email Delivery (Resend Primary)
+EMAIL_PROVIDER="resend"
+RESEND_API_KEY=""
+EMAIL_FROM=""
+EMAIL_REPLY_TO="info@lcaptech.com"
+PASSWORD_RESET_ENABLED="false"
+OTP_EXPIRY_MINUTES="5"
+OTP_RESEND_COOLDOWN_SECONDS="60"
+OTP_MAX_ATTEMPTS="5"
+OTP_HMAC_SECRET=""

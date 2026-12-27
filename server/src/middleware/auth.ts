@@ -6,6 +6,7 @@ import { env } from '../config/env.js';
 import { prisma } from '../config/prisma.js';
 import { publishPortalEvent } from '../services/realtime.js';
 import { hashToken, parseUserAgentSummary } from '../utils/crypto.js';
+import { HybridRateLimitStore } from './cfRateLimitStore.js';
 
 export const SESSION_COOKIE_NAME = 'lcap_session';
 
@@ -64,6 +65,7 @@ export const authRateLimiter = rateLimit({
   max: process.env.NODE_ENV === 'test' ? 200 : 30,
   standardHeaders: true,
   legacyHeaders: false,
+  store: new HybridRateLimitStore('auth'),
   keyGenerator: (req) => `auth:${getClientIp(req)}`,
   handler: rateLimitHandler(
     'Too many authentication attempts from this IP. Please try again in 15 minutes.'
@@ -75,6 +77,7 @@ export const otpRateLimiter = rateLimit({
   max: process.env.NODE_ENV === 'test' ? 200 : 20,
   standardHeaders: true,
   legacyHeaders: false,
+  store: new HybridRateLimitStore('otp'),
   keyGenerator: (req) => `otp:${getClientIp(req)}`,
   handler: rateLimitHandler(
     'Too many verification code requests. Please wait a few minutes before trying again.'
@@ -104,6 +107,7 @@ export const sensitiveAdminRateLimiter = rateLimit({
   max: process.env.NODE_ENV === 'test' ? 500 : 90,
   standardHeaders: true,
   legacyHeaders: false,
+  store: new HybridRateLimitStore('sens'),
   keyGenerator: getAuthenticatedRateKey,
   handler: rateLimitHandler('Too many administrative security actions. Please wait a moment.'),
 });
@@ -151,6 +155,60 @@ export function signSessionJwt(sessionId: string, userId: string, rememberMe: bo
   });
 }
 
+function normalizeOrigin(raw?: string | null): string | null {
+  const trimmed = (raw || '').trim();
+  if (!trimmed) return null;
+  try {
+    return new URL(trimmed).origin;
+  } catch {
+    return null;
+  }
+}
+
+export function getAllowedOrigins(req?: Request): Set<string> {
+  const allowedOrigins = new Set<string>();
+
+  const candidates = [
+    env.appUrl,
+    env.apiUrl,
+    ...env.corsOrigins,
+    process.env.APP_URL,
+    process.env.API_URL,
+    ...(process.env.CORS_ORIGINS || '').split(','),
+    process.env.RAILWAY_PUBLIC_DOMAIN
+      ? `https://${process.env.RAILWAY_PUBLIC_DOMAIN}`
+      : '',
+  ];
+
+  for (const candidate of candidates) {
+    const normalized = normalizeOrigin(candidate);
+    if (normalized) allowedOrigins.add(normalized);
+  }
+
+  // Always allow exact production domains
+  if (env.isProduction || process.env.NODE_ENV === 'production') {
+    allowedOrigins.add('https://lcaptech.com');
+    allowedOrigins.add('https://www.lcaptech.com');
+  }
+
+  if (!env.isProduction) {
+    allowedOrigins.add('http://localhost:5173');
+    allowedOrigins.add('http://localhost:5174');
+    allowedOrigins.add('http://localhost:4000');
+
+    // Allow local dev/test host header only in non-production
+    if (req) {
+      const host = (req.headers.host || '').trim().toLowerCase();
+      if (host.startsWith('localhost:') || host.startsWith('127.0.0.1:')) {
+        const localOrigin = normalizeOrigin(`http://${host}`);
+        if (localOrigin) allowedOrigins.add(localOrigin);
+      }
+    }
+  }
+
+  return allowedOrigins;
+}
+
 /**
  * Basic Origin / Referer CSRF safeguard for mutating requests using cookie auth.
  */
@@ -160,32 +218,23 @@ export function csrfOriginCheck(req: Request, res: Response, next: NextFunction)
     return;
   }
 
-  const origin = req.headers.origin;
-  const referer = req.headers.referer;
-  const allowedOrigins = new Set<string>(
-    [env.appUrl, env.apiUrl, ...env.corsOrigins].filter(Boolean)
-  );
+  const rawOrigin = req.headers.origin;
+  const rawReferer = req.headers.referer;
+  const allowedOrigins = getAllowedOrigins(req);
 
-  if (!env.isProduction) {
-    allowedOrigins.add('http://localhost:5173');
-    allowedOrigins.add('http://localhost:5174');
-    allowedOrigins.add('http://localhost:4000');
+  if (rawOrigin) {
+    const normalizedOrigin = normalizeOrigin(rawOrigin);
+    if (!normalizedOrigin || !allowedOrigins.has(normalizedOrigin)) {
+      res.status(403).json({ error: 'Forbidden: Invalid request origin.' });
+      return;
+    }
   }
 
-  if (origin && !allowedOrigins.has(origin)) {
-    res.status(403).json({ error: 'Forbidden: Invalid request origin.' });
-    return;
-  }
-
-  if (!origin && referer) {
-    try {
-      const refOrigin = new URL(referer).origin;
-      if (!allowedOrigins.has(refOrigin)) {
-        res.status(403).json({ error: 'Forbidden: Invalid referer origin.' });
-        return;
-      }
-    } catch {
-      // ignore malformed referer
+  if (!rawOrigin && rawReferer) {
+    const refOrigin = normalizeOrigin(rawReferer);
+    if (refOrigin && !allowedOrigins.has(refOrigin)) {
+      res.status(403).json({ error: 'Forbidden: Invalid referer origin.' });
+      return;
     }
   }
 

@@ -1,7 +1,7 @@
 import { Router } from 'express';
-import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import QRCode from 'qrcode';
+import { hashPassword, verifyPassword } from '../utils/password.js';
 import { AccountStatus, Prisma, Role } from '@prisma/client';
 import { z } from 'zod';
 import { env } from '../config/env.js';
@@ -102,7 +102,7 @@ router.post('/employee/signup', authRateLimiter, async (req, res, next) => {
       return;
     }
 
-    const passwordHash = await bcrypt.hash(password, 12);
+    const passwordHash = await hashPassword(password);
     const rawVerifyToken = generateRandomToken(32);
     const verifyTokenHash = hashToken(rawVerifyToken);
 
@@ -314,7 +314,7 @@ router.post('/manager/accept-invite', authRateLimiter, async (req, res, next) =>
       return;
     }
 
-    const passwordHash = await bcrypt.hash(parsedPassword.data, 12);
+    const passwordHash = await hashPassword(parsedPassword.data);
     await prisma.$transaction(async (tx) => {
       await tx.managerInviteToken.update({
         where: { id: invite.id },
@@ -484,7 +484,7 @@ router.post('/login', authRateLimiter, async (req, res, next) => {
       return;
     }
 
-    const passwordMatches = await bcrypt.compare(password, user.passwordHash);
+    const passwordMatches = await verifyPassword(password, user.passwordHash);
     if (!passwordMatches) {
       const [maxFailedAttempts, lockoutMinutes] = await Promise.all([
         getNumericSetting('SECURITY_MAX_FAILED_ATTEMPTS', 5),
@@ -1038,7 +1038,7 @@ router.post('/reset-password', authRateLimiter, async (req, res, next) => {
       return;
     }
 
-    const passwordHash = await bcrypt.hash(parsedPass.data, 12);
+    const passwordHash = await hashPassword(parsedPass.data);
 
     await prisma.$transaction(async (tx) => {
       await tx.passwordResetToken.update({
@@ -1114,7 +1114,7 @@ router.post('/change-password', requireAuth, async (req, res, next) => {
       return;
     }
 
-    const matches = await bcrypt.compare(currentPassword, user.passwordHash);
+    const matches = await verifyPassword(currentPassword, user.passwordHash);
     if (!matches) {
       res.status(400).json({ error: 'Current password is incorrect.' });
       return;
@@ -1125,7 +1125,7 @@ router.post('/change-password', requireAuth, async (req, res, next) => {
       return;
     }
 
-    const passwordHash = await bcrypt.hash(newPassword, 12);
+    const passwordHash = await hashPassword(newPassword);
 
     const [pwAlertInApp, pwAlertEmail] = await Promise.all([
       getSettingValue('SEC_ALERT_PASSWORD_CHANGED_INAPP'),
@@ -1430,7 +1430,7 @@ router.post(
         res.status(400).json({ error: 'Two-factor authentication must be enabled first.' });
         return;
       }
-      const matches = await bcrypt.compare(password, user.passwordHash);
+      const matches = await verifyPassword(password, user.passwordHash);
       if (!matches) {
         res.status(403).json({ error: 'Incorrect administrator password.' });
         return;
@@ -1468,7 +1468,7 @@ router.post('/admin/2fa/disable', requireAuth, requireRole(Role.ADMIN), async (r
       return;
     }
     const user = await prisma.user.findUnique({ where: { id: auth.userId } });
-    const matches = user ? await bcrypt.compare(password, user.passwordHash) : false;
+    const matches = user ? await verifyPassword(password, user.passwordHash) : false;
     if (!matches) {
       res.status(403).json({ error: 'Incorrect administrator password.' });
       return;

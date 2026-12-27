@@ -2,6 +2,7 @@ import { Router, Request, Response } from 'express';
 import rateLimit from 'express-rate-limit';
 import { z } from 'zod';
 import { getClientIp } from '../middleware/auth.js';
+import { HybridRateLimitStore } from '../middleware/cfRateLimitStore.js';
 import { buildContactEnquiryEmail } from '../services/emailTemplates.js';
 import { sendTransactionalEmail } from '../services/mailer.js';
 
@@ -109,6 +110,7 @@ export const contactRateLimiter = rateLimit({
   max: process.env.NODE_ENV === 'test' ? 100 : 10,
   standardHeaders: true,
   legacyHeaders: false,
+  store: new HybridRateLimitStore('contact'),
   keyGenerator: (req) => `contact:${getClientIp(req)}`,
   handler: (_req, res) => {
     const retryAfter = Number(res.getHeader('Retry-After')) || 60;

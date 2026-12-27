@@ -1,6 +1,6 @@
 import crypto from 'crypto';
-import bcrypt from 'bcryptjs';
 import { AccountStatus, Role } from '@prisma/client';
+import { hashPassword } from '../utils/password.js';
 import { env } from '../config/env.js';
 import { prisma } from '../config/prisma.js';
 import { generateRandomToken, hashToken } from '../utils/crypto.js';
@@ -772,7 +772,7 @@ export async function completePasswordResetWithToken(params: {
     );
   }
 
-  const passwordHash = await bcrypt.hash(params.newPassword, 12);
+  const passwordHash = await hashPassword(params.newPassword);
 
   await prisma.$transaction(async (tx) => {
     const consumed = await tx.passwordResetChallenge.updateMany({
