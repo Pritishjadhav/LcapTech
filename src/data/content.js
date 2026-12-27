@@ -331,32 +331,6 @@ export const POWERBI_FABRIC_CONTENT = {
   description:
     'We transform fragmented enterprise data into connected, governed, and actionable intelligence through Microsoft Power BI and Microsoft Fabric.',
   cta: { label: 'Talk to a Data Expert', href: '#contact' },
-  steps: [
-    {
-      number: '01',
-      title: 'Data Modelling & Power Query (ETL)',
-      description:
-        'Star schemas, incremental refresh, and M-code transformations that make your data reliable and fast.',
-    },
-    {
-      number: '02',
-      title: 'Advanced DAX & Performance Optimisation',
-      description:
-        'Complex calculations, time intelligence, and measure optimisation for lightning-fast reports at scale.',
-    },
-    {
-      number: '03',
-      title: 'Microsoft Fabric, OneLake to Insight',
-      description:
-        'Lakehouse architecture, Gen2 Dataflows, real-time analytics, and enterprise semantic models on one unified platform.',
-    },
-    {
-      number: '04',
-      title: 'RLS, Governance & Security',
-      description:
-        'Row-level security, workspace governance, sensitivity labels, and capacity management for compliant deployments.',
-    },
-  ],
 };
 
 export const MENDIX_CONTENT = {

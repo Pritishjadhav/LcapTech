@@ -1,29 +1,17 @@
-import React, { useRef, useState } from 'react';
+import React, { useRef } from 'react';
 import { motion, useInView, useReducedMotion } from 'framer-motion';
-import { ArrowUpRight, Gauge, Layers, ShieldCheck, Table2 } from 'lucide-react';
+import { ArrowUpRight } from 'lucide-react';
 import { POWERBI_FABRIC_CONTENT } from '../data/content';
 import { MicrosoftFabricLogo, PowerBILogo } from './ui/PlatformLogos';
 import { DataTransformationStudio } from './powerbi/DataTransformationStudio';
 
 const STUDIO_EASE = [0.22, 1, 0.36, 1];
 
-const CAPABILITY_META = [
-  { key: 'modelling', icon: Table2, zoneLabel: 'Zone 02 · Schema ETL' },
-  { key: 'dax', icon: Gauge, zoneLabel: 'Zone 03 · DAX & Dashboard' },
-  { key: 'fabric', icon: Layers, zoneLabel: 'Zone 02 · OneLake Core' },
-  { key: 'governance', icon: ShieldCheck, zoneLabel: 'Zone 02 · Access & Labels' },
-];
-
 export function PowerBI() {
-  const { eyebrow, headingLine1, headingLine2, description, cta, steps } = POWERBI_FABRIC_CONTENT;
+  const { eyebrow, headingLine1, headingLine2, description, cta } = POWERBI_FABRIC_CONTENT;
   const sectionRef = useRef(null);
   const isInView = useInView(sectionRef, { amount: 0.12 });
   const shouldReduceMotion = useReducedMotion();
-
-  const [hoveredCap, setHoveredCap] = useState(null);
-  const [lockedCap, setLockedCap] = useState(null);
-
-  const activeCapability = hoveredCap ?? lockedCap;
 
   return (
     <section
@@ -99,81 +87,11 @@ export function PowerBI() {
           transition={{ duration: shouldReduceMotion ? 0 : 0.7, delay: shouldReduceMotion ? 0 : 0.1, ease: STUDIO_EASE }}
         >
           <DataTransformationStudio
-            activeCapability={activeCapability}
+            activeCapability={null}
             isInView={isInView}
             shouldReduceMotion={Boolean(shouldReduceMotion)}
           />
         </motion.div>
-
-        {/* Integrated Four-Column Technical Capability Editorial Strip */}
-        <div
-          className="mt-10 md:mt-12 border-t border-b border-[#E2E8F0] bg-white/75 dark:bg-[#162235] dark:border-[#304158] rounded-none"
-          aria-label="Power BI and Microsoft Fabric technical capabilities"
-        >
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 lg:divide-x divide-[#E2E8F0]">
-            {steps.map((step, index) => {
-              const meta = CAPABILITY_META[index] ?? CAPABILITY_META[0];
-              const CapIcon = meta.icon;
-              const isHighlighted = activeCapability === meta.key;
-
-              return (
-                <button
-                  key={step.number}
-                  type="button"
-                  onMouseEnter={() => setHoveredCap(meta.key)}
-                  onMouseLeave={() => setHoveredCap(null)}
-                  onFocus={() => setHoveredCap(meta.key)}
-                  onBlur={() => setHoveredCap(null)}
-                  onClick={() =>
-                    setLockedCap((prev) => (prev === meta.key ? null : meta.key))
-                  }
-                  aria-pressed={lockedCap === meta.key}
-                  className={`group relative text-left p-5 sm:p-6 transition-colors duration-250 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1D4ED8] focus-visible:ring-inset ${
-                    index < 2 ? 'sm:border-b lg:border-b-0 border-[#E2E8F0]' : ''
-                  } ${index % 2 === 1 ? 'sm:border-l lg:border-l-0 border-[#E2E8F0]' : ''} ${
-                    isHighlighted ? 'bg-[#EFF6FF]/65' : 'bg-transparent hover:bg-[#F8FAFC]'
-                  }`}
-                >
-                  {/* Top subtle active indicator bar */}
-                  <span
-                    aria-hidden="true"
-                    className={`absolute inset-x-0 top-0 h-0.5 transition-colors duration-250 ${
-                      isHighlighted ? 'bg-[#1D4ED8]' : 'bg-transparent group-hover:bg-[#93C5FD]'
-                    }`}
-                  />
-
-                  <div className="flex items-center justify-between gap-2 mb-3">
-                    <span
-                      aria-hidden="true"
-                      className={`inline-flex h-8 w-8 items-center justify-center rounded-lg transition-colors duration-250 ${
-                        isHighlighted
-                          ? 'bg-[#1D4ED8] text-white'
-                          : 'bg-[#EFF6FF] text-[#1D4ED8] group-hover:bg-[#DBEAFE]'
-                      }`}
-                    >
-                      <CapIcon className="w-4 h-4" strokeWidth={1.9} />
-                    </span>
-                    <span className="text-[11px] font-semibold tracking-wide text-[#64748B]">
-                      {meta.zoneLabel}
-                    </span>
-                  </div>
-
-                  <h3
-                    className={`font-heading text-base font-bold leading-snug transition-colors duration-250 ${
-                      isHighlighted ? 'text-[#1D4ED8]' : 'text-[#0F172A] group-hover:text-[#1D4ED8]'
-                    }`}
-                  >
-                    {step.title}
-                  </h3>
-
-                  <p className="mt-2 text-sm text-[#64748B] leading-relaxed">
-                    {step.description}
-                  </p>
-                </button>
-              );
-            })}
-          </div>
-        </div>
       </div>
     </section>
   );
