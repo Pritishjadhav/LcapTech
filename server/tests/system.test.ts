@@ -1046,10 +1046,10 @@ describe('LCAPTECH Employee Management & Payroll System (E2E API + DB)', () => {
   });
 
   it('runs end-to-end Leave Management: Admin config, Employee apply/overlap/balance guard, Manager isolation, Admin approve/reject/adjust, and notifications', async () => {
-    // Pick a future weekday (Monday-Saturday) in current month or next month
+    // Pick two future weekdays guaranteed to fall in the same future month (deterministic across month-end/year-end)
     const today = getTodayKolkataISO();
-    const [ty, tm, td] = today.split('-').map(Number);
-    const d1 = new Date(Date.UTC(ty, tm - 1, td + 2));
+    const [ty, tm] = today.split('-').map(Number);
+    const d1 = new Date(Date.UTC(ty, tm, 2)); // 2nd day of next month (handles Dec -> Jan)
     if (d1.getUTCDay() === 0) d1.setUTCDate(d1.getUTCDate() + 1);
     const d2 = new Date(d1.getTime() + 86400000);
     if (d2.getUTCDay() === 0) d2.setUTCDate(d2.getUTCDate() + 1);
@@ -1175,9 +1175,11 @@ describe('LCAPTECH Employee Management & Payroll System (E2E API + DB)', () => {
       .send({ remarks: 'Should fail' });
     expect(mgrAdminApprove.status).toBe(403);
 
-    // 7. Admin views pending requests, approves half-day, rejects full-day
+    // 7. Admin views pending requests for that month, approves half-day, rejects full-day
     const adminPendingList = await request(app)
-      .get(`/api/leaves/admin/requests?status=PENDING_ADMIN_APPROVAL&employeeId=${empProfileId}`)
+      .get(
+        `/api/leaves/admin/requests?month=${date1ISO.slice(0, 7)}&status=PENDING_ADMIN_APPROVAL&employeeId=${empProfileId}`
+      )
       .set('Cookie', adminCookie);
     expect(adminPendingList.status).toBe(200);
     expect(adminPendingList.body.requests.length).toBeGreaterThanOrEqual(2);
@@ -1228,6 +1230,30 @@ describe('LCAPTECH Employee Management & Payroll System (E2E API + DB)', () => {
       .set('Cookie', adminCookie);
     expect(adminLeaves.status).toBe(200);
     expect(adminLeaves.body.requests.length).toBeGreaterThanOrEqual(2);
+
+    // 11. Verify December-to-January cross-year leave request & range filtering
+    const crossFrom = `${ty + 1}-12-31`;
+    const crossTo = `${ty + 2}-01-02`;
+    const crossApply = await request(app)
+      .post('/api/leaves/employee/apply')
+      .set('Cookie', empCookie)
+      .send({
+        leaveType: 'UNPAID',
+        fromDate: crossFrom,
+        toDate: crossTo,
+        durationType: 'FULL_DAY',
+        reason: 'Year-end December to January transition leave',
+      });
+    expect(crossApply.status).toBe(201);
+    const crossList = await request(app)
+      .get(`/api/leaves/admin/requests?from=${crossFrom}&to=${crossTo}&employeeId=${empProfileId}`)
+      .set('Cookie', adminCookie);
+    expect(crossList.status).toBe(200);
+    expect(crossList.body.requests.some((r: { id: string }) => r.id === crossApply.body.request.id)).toBe(true);
+    await request(app)
+      .post(`/api/leaves/employee/${crossApply.body.request.id}/cancel`)
+      .set('Cookie', empCookie)
+      .send({});
   });
 
   it('computes accurate Revenue, Salary, Profit & Loss, Client Collections, and blocks Employee/Manager access (403)', async () => {
@@ -1316,6 +1342,45 @@ describe('LCAPTECH Employee Management & Payroll System (E2E API + DB)', () => {
       .set('Cookie', adminCookie);
     expect(pdfRes.status).toBe(200);
     expect(pdfRes.headers['content-type']).toContain('application/pdf');
+  });
+
+  it('returns a one-time temporary password when Admin creates an employee and forces a password change', async () => {
+    const email = `vitest.created.${runTag}@example.com`;
+    const createRes = await request(app)
+      .post('/api/admin/employees')
+      .set('Cookie', adminCookie)
+      .send({
+        fullName: 'Admin Created Employee',
+        email,
+        designation: 'Developer',
+        department: 'Engineering',
+        dateOfJoining: '2026-01-01',
+      });
+    expect(createRes.status).toBe(201);
+    const { temporaryPassword } = createRes.body;
+    expect(temporaryPassword).toEqual(expect.any(String));
+    expect(temporaryPassword).not.toBe(email);
+
+    const loginRes = await request(app)
+      .post('/api/auth/login')
+      .send({ email, password: temporaryPassword, expectedRole: 'EMPLOYEE' });
+    expect(loginRes.status).toBe(200);
+    expect(loginRes.body.user.mustChangePassword).toBe(true);
+
+    const newPassword = 'CreatedEmp@2026';
+    const changeRes = await request(app)
+      .post('/api/auth/change-password')
+      .set('Cookie', extractSessionCookie(loginRes))
+      .send({ currentPassword: temporaryPassword, newPassword, confirmNewPassword: newPassword });
+    expect(changeRes.status).toBe(200);
+
+    const reloginRes = await request(app).post('/api/auth/login').send({ email, password: newPassword });
+    expect(reloginRes.status).toBe(200);
+    expect(reloginRes.body.user.mustChangePassword).toBe(false);
+
+    const userId = createRes.body.employee.userId;
+    await prisma.employeeProfile.delete({ where: { userId } });
+    await prisma.user.delete({ where: { id: userId } });
   });
 
   it('supports Super Admin creating additional admins, enforces first-login password change, and protects Super Admin', async () => {
@@ -2618,7 +2683,7 @@ describe('LCAPTECH Employee Management & Payroll System (E2E API + DB)', () => {
     const fixedEmp = await prisma.employeeProfile.create({
       data: {
         userId: fixedUser.id,
-        employeeCode: `LCAP-FIX-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+        employeeCode: `LCAP-FIX-${Date.now().toString().slice(-4)}`,
         fullName: 'Fixed Salary Engineer',
         dateOfJoining: new Date('2026-01-01T00:00:00.000Z'),
       },
@@ -2842,7 +2907,7 @@ describe('LCAPTECH Employee Management & Payroll System (E2E API + DB)', () => {
     await prisma.employeeProfile.create({
       data: {
         userId: activeEmpUser.id,
-        employeeCode: `LCAP-SET-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+        employeeCode: `LCAP-SET-${Date.now().toString().slice(-4)}`,
         fullName: 'Settings RBAC Tester',
       },
     });
@@ -2883,7 +2948,7 @@ describe('LCAPTECH Employee Management & Payroll System (E2E API + DB)', () => {
     const otpEmp = await prisma.employeeProfile.create({
       data: {
         userId: otpUser.id,
-        employeeCode: `LCAP-OTP-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+        employeeCode: `LCAP-OTP-${Date.now().toString().slice(-4)}`,
         fullName: 'OTP Policy Tester',
       },
     });
@@ -3486,7 +3551,6 @@ describe('LCAPTECH Employee Management & Payroll System (E2E API + DB)', () => {
     process.env.API_URL = 'https://lcaptech.com';
 
     try {
-      // Both apex and www production domains must pass CSRF origin check on auth routes
       for (const origin of ['https://lcaptech.com', 'https://www.lcaptech.com']) {
         const loginRes = await request(app)
           .post('/api/auth/login')
@@ -3506,7 +3570,6 @@ describe('LCAPTECH Employee Management & Payroll System (E2E API + DB)', () => {
         expect(logoutRes.status).toBe(200);
       }
 
-      // Spoofed / untrusted origins (including unrelated workers.dev, Railway, and forged X-Forwarded-Host) must be blocked with 403
       for (const badOrigin of [
         'https://evil.com',
         'https://lcaptech.com.evil.com',
