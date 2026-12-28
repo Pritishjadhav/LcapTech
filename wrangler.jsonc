@@ -2,6 +2,7 @@
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "lcaptech-website",
   "main": "server/src/worker.ts",
+  "workers_dev": false,
   "compatibility_date": "2025-09-01",
   "compatibility_flags": [
     "nodejs_compat",
