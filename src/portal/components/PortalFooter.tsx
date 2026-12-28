@@ -5,7 +5,7 @@ export function PortalFooter() {
   const year = 2027;
 
   return (
-    <footer className="shrink-0 z-30 w-full border-t border-[#E2E8F0] bg-[#FFFFFF]/95 backdrop-blur-md dark:border-[#304158] dark:bg-[#0F172A]/95 px-3 sm:px-6 lg:px-8 pb-[max(0.25rem,env(safe-area-inset-bottom))]">
+    <footer className="relative z-[45] shrink-0 w-full border-t border-[#E2E8F0] bg-[#FFFFFF] dark:border-[#304158] dark:bg-[#0F172A] px-3 sm:px-6 lg:px-8 pb-[max(0.25rem,env(safe-area-inset-bottom))]">
       <div className="mx-auto flex min-h-[56px] md:h-[62px] max-w-7xl flex-col md:flex-row items-center justify-between gap-1.5 md:gap-4 py-1.5 md:py-0 text-[11px] sm:text-[11.5px] text-[#64748B] dark:text-[#94A3B8]">
         <div className="flex flex-wrap items-center justify-center md:justify-start gap-x-3.5 gap-y-0.5 min-w-0">
           <p className="font-medium leading-tight">
