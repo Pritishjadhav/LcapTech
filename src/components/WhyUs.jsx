@@ -72,6 +72,7 @@ export function WhyUs() {
     description,
     statementLine1,
     statementLine2,
+    benchmarkNote,
     cards,
   } = WHY_US_CONTENT;
   const shouldReduceMotion = useReducedMotion();
@@ -176,6 +177,11 @@ export function WhyUs() {
             <p className="mt-0.5 text-sm text-[#475569]">
               Based in {SITE_INFO.location}. Delivering enterprise technology solutions worldwide.
             </p>
+            {benchmarkNote ? (
+              <p className="mt-1.5 text-[11.5px] text-[#64748B]">
+                {benchmarkNote}
+              </p>
+            ) : null}
           </div>
 
           <a

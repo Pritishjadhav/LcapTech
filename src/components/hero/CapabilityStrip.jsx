@@ -22,14 +22,15 @@ export function CapabilityStrip({ items }) {
       aria-label="Core capabilities"
       className="mt-10 sm:mt-12 lg:mt-14 pt-6 sm:pt-7 border-t border-white/[0.1]"
     >
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-y-5 gap-x-4 lg:gap-0 lg:divide-x lg:divide-white/[0.1]">
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-y-4 gap-x-4 lg:gap-0 lg:divide-x lg:divide-white/[0.1]">
         {items.map((item, idx) => {
           const Icon = getIcon(item.icon);
           return (
-            <div
+            <a
               key={item.number}
+              href={item.href || '#offerings'}
               className={[
-                'flex items-center gap-3',
+                'group flex items-center gap-3 rounded-lg py-1 transition-colors hover:text-[#22D3EE] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#22D3EE]',
                 idx === 0 ? 'lg:pr-6' : idx === items.length - 1 ? 'lg:pl-6' : 'lg:px-6',
               ].join(' ')}
             >
@@ -37,14 +38,14 @@ export function CapabilityStrip({ items }) {
                 {item.number}
               </span>
               <Icon
-                className="w-4 h-4 text-[#BAE6FD]/85 shrink-0 hidden sm:block"
+                className="w-4 h-4 text-[#BAE6FD]/85 shrink-0 group-hover:text-[#22D3EE] transition-colors"
                 strokeWidth={1.8}
                 aria-hidden="true"
               />
-              <span className="text-[13px] sm:text-sm font-medium text-[#F8FAFC] leading-snug">
+              <span className="text-[13px] sm:text-sm font-medium text-[#F8FAFC] group-hover:text-[#BAE6FD] leading-snug transition-colors">
                 {item.title}
               </span>
-            </div>
+            </a>
           );
         })}
       </div>

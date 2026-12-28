@@ -167,6 +167,10 @@ export function Stats() {
             />
           ))}
         </div>
+
+        <p className="mt-5 text-[11.5px] text-[#64748B] dark:text-[#94A3B8]">
+          *Benchmarks such as 10&times; faster application delivery and up to 70% cost reduction vs. traditional custom development vary by engagement scope and complexity.
+        </p>
       </div>
     </section>
   );

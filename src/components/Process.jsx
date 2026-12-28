@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { motion, useInView, useReducedMotion } from 'framer-motion';
+import { ArrowUpRight } from 'lucide-react';
 import { PROCESS_CONTENT } from '../data/content';
 import { PROCESS_ILLUSTRATION_MAP } from './process/ProcessIllustrations';
 
@@ -16,7 +17,16 @@ const FULL_CURVE_PATH =
   'M 100 24 C 165 8, 235 8, 300 24 C 365 40, 435 40, 500 24 C 565 8, 635 8, 700 24 C 765 40, 835 40, 900 24';
 
 export function Process() {
-  const { eyebrow, headingPrefix, headingAccent, subtitle, steps } = PROCESS_CONTENT;
+  const {
+    eyebrow,
+    headingPrefix,
+    headingAccent,
+    subtitle,
+    quickWinTitle,
+    quickWinDescription,
+    quickWinCta,
+    steps,
+  } = PROCESS_CONTENT;
   const sectionRef = useRef(null);
   const isInView = useInView(sectionRef, { amount: 0.15 });
   const shouldReduceMotion = useReducedMotion();
@@ -206,6 +216,32 @@ export function Process() {
             })}
           </ol>
         </div>
+
+        {/* Quick-Win Assessment CTA */}
+        {quickWinTitle ? (
+          <div className="mt-8 rounded-xl border border-[#BFDBFE]/80 dark:border-[#1E3A5F] bg-[#EFF6FF]/75 dark:bg-[#131D2E] px-5 py-4 sm:px-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div>
+              <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-[#1D4ED8] dark:text-[#60A5FA]">
+                {quickWinTitle}
+              </p>
+              <p className="mt-1 text-sm text-[#334155] dark:text-[#CBD5E1]">
+                {quickWinDescription}
+              </p>
+            </div>
+            <a
+              href={quickWinCta?.href || '#contact'}
+              className="group inline-flex shrink-0 items-center justify-center gap-2.5 rounded-full bg-gradient-to-r from-[#1D4ED8] to-[#2563EB] hover:from-[#1E40AF] hover:to-[#1D4ED8] pl-4 pr-2 py-2 text-xs sm:text-sm font-semibold text-white shadow-sm shadow-[#1D4ED8]/20 transition-all duration-200 hover:-translate-y-0.5"
+            >
+              <span>{quickWinCta?.label || 'Request Quick-Win Assessment'}</span>
+              <span
+                aria-hidden="true"
+                className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-white/15 transition-transform duration-200 group-hover:translate-x-0.5 group-hover:-translate-y-0.5"
+              >
+                <ArrowUpRight className="w-3.5 h-3.5" />
+              </span>
+            </a>
+          </div>
+        ) : null}
       </div>
     </section>
   );

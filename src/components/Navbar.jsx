@@ -10,18 +10,22 @@ import {
 } from 'framer-motion';
 import {
   ArrowUpRight,
+  Award,
   BarChart3,
+  Bot,
   Boxes,
   Building2,
+  ChevronDown,
   GitBranch,
   Info,
   Layers,
   LogIn,
   Mail,
   Menu,
+  ShieldCheck,
   X,
 } from 'lucide-react';
-import { NAV_LINKS, SITE_INFO } from '../data/content';
+import { NAV_LINKS, SITE_INFO, SOLUTIONS_DROPDOWN_LINKS } from '../data/content';
 import { useScrollSpy } from '../hooks/useScrollSpy';
 import { useTheme } from '../context/ThemeContext';
 import { ThemeToggle } from './ThemeToggle';
@@ -77,11 +81,17 @@ const NAV_ICON_MAP = {
   services: Layers,
   powerbi: BarChart3,
   mendix: Boxes,
+  'cyber-security': ShieldCheck,
+  'enterprise-ai': Bot,
   industries: Building2,
+  customers: Award,
   about: Info,
   process: GitBranch,
   contact: Mail,
 };
+
+const SOLUTIONS_IDS = new Set(['services', 'powerbi', 'mendix', 'cyber-security', 'enterprise-ai']);
+const TOP_LEVEL_NAV_LINKS = NAV_LINKS.filter((l) => !SOLUTIONS_IDS.has(l.id));
 
 const FOCUSABLE_SELECTOR =
   'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
@@ -93,6 +103,7 @@ export function Navbar() {
   const [isPastHero, setIsPastHero] = useState(false);
   const [heroHeight, setHeroHeight] = useState(720);
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [solutionsOpen, setSolutionsOpen] = useState(false);
   const [mounted, setMounted] = useState(false);
   const [loginModalOpen, setLoginModalOpen] = useState(false);
   const { user } = useAuth();
@@ -102,11 +113,13 @@ export function Navbar() {
 
   const headerRef = useRef(null);
   const drawerRef = useRef(null);
+  const solutionsRef = useRef(null);
   const hamburgerRef = useRef(null);
   const closeBtnRef = useRef(null);
 
-  const sectionIds = useMemo(() => ['home', ...NAV_LINKS.map((l) => l.id)], []);
+  const sectionIds = useMemo(() => ['home', 'offerings', ...NAV_LINKS.map((l) => l.id)], []);
   const activeId = useScrollSpy(sectionIds);
+  const isSolutionsActive = SOLUTIONS_IDS.has(activeId) || activeId === 'offerings';
 
   // Single unified Framer Motion controller driving all navbar visual properties in lockstep
   const transitionProgress = useMotionValue(0);
@@ -168,6 +181,24 @@ export function Navbar() {
   useEffect(() => {
     setMounted(true);
   }, []);
+
+  useEffect(() => {
+    if (!solutionsOpen) return;
+    const handleOutside = (e) => {
+      if (solutionsRef.current && !solutionsRef.current.contains(e.target)) {
+        setSolutionsOpen(false);
+      }
+    };
+    const handleEsc = (e) => {
+      if (e.key === 'Escape') setSolutionsOpen(false);
+    };
+    document.addEventListener('mousedown', handleOutside);
+    document.addEventListener('keydown', handleEsc);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      document.removeEventListener('keydown', handleEsc);
+    };
+  }, [solutionsOpen]);
 
   // Animate single MotionValue smoothly whenever `isPastHero` changes; interrupted runs continue from current value
   useEffect(() => {
@@ -545,13 +576,100 @@ export function Navbar() {
               <Logo compact motionColors={motionLogoColors} />
             </a>
 
-            {/* Desktop Navigation: Clean text-only links with animated left-to-right underline */}
+            {/* Desktop Navigation: Solutions Dropdown + Direct Section Links */}
             <motion.nav
               aria-label="Primary"
               style={{ color: linkColor }}
-              className="hidden lg:flex items-center gap-6 xl:gap-7"
+              className="hidden lg:flex items-center gap-5 xl:gap-6"
             >
-              {NAV_LINKS.map((link) => {
+              {/* Solutions Dropdown */}
+              <div
+                ref={solutionsRef}
+                className="relative"
+                onMouseEnter={() => setSolutionsOpen(true)}
+                onMouseLeave={() => setSolutionsOpen(false)}
+              >
+                <button
+                  type="button"
+                  onClick={() => setSolutionsOpen((prev) => !prev)}
+                  aria-expanded={solutionsOpen}
+                  aria-haspopup="true"
+                  className={[
+                    'group relative bg-transparent border-0 shadow-none px-0.5 py-2 text-[14.5px] min-h-[40px] inline-flex items-center gap-1',
+                    'transition-colors duration-[250ms] ease-out motion-reduce:transition-none',
+                    'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 rounded-sm',
+                    isSolutionsActive ? 'font-semibold' : 'font-medium',
+                    isPastHero
+                      ? [
+                          'focus-visible:outline-[#1D4ED8]',
+                          isSolutionsActive ? 'text-[#1D4ED8]' : 'text-inherit hover:text-[#1D4ED8]',
+                        ].join(' ')
+                      : [
+                          'focus-visible:outline-[#22D3EE]',
+                          isSolutionsActive ? 'text-[#22D3EE]' : 'text-inherit hover:text-[#22D3EE]',
+                        ].join(' '),
+                  ].join(' ')}
+                >
+                  <span>Solutions</span>
+                  <ChevronDown
+                    className={`w-3.5 h-3.5 transition-transform duration-200 ${
+                      solutionsOpen ? 'rotate-180' : ''
+                    }`}
+                    aria-hidden="true"
+                  />
+                  <motion.span
+                    style={{ backgroundColor: underlineColor }}
+                    className={[
+                      'pointer-events-none absolute left-0 right-0 bottom-1 h-[2px] rounded-full origin-left',
+                      'transition-transform duration-[250ms] ease-out motion-reduce:transition-none',
+                      isSolutionsActive ? 'scale-x-100' : 'scale-x-0 group-hover:scale-x-100',
+                    ].join(' ')}
+                    aria-hidden="true"
+                  />
+                </button>
+
+                <AnimatePresence>
+                  {solutionsOpen ? (
+                    <motion.div
+                      initial={shouldReduceMotion ? { opacity: 1 } : { opacity: 0, y: 6 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      exit={shouldReduceMotion ? { opacity: 0 } : { opacity: 0, y: 4 }}
+                      transition={{ duration: 0.16 }}
+                      className="absolute left-0 top-full pt-2 w-72 z-50"
+                    >
+                      <div className="rounded-2xl border border-[#E2E8F0] dark:border-[#243247] bg-[#FFFFFF] dark:bg-[#101827] p-2 shadow-[0_16px_40px_-12px_rgba(15,23,42,0.22)]">
+                        {SOLUTIONS_DROPDOWN_LINKS.map((item) => {
+                          const Icon = NAV_ICON_MAP[item.id] || Layers;
+                          const itemActive = activeId === item.id;
+                          return (
+                            <a
+                              key={item.id}
+                              href={item.href}
+                              onClick={() => setSolutionsOpen(false)}
+                              className={[
+                                'flex items-start gap-2.5 rounded-xl px-3 py-2.5 transition-colors',
+                                itemActive
+                                  ? 'bg-[#EFF6FF] dark:bg-[#1E3A5F]/60 text-[#1D4ED8] dark:text-[#60A5FA]'
+                                  : 'text-[#0F172A] dark:text-[#F1F5F9] hover:bg-[#F8FAFC] dark:hover:bg-[#162235]',
+                              ].join(' ')}
+                            >
+                              <Icon className="w-4 h-4 mt-0.5 shrink-0 text-[#1D4ED8] dark:text-[#60A5FA]" aria-hidden="true" />
+                              <div className="min-w-0">
+                                <p className="text-[13px] font-semibold leading-tight">{item.label}</p>
+                                <p className="text-[11px] text-[#64748B] dark:text-[#94A3B8] mt-0.5 leading-snug">
+                                  {item.description}
+                                </p>
+                              </div>
+                            </a>
+                          );
+                        })}
+                      </div>
+                    </motion.div>
+                  ) : null}
+                </AnimatePresence>
+              </div>
+
+              {TOP_LEVEL_NAV_LINKS.map((link) => {
                 const isActive = activeId === link.id;
                 return (
                   <a
