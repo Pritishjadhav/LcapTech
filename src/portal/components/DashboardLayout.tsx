@@ -412,25 +412,23 @@ export function DashboardLayout({
           ref={mainScrollRef}
           className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden"
         >
-          <div className="min-h-full flex flex-col">
-            <div
-              className={`flex-1 p-3 sm:p-6 lg:p-8 w-full mx-auto transition-[max-width] duration-300 ease-in-out ${
-                desktopOpen ? 'max-w-7xl' : 'max-w-full'
-              }`}
+          <div
+            className={`p-3 sm:p-6 lg:p-8 w-full mx-auto transition-[max-width] duration-300 ease-in-out ${
+              desktopOpen ? 'max-w-7xl' : 'max-w-full'
+            }`}
+          >
+            <motion.div
+              key={activeTab}
+              initial={shouldReduceMotion ? false : { opacity: 0, y: 6 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
             >
-              <motion.div
-                key={activeTab}
-                initial={shouldReduceMotion ? false : { opacity: 0, y: 6 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
-              >
-                {children}
-              </motion.div>
-            </div>
-
-            <PortalFooter />
+              {children}
+            </motion.div>
           </div>
         </main>
+
+        <PortalFooter />
       </div>
 
       <LogoutConfirmModal

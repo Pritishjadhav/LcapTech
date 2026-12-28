@@ -614,9 +614,9 @@ export function AdminManagerWorkspace() {
       </AnimatePresence>
 
       {/* Main Content Area */}
-      <div className="flex-1 flex flex-col min-w-0 min-h-screen">
+      <div className="flex-1 flex flex-col min-w-0 h-[100dvh] overflow-hidden">
         {/* Top Header */}
-        <header className="sticky top-0 z-20 border-b border-[#E2E8F0] bg-white/95 backdrop-blur-md px-4 sm:px-6 py-3">
+        <header className="shrink-0 z-20 border-b border-[#E2E8F0] bg-white/95 backdrop-blur-md px-4 sm:px-6 py-3">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2.5 min-w-0">
               <button
@@ -682,7 +682,8 @@ export function AdminManagerWorkspace() {
         </header>
 
         {/* Main Body */}
-        <main className="flex-1 p-4 sm:p-6 max-w-6xl w-full mx-auto space-y-5">
+        <main className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden">
+          <div className="p-4 sm:p-6 max-w-6xl w-full mx-auto space-y-5">
           {bannerMsg && (
             <div className="flex items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-medium text-emerald-800">
               <span className="flex items-center gap-2">
@@ -1770,6 +1771,7 @@ export function AdminManagerWorkspace() {
               </motion.div>
             </AnimatePresence>
           )}
+          </div>
         </main>
 
         <PortalFooter />
