@@ -1046,10 +1046,10 @@ describe('LCAPTECH Employee Management & Payroll System (E2E API + DB)', () => {
   });
 
   it('runs end-to-end Leave Management: Admin config, Employee apply/overlap/balance guard, Manager isolation, Admin approve/reject/adjust, and notifications', async () => {
-    // Pick a future weekday (Monday-Saturday) in current month or next month
+    // Pick two future weekdays guaranteed to fall in the same future month (deterministic across month-end/year-end)
     const today = getTodayKolkataISO();
-    const [ty, tm, td] = today.split('-').map(Number);
-    const d1 = new Date(Date.UTC(ty, tm - 1, td + 2));
+    const [ty, tm] = today.split('-').map(Number);
+    const d1 = new Date(Date.UTC(ty, tm, 2)); // 2nd day of next month (handles Dec -> Jan)
     if (d1.getUTCDay() === 0) d1.setUTCDate(d1.getUTCDate() + 1);
     const d2 = new Date(d1.getTime() + 86400000);
     if (d2.getUTCDay() === 0) d2.setUTCDate(d2.getUTCDate() + 1);
@@ -1175,9 +1175,11 @@ describe('LCAPTECH Employee Management & Payroll System (E2E API + DB)', () => {
       .send({ remarks: 'Should fail' });
     expect(mgrAdminApprove.status).toBe(403);
 
-    // 7. Admin views pending requests, approves half-day, rejects full-day
+    // 7. Admin views pending requests for that month, approves half-day, rejects full-day
     const adminPendingList = await request(app)
-      .get(`/api/leaves/admin/requests?status=PENDING_ADMIN_APPROVAL&employeeId=${empProfileId}`)
+      .get(
+        `/api/leaves/admin/requests?month=${date1ISO.slice(0, 7)}&status=PENDING_ADMIN_APPROVAL&employeeId=${empProfileId}`
+      )
       .set('Cookie', adminCookie);
     expect(adminPendingList.status).toBe(200);
     expect(adminPendingList.body.requests.length).toBeGreaterThanOrEqual(2);
@@ -1228,6 +1230,30 @@ describe('LCAPTECH Employee Management & Payroll System (E2E API + DB)', () => {
       .set('Cookie', adminCookie);
     expect(adminLeaves.status).toBe(200);
     expect(adminLeaves.body.requests.length).toBeGreaterThanOrEqual(2);
+
+    // 11. Verify December-to-January cross-year leave request & range filtering
+    const crossFrom = `${ty + 1}-12-31`;
+    const crossTo = `${ty + 2}-01-02`;
+    const crossApply = await request(app)
+      .post('/api/leaves/employee/apply')
+      .set('Cookie', empCookie)
+      .send({
+        leaveType: 'UNPAID',
+        fromDate: crossFrom,
+        toDate: crossTo,
+        durationType: 'FULL_DAY',
+        reason: 'Year-end December to January transition leave',
+      });
+    expect(crossApply.status).toBe(201);
+    const crossList = await request(app)
+      .get(`/api/leaves/admin/requests?from=${crossFrom}&to=${crossTo}&employeeId=${empProfileId}`)
+      .set('Cookie', adminCookie);
+    expect(crossList.status).toBe(200);
+    expect(crossList.body.requests.some((r: { id: string }) => r.id === crossApply.body.request.id)).toBe(true);
+    await request(app)
+      .post(`/api/leaves/employee/${crossApply.body.request.id}/cancel`)
+      .set('Cookie', empCookie)
+      .send({});
   });
 
   it('computes accurate Revenue, Salary, Profit & Loss, Client Collections, and blocks Employee/Manager access (403)', async () => {
