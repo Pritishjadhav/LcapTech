@@ -3,6 +3,7 @@ import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import { ArrowUpRight, ChevronDown, Mail, MapPin, Phone } from 'lucide-react';
 import { FOOTER_CONTENT, SITE_INFO } from '../data/content';
 import { Logo } from './ui/Logo';
+import { DeveloperCreditCard } from './DeveloperCreditCard';
 import { getIcon } from './ui/icons';
 
 function MobileFooterAccordion({ title, links, isOpen, onToggle, shouldReduceMotion }) {
@@ -152,21 +153,25 @@ export function Footer() {
         </div>
 
         {/* Refined Bottom Copyright & Legal Bar */}
-        <div className="pt-4 border-t border-[#CBD5E1]/80 flex flex-col items-center gap-1.5 text-center text-[11.5px] text-[#475569]">
-          <p>
-            &copy; {year}{' '}
-            <span className="font-semibold text-[#0B1F3A]">{SITE_INFO.name}</span>. All rights
-            reserved.
-          </p>
-          <div className="flex items-center gap-3.5">
-            <a href="#privacy" className="hover:text-[#1D4ED8] font-medium py-0.5">
-              Privacy Policy
-            </a>
-            <span className="h-3 w-px bg-[#CBD5E1]" aria-hidden="true" />
-            <a href="#terms" className="hover:text-[#1D4ED8] font-medium py-0.5">
-              Terms
-            </a>
+        <div className="pt-4 border-t border-[#CBD5E1]/80 flex flex-col items-center gap-3 text-center text-[11.5px] text-[#475569]">
+          <div className="flex flex-col items-center gap-1.5">
+            <p>
+              &copy; {year}{' '}
+              <span className="font-semibold text-[#0B1F3A]">{SITE_INFO.name}</span>. All rights
+              reserved.
+            </p>
+            <div className="flex items-center gap-3.5">
+              <a href="#privacy" className="hover:text-[#1D4ED8] font-medium py-0.5">
+                Privacy Policy
+              </a>
+              <span className="h-3 w-px bg-[#CBD5E1]" aria-hidden="true" />
+              <a href="#terms" className="hover:text-[#1D4ED8] font-medium py-0.5">
+                Terms
+              </a>
+            </div>
           </div>
+
+          <DeveloperCreditCard />
         </div>
       </div>
 
@@ -300,28 +305,32 @@ export function Footer() {
         </div>
 
         {/* Bottom Copyright & Legal Bar */}
-        <div className="mt-14 pt-7 border-t border-[#CBD5E1]/80 flex flex-col sm:flex-row items-center justify-between gap-4 text-sm text-[#475569]">
-          <p className="text-center sm:text-left">
-            &copy; {year}{' '}
-            <span className="font-semibold text-[#0B1F3A]">{SITE_INFO.name}</span>. All
-            rights reserved.
-          </p>
+        <div className="mt-14 pt-7 border-t border-[#CBD5E1]/80 flex flex-col lg:flex-row items-center justify-between gap-5 text-sm text-[#475569]">
+          <div className="flex flex-col sm:flex-row items-center gap-3 sm:gap-5 text-center sm:text-left">
+            <p>
+              &copy; {year}{' '}
+              <span className="font-semibold text-[#0B1F3A]">{SITE_INFO.name}</span>. All
+              rights reserved.
+            </p>
 
-          <div className="flex items-center gap-6">
-            <a
-              href="#privacy"
-              className="hover:text-[#1D4ED8] transition-colors min-h-[44px] inline-flex items-center font-medium"
-            >
-              Privacy Policy
-            </a>
-            <span className="h-3.5 w-px bg-[#CBD5E1]" aria-hidden="true" />
-            <a
-              href="#terms"
-              className="hover:text-[#1D4ED8] transition-colors min-h-[44px] inline-flex items-center font-medium"
-            >
-              Terms
-            </a>
+            <div className="flex items-center gap-5">
+              <a
+                href="#privacy"
+                className="hover:text-[#1D4ED8] transition-colors min-h-[44px] inline-flex items-center font-medium"
+              >
+                Privacy Policy
+              </a>
+              <span className="h-3.5 w-px bg-[#CBD5E1]" aria-hidden="true" />
+              <a
+                href="#terms"
+                className="hover:text-[#1D4ED8] transition-colors min-h-[44px] inline-flex items-center font-medium"
+              >
+                Terms
+              </a>
+            </div>
           </div>
+
+          <DeveloperCreditCard className="shrink-0" />
         </div>
       </div>
 

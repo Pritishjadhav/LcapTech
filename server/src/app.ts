@@ -6,7 +6,12 @@ import cors from 'cors';
 import helmet from 'helmet';
 import { env } from './config/env.js';
 import { prisma } from './config/prisma.js';
-import { apiRateLimiter, csrfOriginCheck, notificationsRateLimiter } from './middleware/auth.js';
+import {
+  apiRateLimiter,
+  csrfOriginCheck,
+  getAllowedOrigins,
+  notificationsRateLimiter,
+} from './middleware/auth.js';
 import adminRoutes from './routes/admin.js';
 import adminSecurityRoutes from './routes/adminSecurity.js';
 import authRoutes from './routes/auth.js';
@@ -48,15 +53,16 @@ export function createApp() {
       },
     })
   );
-  const allowedCorsOrigins = [
-    env.appUrl,
-    ...env.corsOrigins,
-    ...(!env.isProduction ? ['http://localhost:5173', 'http://localhost:5174'] : []),
-  ].filter(Boolean);
-
   app.use(
     cors({
-      origin: allowedCorsOrigins,
+      origin: (origin, callback) => {
+        if (!origin) {
+          callback(null, true);
+          return;
+        }
+        const allowed = getAllowedOrigins();
+        callback(null, allowed.has(origin));
+      },
       credentials: true,
     })
   );

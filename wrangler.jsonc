@@ -12,6 +12,11 @@
   "alias": { "qrcode": "./node_modules/qrcode/lib/server.js" },
   "durable_objects": { "bindings": [{ "name": "API", "class_name": "ApiServer" }], "code_update_strategy": { "mode": "immediate" } },
   "exports": { "ApiServer": { "type": "durable-object", "storage": "sqlite" } },
-  "vars": { "NODE_ENV": "production", "APP_URL": "https://lcaptech.lcaptech-website.workers.dev", "API_URL": "https://lcaptech.lcaptech-website.workers.dev" },
+  "vars": {
+    "NODE_ENV": "production",
+    "APP_URL": "https://lcaptech.com",
+    "API_URL": "https://lcaptech.com",
+    "CORS_ORIGINS": "https://lcaptech.com,https://www.lcaptech.com"
+  },
   "observability": { "enabled": true }
 }

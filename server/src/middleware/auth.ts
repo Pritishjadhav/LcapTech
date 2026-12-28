@@ -151,6 +151,60 @@ export function signSessionJwt(sessionId: string, userId: string, rememberMe: bo
   });
 }
 
+function normalizeOrigin(raw?: string | null): string | null {
+  const trimmed = (raw || '').trim();
+  if (!trimmed) return null;
+  try {
+    return new URL(trimmed).origin;
+  } catch {
+    return null;
+  }
+}
+
+export function getAllowedOrigins(req?: Request): Set<string> {
+  const allowedOrigins = new Set<string>();
+
+  const candidates = [
+    env.appUrl,
+    env.apiUrl,
+    ...env.corsOrigins,
+    process.env.APP_URL,
+    process.env.API_URL,
+    ...(process.env.CORS_ORIGINS || '').split(','),
+    process.env.RAILWAY_PUBLIC_DOMAIN
+      ? `https://${process.env.RAILWAY_PUBLIC_DOMAIN}`
+      : '',
+  ];
+
+  for (const candidate of candidates) {
+    const normalized = normalizeOrigin(candidate);
+    if (normalized) allowedOrigins.add(normalized);
+  }
+
+  // Always allow exact production domains
+  if (env.isProduction || process.env.NODE_ENV === 'production') {
+    allowedOrigins.add('https://lcaptech.com');
+    allowedOrigins.add('https://www.lcaptech.com');
+  }
+
+  if (!env.isProduction) {
+    allowedOrigins.add('http://localhost:5173');
+    allowedOrigins.add('http://localhost:5174');
+    allowedOrigins.add('http://localhost:4000');
+
+    // Allow local dev/test host header only in non-production
+    if (req) {
+      const host = (req.headers.host || '').trim().toLowerCase();
+      if (host.startsWith('localhost:') || host.startsWith('127.0.0.1:')) {
+        const localOrigin = normalizeOrigin(`http://${host}`);
+        if (localOrigin) allowedOrigins.add(localOrigin);
+      }
+    }
+  }
+
+  return allowedOrigins;
+}
+
 /**
  * Basic Origin / Referer CSRF safeguard for mutating requests using cookie auth.
  */
@@ -160,32 +214,23 @@ export function csrfOriginCheck(req: Request, res: Response, next: NextFunction)
     return;
   }
 
-  const origin = req.headers.origin;
-  const referer = req.headers.referer;
-  const allowedOrigins = new Set<string>(
-    [env.appUrl, env.apiUrl, ...env.corsOrigins].filter(Boolean)
-  );
+  const rawOrigin = req.headers.origin;
+  const rawReferer = req.headers.referer;
+  const allowedOrigins = getAllowedOrigins(req);
 
-  if (!env.isProduction) {
-    allowedOrigins.add('http://localhost:5173');
-    allowedOrigins.add('http://localhost:5174');
-    allowedOrigins.add('http://localhost:4000');
+  if (rawOrigin) {
+    const normalizedOrigin = normalizeOrigin(rawOrigin);
+    if (!normalizedOrigin || !allowedOrigins.has(normalizedOrigin)) {
+      res.status(403).json({ error: 'Forbidden: Invalid request origin.' });
+      return;
+    }
   }
 
-  if (origin && !allowedOrigins.has(origin)) {
-    res.status(403).json({ error: 'Forbidden: Invalid request origin.' });
-    return;
-  }
-
-  if (!origin && referer) {
-    try {
-      const refOrigin = new URL(referer).origin;
-      if (!allowedOrigins.has(refOrigin)) {
-        res.status(403).json({ error: 'Forbidden: Invalid referer origin.' });
-        return;
-      }
-    } catch {
-      // ignore malformed referer
+  if (!rawOrigin && rawReferer) {
+    const refOrigin = normalizeOrigin(rawReferer);
+    if (refOrigin && !allowedOrigins.has(refOrigin)) {
+      res.status(403).json({ error: 'Forbidden: Invalid referer origin.' });
+      return;
     }
   }
 
