@@ -46,6 +46,9 @@ const VerifyEmailPage = lazy(() =>
 const TechStrip = lazy(() =>
   import('./components/TechStrip').then((m) => ({ default: m.TechStrip }))
 );
+const CoreOfferings = lazy(() =>
+  import('./components/CoreOfferings').then((m) => ({ default: m.CoreOfferings }))
+);
 const Services = lazy(() =>
   import('./components/Services').then((m) => ({ default: m.Services }))
 );
@@ -55,8 +58,17 @@ const PowerBI = lazy(() =>
 const Mendix = lazy(() =>
   import('./components/Mendix').then((m) => ({ default: m.Mendix }))
 );
+const CyberSecurity = lazy(() =>
+  import('./components/CyberSecurity').then((m) => ({ default: m.CyberSecurity }))
+);
+const EnterpriseAI = lazy(() =>
+  import('./components/EnterpriseAI').then((m) => ({ default: m.EnterpriseAI }))
+);
 const Industries = lazy(() =>
   import('./components/Industries').then((m) => ({ default: m.Industries }))
+);
+const Customers = lazy(() =>
+  import('./components/Customers').then((m) => ({ default: m.Customers }))
 );
 const WhyUs = lazy(() =>
   import('./components/WhyUs').then((m) => ({ default: m.WhyUs }))
@@ -108,12 +120,16 @@ function PublicWebsite() {
 
       <main id="main-content">
         <Hero />
+        <CoreOfferings />
         <Stats />
         <TechStrip />
         <Services />
         <PowerBI />
         <Mendix />
+        <CyberSecurity />
+        <EnterpriseAI />
         <Industries />
+        <Customers />
         <WhyUs />
         <Process />
         <CTABand />

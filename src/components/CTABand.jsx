@@ -1,7 +1,7 @@
 import React, { useRef } from 'react';
 import { motion, useInView, useReducedMotion } from 'framer-motion';
-import { ArrowUpRight, Check, Layers, Lightbulb, Rocket } from 'lucide-react';
-import { CTA_BAND_CONTENT } from '../data/content';
+import { ArrowUpRight, Check, Globe, Layers, Lightbulb, Mail, Phone, Rocket } from 'lucide-react';
+import { CTA_BAND_CONTENT, SITE_INFO } from '../data/content';
 
 const CTA_EASE = [0.22, 1, 0.36, 1];
 const VIEWPORT_ONCE = { once: true, amount: 0.2 };
@@ -392,6 +392,9 @@ export function CTABand() {
     headingLine2Accent,
     subheading,
     trustItems,
+    steps,
+    contactPerson,
+    websiteDisplay,
     buttonLabel,
     buttonHref,
   } = CTA_BAND_CONTENT;
@@ -518,6 +521,55 @@ export function CTABand() {
             <p className="mt-3.5 text-base sm:text-[17px] text-[#64748B] leading-relaxed max-w-lg mx-auto lg:mx-0 lg:border-l-2 lg:border-[#BFDBFE] lg:pl-4">
               {subheading}
             </p>
+
+            {/* Three Simple Discovery Steps */}
+            {Array.isArray(steps) && steps.length > 0 ? (
+              <div className="mt-5 grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-left">
+                {steps.map((step) => (
+                  <div
+                    key={step.number}
+                    className="rounded-xl border border-[#E2E8F0] dark:border-[#243247] bg-[#FFFFFF]/90 dark:bg-[#131D2E] px-3.5 py-2.5"
+                  >
+                    <p className="font-mono text-[10.5px] font-bold text-[#1D4ED8] dark:text-[#60A5FA]">
+                      {step.number}
+                    </p>
+                    <p className="mt-0.5 text-[13px] font-bold text-[#0F172A] dark:text-[#F8FAFC]">
+                      {step.title}
+                    </p>
+                    <p className="mt-0.5 text-[11.5px] text-[#64748B] dark:text-[#94A3B8] leading-snug">
+                      {step.description}
+                    </p>
+                  </div>
+                ))}
+              </div>
+            ) : null}
+
+            {/* Direct Contact Line */}
+            <div className="mt-4 flex flex-wrap items-center justify-center lg:justify-start gap-x-4 gap-y-1.5 text-[12.5px] font-medium text-[#475569] dark:text-[#CBD5E1]">
+              <a
+                href={SITE_INFO.phoneHref}
+                className="inline-flex items-center gap-1.5 hover:text-[#1D4ED8] transition-colors"
+              >
+                <Phone className="w-3.5 h-3.5 text-[#1D4ED8]" aria-hidden="true" />
+                <span>{contactPerson}: {SITE_INFO.phoneDisplay}</span>
+              </a>
+              <a
+                href={`mailto:${SITE_INFO.email}`}
+                className="inline-flex items-center gap-1.5 hover:text-[#1D4ED8] transition-colors"
+              >
+                <Mail className="w-3.5 h-3.5 text-[#1D4ED8]" aria-hidden="true" />
+                <span>{SITE_INFO.email}</span>
+              </a>
+              <a
+                href={websiteDisplay}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 hover:text-[#1D4ED8] transition-colors"
+              >
+                <Globe className="w-3.5 h-3.5 text-[#1D4ED8]" aria-hidden="true" />
+                <span>www.lcaptech.com</span>
+              </a>
+            </div>
 
             {/* Unique Stacked CTA Arrangement: Button Above Checkmark Indicators */}
             <div className="mt-6 flex flex-col items-center lg:items-start gap-3">

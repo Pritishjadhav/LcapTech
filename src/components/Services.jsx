@@ -172,7 +172,8 @@ function ServiceDetailPanel({
   isSectionInView,
   shouldReduceMotion,
 }) {
-  const Illustration = SERVICE_ILLUSTRATION_MAP[service.id];
+  const Illustration =
+    SERVICE_ILLUSTRATION_MAP[service.id] || SERVICE_ILLUSTRATION_MAP['microsoft-fabric'];
   const numberLabel = String(index + 1).padStart(2, '0');
   const panelId = `service-panel-${service.id}`;
   const triggerId = `service-trigger-${service.id}`;
