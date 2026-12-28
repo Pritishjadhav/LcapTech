@@ -860,12 +860,12 @@ export function AdminEmployeeWorkspace() {
 
       {/* Main Content Area */}
       <div
-        className={`min-h-screen flex flex-col transition-[padding] duration-300 ease-out ${
+        className={`h-[100dvh] flex flex-col overflow-hidden transition-[padding] duration-300 ease-out ${
           sidebarCollapsed ? 'lg:pl-0' : 'lg:pl-[272px]'
         }`}
       >
-        {/* Sticky Top Header */}
-        <header className="sticky top-0 z-20 flex items-center justify-between gap-4 border-b border-[#E2E8F0] bg-[#FFFFFF]/95 px-4 py-3 backdrop-blur-sm sm:px-6">
+        {/* Fixed Top Header */}
+        <header className="shrink-0 z-20 flex items-center justify-between gap-4 border-b border-[#E2E8F0] bg-[#FFFFFF]/95 px-4 py-3 backdrop-blur-sm sm:px-6">
           <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
@@ -923,7 +923,8 @@ export function AdminEmployeeWorkspace() {
           </button>
         </header>
 
-        <main className="flex-1 w-full mx-auto max-w-6xl p-4 sm:p-6 space-y-5">
+        <main className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden">
+          <div className="w-full mx-auto max-w-6xl p-4 sm:p-6 space-y-5">
           {bannerErr && (
             <div className="flex items-center gap-2.5 rounded-xl border border-[#FECACA] bg-[#FEF2F2] px-4 py-3 text-[13px] font-medium text-[#B91C1C]">
               <AlertCircle className="h-4 w-4 shrink-0" />
@@ -2593,6 +2594,7 @@ export function AdminEmployeeWorkspace() {
               </motion.div>
             </AnimatePresence>
           )}
+          </div>
         </main>
 
         <PortalFooter />

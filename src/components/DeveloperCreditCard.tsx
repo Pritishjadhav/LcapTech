@@ -2,6 +2,7 @@ import { ArrowUpRight } from 'lucide-react';
 
 interface DeveloperCreditCardProps {
   compact?: boolean;
+  variant?: 'default' | 'compact' | 'portal';
   className?: string;
 }
 
@@ -9,8 +10,13 @@ const PORTFOLIO_URL = 'https://www.pritishjadhav.in/';
 
 export function DeveloperCreditCard({
   compact = false,
+  variant,
   className = '',
 }: DeveloperCreditCardProps) {
+  const mode = variant ?? (compact ? 'compact' : 'default');
+  const isPortal = mode === 'portal';
+  const isCompact = mode === 'compact';
+
   return (
     <a
       href={PORTFOLIO_URL}
@@ -25,7 +31,11 @@ export function DeveloperCreditCard({
         'dark:hover:border-[#FB923C]/75',
         'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#EA580C] focus-visible:ring-offset-2',
         'motion-reduce:transition-none motion-reduce:hover:translate-y-0',
-        compact ? 'gap-2.5 px-3 py-1.5' : 'gap-3 px-3.5 py-2 sm:px-4 sm:py-2',
+        isPortal
+          ? 'gap-2 px-2.5 py-1'
+          : isCompact
+            ? 'gap-2.5 px-3 py-1.5'
+            : 'gap-3 px-3.5 py-2 sm:px-4 sm:py-2',
         className,
       ].join(' ')}
     >
@@ -36,7 +46,11 @@ export function DeveloperCreditCard({
         decoding="async"
         className={[
           'shrink-0 rounded-full object-cover object-top ring-2 ring-[#FDBA74]/90 dark:ring-[#FB923C]/50',
-          compact ? 'h-9 w-9 sm:h-10 sm:w-10' : 'h-11 w-11 sm:h-12 sm:w-12',
+          isPortal
+            ? 'h-8 w-8 sm:h-[34px] sm:w-[34px]'
+            : isCompact
+              ? 'h-9 w-9 sm:h-10 sm:w-10'
+              : 'h-11 w-11 sm:h-12 sm:w-12',
         ].join(' ')}
       />
 
@@ -45,7 +59,11 @@ export function DeveloperCreditCard({
           style={{ color: '#EA580C' }}
           className={[
             'font-extrabold uppercase tracking-[0.12em] leading-none',
-            compact ? 'text-[9px] sm:text-[9.5px]' : 'text-[9.5px] sm:text-[10px]',
+            isPortal
+              ? 'text-[8.5px] sm:text-[9px]'
+              : isCompact
+                ? 'text-[9px] sm:text-[9.5px]'
+                : 'text-[9.5px] sm:text-[10px]',
           ].join(' ')}
         >
           DESIGNED &amp; DEVELOPED BY
@@ -53,18 +71,31 @@ export function DeveloperCreditCard({
 
         <span
           className={[
-            'mt-1 font-heading font-bold tracking-tight text-[#0F172A] dark:text-[#F8FAFC] leading-tight truncate',
-            compact ? 'text-[12.5px] sm:text-[13.5px]' : 'text-[13.5px] sm:text-[15px]',
+            'font-heading font-bold tracking-tight text-[#0F172A] dark:text-[#F8FAFC] leading-tight truncate',
+            isPortal
+              ? 'mt-0.5 text-[11.5px] sm:text-[12.5px]'
+              : isCompact
+                ? 'mt-1 text-[12.5px] sm:text-[13.5px]'
+                : 'mt-1 text-[13.5px] sm:text-[15px]',
           ].join(' ')}
         >
           Mr. Pritish Navanath Jadhav
         </span>
 
-        <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+        <div
+          className={[
+            'flex flex-wrap items-center gap-x-1.5 gap-y-0.5',
+            isPortal ? 'mt-[2px]' : 'mt-0.5 gap-x-2',
+          ].join(' ')}
+        >
           <span
             className={[
               'font-medium text-[#475569] dark:text-[#94A3B8] leading-tight',
-              compact ? 'text-[11px]' : 'text-[11.5px] sm:text-xs',
+              isPortal
+                ? 'text-[10px] sm:text-[10.5px]'
+                : isCompact
+                  ? 'text-[11px]'
+                  : 'text-[11.5px] sm:text-xs',
             ].join(' ')}
           >
             Full Stack Developer
@@ -76,14 +107,19 @@ export function DeveloperCreditCard({
               'inline-flex items-center gap-0.5 font-bold leading-tight rounded-full transition-colors',
               'bg-[#FFF7ED] dark:bg-[#431407]/60 border border-[#FED7AA] dark:border-[#9A3412]/70',
               'group-hover:bg-[#FFEDD5] dark:group-hover:bg-[#7C2D12]/60',
-              compact
-                ? 'px-2 py-0.5 text-[10.5px]'
-                : 'px-2.5 py-0.5 text-[11px] sm:text-[11.5px]',
+              isPortal
+                ? 'px-1.5 py-[1px] text-[9.5px] sm:text-[10px]'
+                : isCompact
+                  ? 'px-2 py-0.5 text-[10.5px]'
+                  : 'px-2.5 py-0.5 text-[11px] sm:text-[11.5px]',
             ].join(' ')}
           >
             <span>View Portfolio</span>
             <ArrowUpRight
-              className="h-3 w-3 shrink-0 transition-transform duration-200 group-hover:translate-x-0.5 group-hover:-translate-y-0.5"
+              className={[
+                'shrink-0 transition-transform duration-200 group-hover:translate-x-0.5 group-hover:-translate-y-0.5',
+                isPortal ? 'h-2.5 w-2.5' : 'h-3 w-3',
+              ].join(' ')}
               strokeWidth={2.4}
               aria-hidden="true"
             />
